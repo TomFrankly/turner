@@ -1,5 +1,6 @@
 import type { PageObjectResponse } from '@notionhq/client';
 import { estimateLength, isOwnContent, notionToBook } from '../generated/notes.ts';
+import type { BookImage, PageImage } from './images.ts';
 import type { BlockTree } from './read-blocks.ts';
 
 /** What the Worker needs to know of the book model; the rest passes through. A test compares it with `@turner/core`. */
@@ -10,22 +11,37 @@ export interface Book {
 
 type Title = Extract<PageObjectResponse['properties'][string], { type: 'title' }>;
 
-/**
- * The Worker may read more than the readers of a page can, so text that belongs to other pages stays out. Images do too,
- * as their addresses would expire inside the book; captions are kept.
- */
-const options = { ownContentOnly: true, imageSource: () => null };
+/** The Worker may read more than the readers of a page can, so what belongs to other pages stays out. */
+const options = { ownContentOnly: true };
 
-export function toBook(blocks: BlockTree[], title?: Title): Book {
+/** @param images copies of the page's images, by the ID of the block. Of other images only the captions are kept. */
+export function toBook(
+  blocks: BlockTree[],
+  title?: Title,
+  images: ReadonlyMap<string, BookImage> = new Map(),
+): Book {
   const page = title && { properties: { title } };
-  return notionToBook({ page, blocks }, {}, options) as Book;
+  const imageSource = (_: string, { id }: { id?: string }) => images.get(id ?? '') ?? null;
+  return notionToBook({ page, blocks }, {}, { ...options, imageSource }) as Book;
+}
+
+/** The images that were uploaded to the page and would be in its book, in order. */
+export function uploadedImages(blocks: BlockTree[]): PageImage[] {
+  const images: PageImage[] = [];
+  const imageSource = (url: string, block: BlockTree) => {
+    if (block.type === 'image' && block.image.type === 'file') images.push({ id: block.id, url });
+    return null;
+  };
+  notionToBook({ blocks }, {}, { ...options, imageSource });
+  return images;
 }
 
 export const isEmpty = (book: Book): boolean =>
   book.sections.every(({ title, blocks }) => !title && blocks.length === 0);
 
-export function countWords(blocks: BlockTree[]): number {
-  return (estimateLength(blocks, options) as { words: number }).words;
+/** How long the book is, as the number of words in a novel of the same length: pictures and lists take up space too. */
+export function bookLength(blocks: BlockTree[]): number {
+  return (estimateLength(blocks, options) as { proseWords: number }).proseWords;
 }
 
 /** Whether everyone who can see the page can see what is inside this block. */

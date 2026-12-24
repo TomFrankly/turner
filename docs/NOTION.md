@@ -29,18 +29,18 @@ npm run typecheck
 Only a title is required. Properties can have any name, as they are matched up in the block's settings, but their types
 must be these.
 
-| Property     | Type   | Use                                                                   |
-| ------------ | ------ | --------------------------------------------------------------------- |
-| Title        | Title  |                                                                       |
-| Book         | Files  | The text of the page, written by the Worker. Needed to read pages     |
-| Author       | Text   |                                                                       |
-| Year         | Number |                                                                       |
-| Pages        | Number | Thickness. Without it, the number of words decides                    |
-| Category     | Select | Groups books on shelves                                               |
-| Cover        | Files  | An uploaded image. Without one, the page's own cover is used          |
-| Gutenberg ID | Number | The text of a public-domain book, for a page that has none of its own |
-| Colour       | Text   | Of the cloth: `#6b2f2a`                                               |
-| Display      | Select | `Spine` or `Cover`                                                    |
+| Property     | Type   | Use                                                                          |
+| ------------ | ------ | ---------------------------------------------------------------------------- |
+| Title        | Title  |                                                                              |
+| Book         | Files  | The text and images of the page, written by the Worker. Needed to read pages |
+| Author       | Text   |                                                                              |
+| Year         | Number |                                                                              |
+| Pages        | Number | Thickness. Without it, the number of words decides                           |
+| Category     | Select | Groups books on shelves                                                      |
+| Cover        | Files  | An uploaded image. Without one, the page's own cover is used                 |
+| Gutenberg ID | Number | The text of a public-domain book, for a page that has none of its own        |
+| Colour       | Text   | Of the cloth: `#6b2f2a`                                                      |
+| Display      | Select | `Spine` or `Cover`                                                           |
 
 ## Deploy
 
@@ -84,8 +84,9 @@ So the text travels through the page:
 1. Notion tells the Worker's webhook, `pageChanged`, that a page was created or edited.
 2. The Worker reads the page's blocks with its token, a Worker secret, and turns them into a book with
    `@turner/notes`.
-3. It attaches the book to the page as a file, in the **Book** property.
-4. The block receives a temporary address for that file with the rest of the row, and fetches it.
+3. It copies the images that were uploaded to the page, and attaches them and the book to the page as files, in the
+   **Book** property. The book refers to an image by the name of its file, never by an address.
+4. The block receives temporary addresses for those files with the rest of the row, and fetches them.
 
 ### Set up †
 
@@ -127,8 +128,13 @@ viewer's own access to the page**, and the Worker answers no requests for text. 
 - If a page is shared publicly or duplicated, its copy goes along. Text on the page that some readers may not see is
   left out: blocks synced from elsewhere, child pages and databases, the titles of mentioned pages, and the calendar
   details of meetings. The Worker does not ask Notion for the contents of such blocks. This is the `ownContentOnly`
-  option of `@turner/notes`.
-- The Worker writes to the data source, though only to the **Book** property. Other files there are kept.
+  option of `@turner/notes`. Images in such blocks are not fetched either.
+- Images are copied as they are, with any details that a camera stored in them. Whoever can open the page could already
+  download the originals.
+- The Worker writes to the data source, though only to the **Book** property. It removes files there that it no longer
+  needs, which it knows by their names: `page-<16 digits>-<number>.json` and `page-image-<32 digits>.<type>`. Other files
+  are kept. As Notion replaces the whole list at once, a file that someone adds in the instant between the Worker's
+  last reading of the list and its writing would be lost.
 
 The alternatives are worse or larger:
 
@@ -140,15 +146,20 @@ The alternatives are worse or larger:
 
 ### How it behaves
 
-- A page is written only when its text has changed. The file's name carries a fingerprint of the text, since attaching
-  a file changes the page's last-edited time and would otherwise never settle.
+- A page is written only when its text or images have changed. The files' names carry fingerprints of their contents,
+  since attaching a file changes the page's last-edited time and would otherwise never settle.
 - Blocks are read 100 at a time, nested ones included, up to 20,000 a page. When Notion asks for a pause (it allows 180
   requests a minute on most plans), the client waits and tries again.
 - File addresses expire after an hour. The block asks for a new one when it needs it.
 - The main headings start chapters if they divide the page into pieces of about a printed page or more. A shorter page,
   such as a meeting brief, stays in one piece with its headings inside.
-- Lists, tables, code, equations, callouts and links are kept. Of images only the captions are, because their addresses
-  would expire inside the book. Video, bookmarks and attachments become a line with their caption, name or address.
+- Lists, tables, code, equations, callouts and links are kept. Video, bookmarks and attachments become a line with
+  their caption, name or address.
+- Images uploaded to the page are kept if they are PNG, JPEG, GIF, WebP or AVIF, up to 5 MiB and 40 megapixels each, 40
+  MiB in all, and 20 in number, or fewer if the property holds many other files: the Worker stays within 25. Of other
+  images, linked ones included, the caption is kept. The same goes for an image that cannot be fetched, and the block
+  puts the caption in the place of an image whose file has gone.
+- To know whether an image has changed, the Worker downloads it on every run.
 - Transcripts of meetings are left out; summaries and notes are kept.
 - Every book is hyphenated as English.
 
@@ -193,6 +204,11 @@ differ.
 
 ## Limits
 
+- Notion states no limit to the number of files in a property, nor the memory and running time of a Worker. The limits
+  for images above are guesses on the safe side, and images are not scaled down: that needs a native module, or much
+  time and memory. 5 MiB is what Notion accepts for one file on its free plan.
+- That Notion keeps an uploaded file which is sent back unchanged in an update follows its documentation, and is
+  untested.
 - Notion returns at most 999 rows to a block, with no way to ask for more. The first 999 by title are shown, with a note.
 - Deploying is limited to 10 builds in 5 minutes and 100 a day.
 - The keys in `src/index.ts` tie a block to the settings people made for it. Renaming one loses them.

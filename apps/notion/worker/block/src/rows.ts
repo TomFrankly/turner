@@ -67,22 +67,25 @@ export function plainValue(property: NotionPagePropertyValue | null): string | n
   }
 }
 
-/** The first usable file of the Cover property, or else the page's own cover. */
-export function coverFile(data: NotionPageData): RowFile | undefined {
-  for (const file of [...files(data, 'cover'), data.cover]) {
-    const found = file && fileLocation(file);
-    if (found) return found;
-  }
-  return undefined;
+/** The usable files of the Cover property and then the page's own cover. The first is the one to show. */
+export function coverFiles(data: NotionPageData): RowFile[] {
+  return [...files(data, 'cover'), data.cover].flatMap(
+    (file) => (file && fileLocation(file)) ?? [],
+  );
 }
 
-/** The text that the Worker attached to the page. */
-export function textFile(data: NotionPageData): RowFile | undefined {
-  const file = files(data, 'book').find((file) => wordsIn(file.name) !== undefined);
-  return file && fileLocation(file);
+/** The text that the Worker attached to the page, and then the images it refers to by name; empty without a text. */
+export function bookFiles(data: NotionPageData): RowFile[] {
+  const attached = files(data, 'book');
+  const text = attached.find((file) => wordsIn(file.name) !== undefined);
+  if (!text) return [];
+  const images = attached.filter((file) => file.type === 'file' && isImageName(file.name));
+  return [text, ...images].flatMap((file) => fileLocation(file) ?? []);
 }
 
-/** The number of words that `src/pages/publish.ts` put in the name of a page's text; `undefined` for other files. */
+const isImageName = (name: string | undefined): boolean => name?.startsWith('page-image-') ?? false;
+
+/** The length in words that `src/pages/publish.ts` put in the name of a page's text; `undefined` for other files. */
 export function wordsIn(name: string | undefined): number | undefined {
   const words = name?.match(/^page-[0-9a-f]+-(\d+)\.json$/)?.[1];
   return words === undefined ? undefined : Number(words);

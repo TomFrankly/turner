@@ -13,17 +13,17 @@ export interface RowFile {
 const margin = 60_000;
 
 /**
- * Keeps the addresses of one file per row usable. Notion signs the address of an uploaded file anew on every read, and
+ * Keeps the addresses of the files of each row usable. Notion signs the address of an uploaded file anew on every read, and
  * each signature expires, so the same file has many addresses and none that lasts.
  */
 export class RowFiles {
-  #rows = new Map<string, { item: DataSourceQueryItem; file?: RowFile }>();
-  #pending = new Map<string, Promise<RowFile | undefined>>();
-  readonly #pick: (data: NotionPageData) => RowFile | undefined;
+  #rows = new Map<string, { item: DataSourceQueryItem; files: RowFile[] }>();
+  #pending = new Map<string, Promise<void>>();
+  readonly #pick: (data: NotionPageData) => RowFile[];
   readonly #now: () => number;
 
-  /** @param pick chooses the file of a row */
-  constructor(pick: (data: NotionPageData) => RowFile | undefined, now: () => number = Date.now) {
+  /** @param pick chooses the files of a row that matter, the main one first */
+  constructor(pick: (data: NotionPageData) => RowFile[], now: () => number = Date.now) {
     this.#pick = pick;
     this.#now = now;
   }
@@ -34,44 +34,51 @@ export class RowFiles {
     this.#rows = new Map();
     for (const item of items) {
       const id = item.page.target.pageId;
-      const known = previous.get(id)?.file;
-      const file = this.#pick(item.data);
-      const keep = known && file && sameFile(known, file) && this.#usable(known);
-      this.#rows.set(id, { item, file: keep ? known : file });
+      const known = previous.get(id)?.files.filter((file) => this.#usable(file)) ?? [];
+      const files = this.#pick(item.data);
+      this.#rows.set(id, {
+        item,
+        files: files.map((file) => known.find((other) => sameFile(other, file)) ?? file),
+      });
     }
   }
 
-  /** The file as last known; its address may have expired. */
-  known(rowId: string): RowFile | undefined {
-    return this.#rows.get(rowId)?.file;
+  /**
+   * A file as last known; its address may have expired.
+   * @param name the main file if left out
+   */
+  known(rowId: string, name?: string): RowFile | undefined {
+    const files = this.#rows.get(rowId)?.files;
+    return name === undefined ? files?.[0] : files?.find((file) => file.name === name);
   }
 
   /**
-   * The file with an address that can be loaded now, asking Notion for a new one if need be.
+   * A file with an address that can be loaded now, asking Notion for a new one if need be. One answer renews all the
+   * files of the row.
    * @param failed an address that turned out not to work
    */
-  async resolve(rowId: string, failed?: string): Promise<RowFile | undefined> {
+  async resolve(rowId: string, failed?: string, name?: string): Promise<RowFile | undefined> {
     const row = this.#rows.get(rowId);
-    if (!row?.file) return undefined;
-    if (row.file.url !== failed && this.#usable(row.file)) return row.file;
+    const file = this.known(rowId, name);
+    if (!row || !file) return undefined;
+    if (file.url !== failed && this.#usable(file)) return file;
     // Files elsewhere on the web have no expiry, and a new read would return the same address.
-    if (row.file.expires === undefined) return undefined;
+    if (file.expires === undefined) return undefined;
     let request = this.#pending.get(rowId);
     if (!request) {
       request = this.#refresh(rowId, row.item).finally(() => this.#pending.delete(rowId));
       this.#pending.set(rowId, request);
     }
-    const file = await request;
-    return file?.url === failed ? undefined : file;
+    await request;
+    const renewed = this.known(rowId, name);
+    return renewed && renewed.url !== failed && this.#usable(renewed) ? renewed : undefined;
   }
 
-  async #refresh(rowId: string, item: DataSourceQueryItem): Promise<RowFile | undefined> {
+  async #refresh(rowId: string, item: DataSourceQueryItem): Promise<void> {
     const result = await item.page.get();
-    if (result.status === 'error') return undefined;
-    const file = this.#pick(result.data);
+    if (result.status === 'error') return;
     const row = this.#rows.get(rowId);
-    if (row) row.file = file;
-    return file;
+    if (row) row.files = this.#pick(result.data);
   }
 
   #usable(file: RowFile): boolean {

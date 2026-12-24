@@ -3,6 +3,7 @@ import { Worker } from '@notionhq/workers';
 import type { Book as CoreBook } from '@turner/core';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { addPageBooks } from '../src/pages/index.ts';
+import { imageType } from '../src/pages/image-type.ts';
 import { publishPage } from '../src/pages/publish.ts';
 import { readBlocks } from '../src/pages/read-blocks.ts';
 import { toBook, type Book } from '../src/pages/to-book.ts';
@@ -18,6 +19,7 @@ const words = (value: unknown) =>
 
 afterEach(() => {
   api?.close();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -212,7 +214,7 @@ describe('publishing', () => {
 
     api.setBody('page', [block('paragraph', 'Three short words')]);
     expect(await publish()).toBe('published');
-    expect(names()).toEqual(['notes.pdf', expect.stringMatching(/^page-[0-9a-f]{16}-3\.json$/)]);
+    expect(names()).toEqual(['notes.pdf', expect.stringMatching(/^page-[0-9a-f]{16}-9\.json$/)]);
     expect(JSON.parse(api.uploads.get('upload-1')!.body)).toMatchObject({
       meta: { title: 'Brief' },
       sections: [{}],
@@ -238,6 +240,205 @@ describe('publishing', () => {
     expect(await publishPage(client(), 'other', 'Book')).toBe('ignored');
     expect(await publishPage(client(), 'loose', 'Book')).toBe('ignored');
     expect(api.requests.every((request) => request.startsWith('GET /v1/pages/'))).toBe(true);
+  });
+});
+
+describe('images', () => {
+  /** The header of a picture; `mark` makes it one of its own. */
+  const png = (width: number, height: number, mark = '') => {
+    const data = Buffer.alloc(33);
+    data.write('\x89PNG\r\n\x1a\n', 'latin1');
+    data.writeUInt32BE(width, 16);
+    data.writeUInt32BE(height, 20);
+    return Buffer.concat([data, Buffer.from(mark)]);
+  };
+  const uploaded = (name: string, caption = '') =>
+    block('image', {
+      type: 'file',
+      file: { url: `${api.url}/files/${name}?signature=${Math.random()}` },
+      caption: caption ? [richText(caption)] : [],
+    });
+  const publish = () => publishPage(client(), 'page', 'Book');
+
+  async function open(files: ReturnType<typeof row>[] = []) {
+    const page = row('Regatta', files);
+    api = await notionApi({ page });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const attached = () => page.properties.Book.files as { name: string; type: string }[];
+    return {
+      attached,
+      images: () => attached().filter(({ name }) => name.startsWith('page-image-')),
+      book: (): CoreBook => JSON.parse([...api.uploads.values()].at(-1)!.body),
+      fetched: () => api.requests.filter((request) => request.startsWith('GET /files/')),
+    };
+  }
+
+  it('are attached beside the book, which knows them by name', async () => {
+    const page = await open();
+    api.files.set('a.png', png(640, 480));
+    api.setBody('page', [
+      block('paragraph', 'Start'),
+      block('toggle', 'More', [uploaded('a.png', 'Boats')]),
+      uploaded('a.png'),
+    ]);
+    expect(await publish()).toBe('published');
+    const [image, ...rest] = page.images();
+    expect(rest).toEqual([]);
+    expect(image!.name).toMatch(/^page-image-[0-9a-f]{32}\.png$/);
+    expect(api.uploads.get('upload-1')!.data).toEqual(png(640, 480));
+    const pictures = page.book().sections[0]!.blocks.filter(({ type }) => type === 'image');
+    expect(pictures).toHaveLength(2);
+    expect(pictures[0]).toMatchObject({ src: image!.name, width: 640, height: 480 });
+    expect(JSON.stringify(page.book())).not.toMatch(/https?:|signature/);
+
+    // Notion signs every address anew, which is no change.
+    api.setBody('page', [
+      block('paragraph', 'Start'),
+      block('toggle', 'More', [uploaded('a.png', 'Boats')]),
+      uploaded('a.png'),
+    ]);
+    expect(await publish()).toBe('unchanged');
+    expect(api.uploads.size).toBe(2);
+  });
+
+  it('go when the page no longer has them, and nothing else does', async () => {
+    const hash = '0'.repeat(32);
+    const theirs = [
+      { type: 'file', name: 'page-image-mine.png', file: { url: 'https://files.example/1' } },
+      { type: 'file', name: 'image.png', file: { url: 'https://files.example/2' } },
+      {
+        type: 'external',
+        name: `page-image-${hash}.png`,
+        external: { url: 'https://elsewhere.example/3' },
+      },
+    ];
+    const page = await open([...theirs]);
+    api.files.set('a.png', png(4, 3, 'a'));
+    api.files.set('b.png', png(4, 3, 'b'));
+    api.setBody('page', [uploaded('a.png'), uploaded('b.png')]);
+    await publish();
+    const [, second] = page.images().filter(({ type }) => type === 'file_upload');
+    api.setBody('page', [uploaded('b.png')]);
+    expect(await publish()).toBe('published');
+    // The one that stays is not uploaded again.
+    expect(api.uploads.size).toBe(4);
+    expect(page.attached()).toEqual([
+      ...theirs,
+      expect.objectContaining({ name: expect.stringMatching(/\.json$/) }),
+      second,
+    ]);
+    api.setBody('page', []);
+    expect(await publish()).toBe('empty');
+    expect(page.attached()).toEqual(theirs);
+  });
+
+  it('keeps files that people add while the page is being read', async () => {
+    const page = await open();
+    api.files.set('a.png', png(4, 3));
+    api.setBody('page', [uploaded('a.png')]);
+    const added = { type: 'file', name: 'late.pdf', file: { url: 'https://files.example/late' } };
+    const get = api.files.get.bind(api.files);
+    api.files.get = (name) => {
+      page.attached().push(added);
+      return get(name);
+    };
+    await publish();
+    expect(page.attached()[0]).toEqual(added);
+    expect(page.attached()).toHaveLength(3);
+  });
+
+  it('are fetched only if they were uploaded to this page', async () => {
+    const page = await open();
+    for (const name of ['linked.png', 'copied.png', 'inner.png'])
+      api.files.set(name, png(4, 3, name));
+    const external = { type: 'external', external: { url: `${api.url}/files/linked.png` } };
+    api.setBody('page', [
+      block('image', { ...external, caption: [richText('Linked')] }),
+      block('synced_block', { synced_from: { type: 'block_id', block_id: 'x' } }, [
+        uploaded('copied.png', 'Copied'),
+      ]),
+      block('child_page', { title: 'Private' }, [uploaded('inner.png', 'Inner')]),
+    ]);
+    expect(await publish()).toBe('published');
+    expect(page.fetched()).toEqual([]);
+    expect(page.images()).toEqual([]);
+    expect(words(page.book().sections)).toBe('Image: |Linked');
+  });
+
+  it('give way to their captions when they cannot be copied', async () => {
+    const page = await open();
+    api.files.set('page.html', Buffer.from('<!doctype html>'));
+    api.files.set('huge.png', Buffer.concat([png(4, 3), Buffer.alloc(5 * 1024 * 1024)]));
+    api.files.set('bomb.png', png(30_000, 30_000));
+    api.setBody('page', [
+      uploaded('gone.png', 'Gone'),
+      uploaded('page.html', 'Not one'),
+      uploaded('huge.png', 'Huge'),
+      uploaded('bomb.png', 'Bomb'),
+      block('paragraph', 'The rest'),
+    ]);
+    expect(await publish()).toBe('published');
+    expect(page.images()).toEqual([]);
+    const text = words(page.book().sections);
+    for (const caption of ['Gone', 'Not one', 'Huge', 'Bomb', 'The rest'])
+      expect(text).toContain(caption);
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain('signature');
+  });
+
+  it('are limited in number, together with the files of others', async () => {
+    const theirs = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        type: 'file',
+        name: `${i}.pdf`,
+        file: { url: 'https://files.example/x' },
+      }));
+    for (const [count, expected] of [
+      [0, 20],
+      [10, 14],
+      [30, 0],
+    ] as const) {
+      const page = await open(theirs(count));
+      const names = Array.from({ length: 22 }, (_, i) => `${i}.png`);
+      for (const name of names) api.files.set(name, png(4, 3, name));
+      api.setBody('page', [
+        block('paragraph', 'Text'),
+        ...names.map((name) => uploaded(name, name)),
+      ]);
+      expect(await publish()).toBe('published');
+      expect(page.images()).toHaveLength(expected);
+      expect(page.attached()).toHaveLength(count + expected + 1);
+      expect(page.fetched()).toHaveLength(expected);
+      expect(await publish()).toBe('unchanged');
+      api.close();
+    }
+  });
+
+  it('are recognised by their first bytes', () => {
+    const bytes = (...parts: (string | number[])[]) =>
+      Buffer.concat(
+        parts.map((part) =>
+          typeof part === 'string' ? Buffer.from(part, 'latin1') : Buffer.from(part),
+        ),
+      );
+    const frame = [0xff, 0xc2, 0, 11, 8, 1, 224, 2, 128, 1, 0, 0, 0, 0];
+    const size = { width: 640, height: 480 };
+    const jfif = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0];
+    expect(imageType(bytes(jfif, frame))).toEqual({ extension: 'jpg', mime: 'image/jpeg', size });
+    const exif = bytes([0xff, 0xd8, 0xff, 0xe1, 0, 8], 'Exif\0\0', frame);
+    expect(imageType(exif)).toEqual({ extension: 'jpg', mime: 'image/jpeg', size: undefined });
+    expect(imageType(bytes('GIF89a', [128, 2, 224, 1]))!.size).toEqual(size);
+    const riff = (kind: string, body: number[]) => bytes('RIFF\0\0\0\0WEBP', kind, body);
+    const lossy = [0, 0, 0, 0, 0, 0, 0, 0x9d, 1, 0x2a, 128, 2, 224, 1];
+    expect(imageType(riff('VP8 ', lossy))!.size).toEqual(size);
+    const packed = 639 | (479 << 14);
+    const lossless = [0, 0, 0, 0, 0x2f, ...[0, 8, 16, 24].map((by) => (packed >>> by) & 255)];
+    expect(imageType(riff('VP8L', lossless))!.size).toEqual(size);
+    const extended = (flags: number) => [10, 0, 0, 0, flags, 0, 0, 0, 127, 2, 0, 223, 1, 0];
+    expect(imageType(riff('VP8X', extended(0)))!.size).toEqual(size);
+    expect(imageType(riff('VP8X', extended(8)))!.size).toBeUndefined();
+    expect(imageType(bytes('\0\0\0\x1cftypavif'))!.extension).toBe('avif');
+    expect(imageType(bytes('<svg xmlns='))).toBeUndefined();
+    expect(imageType(bytes('GIF89a'))).toBeUndefined();
   });
 });
 

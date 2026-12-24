@@ -2,14 +2,14 @@ import type { Book, ShelfBook } from '@turner/core';
 import bundled from 'virtual:bundled-books';
 import { booksHost } from '../../src/config.ts';
 import { RowFiles } from './row-files.ts';
-import { textFile, wordsIn } from './rows.ts';
+import { bookFiles, wordsIn } from './rows.ts';
 
 /**
  * Finds the words of a book: those of its page, or, for a page without any, those of the Project Gutenberg book it names.
  * Project Gutenberg itself refuses requests from other sites, so its books come from the block or from `booksHost`.
  */
 export class Texts {
-  readonly pages = new RowFiles(textFile);
+  readonly pages = new RowFiles(bookFiles);
   /** The last few books read, by the name or address of the file. A page that changes gets a file of another name. */
   readonly #cache = new Map<string, Promise<Book>>();
 
@@ -17,7 +17,7 @@ export class Texts {
     return this.pages.known(book.id) !== undefined || gutenbergUrl(book) !== undefined;
   }
 
-  /** Length of a page's own text. */
+  /** Length of a page's own text, pictures included, in words of a novel. */
   wordCount(id: string): number | undefined {
     return wordsIn(this.pages.known(id)?.name);
   }
@@ -29,7 +29,7 @@ export class Texts {
     if (!key) throw new Error(`“${book.title}” has no text`);
     let text = this.#cache.get(key);
     if (!text) {
-      text = file ? this.#page(book.id) : fetchBook(url!);
+      text = file ? this.#page(book.id) : download(url!).then((response) => response.json());
       this.#cache.set(key, text);
       text.catch(() => this.#cache.delete(key));
       if (this.#cache.size > 8) this.#cache.delete(this.#cache.keys().next().value!);
@@ -40,15 +40,32 @@ export class Texts {
     return { meta: { ...meta, title: book.title, author: book.author, year: book.year }, sections };
   }
 
+  /** An image of a page's text, by the `src` in its block. Rejects when the page no longer has it. */
+  async image(id: string, src: string): Promise<Blob> {
+    return (await this.#file(id, src)).blob();
+  }
+
   async #page(id: string): Promise<Book> {
-    const file = await this.pages.resolve(id);
-    if (!file) throw new Error('The text of this page is not available');
+    const text = await (await this.#file(id)).text();
+    return JSON.parse(text, (_, value) => {
+      // Without its dimensions the typesetter has to load an image first. It then finds this one missing, and sets the
+      // caption in its place.
+      if (value?.type !== 'image' || this.pages.known(id, value.src)) return value;
+      const { width: _width, height: _height, ...image } = value;
+      return image;
+    }) as Book;
+  }
+
+  /** Fetches a file of the page, and once more from a new address if that fails. */
+  async #file(id: string, name?: string): Promise<Response> {
+    const file = await this.pages.resolve(id, undefined, name);
+    if (!file) throw new Error(`${name ? 'This image' : 'The text of this page'} is not available`);
     try {
-      return await fetchBook(file.url);
+      return await download(file.url);
     } catch (error) {
-      const renewed = await this.pages.resolve(id, file.url);
+      const renewed = await this.pages.resolve(id, file.url, name);
       if (!renewed) throw error;
-      return fetchBook(renewed.url);
+      return download(renewed.url);
     }
   }
 }
@@ -61,8 +78,8 @@ function gutenbergUrl(book: ShelfBook): string | undefined {
   return booksHost ? `${booksHost}/gutenberg/${id}/book.json` : undefined;
 }
 
-async function fetchBook(url: string): Promise<Book> {
+async function download(url: string): Promise<Response> {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`The text could not be fetched (${response.status})`);
-  return (await response.json()) as Book;
+  if (!response.ok) throw new Error(`The book could not be fetched (${response.status})`);
+  return response;
 }

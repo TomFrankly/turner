@@ -36,6 +36,7 @@ function start(): void {
     view ??= createListView(shelf, {
       form,
       loadBook: (id) => library.loadBook(id),
+      loadImage: (id, src) => library.loadImage(id, src),
       coverUrl: (id, failed) => library.coverUrl(id, failed),
       openPage: (id) => void open(id),
     });

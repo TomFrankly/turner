@@ -3,10 +3,13 @@ import type {
   DataSourceQuerySnapshot,
   DataSourceState,
 } from '@notionhq/custom-blocks/data-sources';
-import { describe, expect, it, vi } from 'vitest';
+import type { Block, Book, ShelfBook } from '@turner/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { problemOf } from '../block/src/library-source.ts';
+import { measureImages } from '../../../../packages/typeset/src/images.ts';
 import { RowFiles } from '../block/src/row-files.ts';
-import { coverFile, plainValue, textFile } from '../block/src/rows.ts';
+import { bookFiles, coverFiles, plainValue } from '../block/src/rows.ts';
+import { Texts } from '../block/src/texts.ts';
 
 vi.mock('virtual:bundled-books', () => ({ default: {} }));
 
@@ -38,7 +41,7 @@ function item(file: object, fresh?: object) {
 describe('files of a row', () => {
   it('keeps an address while it works, and takes the new one when it is about to expire', () => {
     let now = 0;
-    const files = new RowFiles(coverFile, () => now);
+    const files = new RowFiles(coverFiles, () => now);
     files.update([item(upload('first', 60 * minute))]);
     now = 30 * minute;
     files.update([item(upload('second', 90 * minute))]);
@@ -50,7 +53,7 @@ describe('files of a row', () => {
 
   it('asks Notion once for a new address when the old one expired', async () => {
     let now = 0;
-    const files = new RowFiles(coverFile, () => now);
+    const files = new RowFiles(coverFiles, () => now);
     const row = item(upload('old', 60 * minute), upload('new', 180 * minute));
     files.update([row]);
     now = 61 * minute;
@@ -62,7 +65,7 @@ describe('files of a row', () => {
   });
 
   it('gives up on a link elsewhere that fails', async () => {
-    const files = new RowFiles(coverFile);
+    const files = new RowFiles(coverFiles);
     const url = 'https://elsewhere.example/cover.webp';
     files.update([item({ type: 'external', name: 'cover', external: { url } })]);
     expect(await files.resolve('a', url)).toBeUndefined();
@@ -70,14 +73,14 @@ describe('files of a row', () => {
 
   it('falls back to the cover of the page', () => {
     const cover = { type: 'external', external: { url: 'https://elsewhere.example/page.webp' } };
-    expect(coverFile(data({ cover: [{ type: 'unavailable' }] }, cover))!.url).toContain(
+    expect(coverFiles(data({ cover: [{ type: 'unavailable' }] }, cover))[0]!.url).toContain(
       'page.webp',
     );
   });
 
   it('tells the text of a page from other attachments', () => {
     const text = upload('x', minute, 'page-0123456789abcdef-420.json');
-    expect(textFile(data({ book: [upload('x', minute, 'notes.json'), text] }))!.name).toBe(
+    expect(bookFiles(data({ book: [upload('x', minute, 'notes.json'), text] }))[0]!.name).toBe(
       text.name,
     );
   });
@@ -109,5 +112,58 @@ describe('what stands in the way of showing books', () => {
     expect(problemOf(binding as DataSourceState, snapshot as DataSourceQuerySnapshot)?.kind).toBe(
       kind,
     );
+  });
+});
+
+describe('images of a page', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const name = 'page-0123456789abcdef-420.json';
+  const [boats, tide] = ['a', 'b'].map((digit) => `page-image-${digit.repeat(32)}.png`);
+  const image = (src: string, caption: string): Block => ({
+    type: 'image',
+    src,
+    width: 640,
+    height: 480,
+    caption: [{ text: caption }],
+  });
+  const book: Book = {
+    meta: { title: 'Regatta', author: '', language: 'en' },
+    sections: [
+      { id: 'a', kind: 'chapter', blocks: [image(boats!, 'Boats'), image(tide!, 'Low tide')] },
+    ],
+  };
+
+  function open(attached: string[], working = /./) {
+    const attach = (signature: string) => ({
+      book: attached.map((name) => upload(signature, Date.now() + 60 * minute, name)),
+    });
+    const get = vi.fn(async () => ({ status: 'success', data: data(attach('new')) }));
+    const row = { page: { target: { pageId: 'a' }, get }, data: data(attach('old')) };
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!working.test(url)) return new Response('Expired', { status: 403 });
+      return new Response(url.includes('.json') ? JSON.stringify(book) : url);
+    });
+    const texts = new Texts();
+    texts.pages.update([row as unknown as DataSourceQueryItem]);
+    return { texts, get, load: () => texts.load({ id: 'a', title: 'Regatta' } as ShelfBook) };
+  }
+
+  it('are loaded by name, from new addresses when the old ones fail', async () => {
+    const { texts, get } = open([name, boats!, tide!], /new/);
+    const [one, other] = await Promise.all([texts.image('a', boats!), texts.image('a', tide!)]);
+    expect(await one!.text()).toContain(boats);
+    expect(await other!.text()).toContain(tide);
+    expect(get).toHaveBeenCalledTimes(1);
+    await expect(texts.image('a', 'page-image-none.png')).rejects.toThrow('not available');
+  });
+
+  it('leave their captions behind when they are missing', async () => {
+    const { texts, load } = open([name, boats!]);
+    const measured = await measureImages(await load(), (src) => texts.image('a', src));
+    expect(measured.sections[0]!.blocks).toEqual([
+      image(boats!, 'Boats'),
+      { type: 'quote', blocks: [{ type: 'paragraph', inlines: [{ text: 'Low tide' }] }] },
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { text } from 'node:stream/consumers';
+import { buffer } from 'node:stream/consumers';
 
 type Json = Record<string, any>;
 
@@ -26,7 +26,9 @@ export function block(type: string, body: string | Json, children: Json[] = []):
 /** Enough of the Notion API, over HTTP, to publish pages with the real client. */
 export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } = {}) {
   const requests: string[] = [];
-  const uploads = new Map<string, { filename: string; body: string }>();
+  const uploads = new Map<string, { filename: string; body: string; data: Buffer }>();
+  /** Served at `/files/<name>`, as Notion's file store would. */
+  const files = new Map<string, Buffer>();
   let throttled = 0;
   const children = new Map<string, Json[]>();
   const register = (parent: string, blocks: Json[]) => {
@@ -37,12 +39,17 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
 
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url!, 'http://host');
-    const body = await text(request);
+    const data = await buffer(request);
+    const body = data.toString();
     requests.push(`${request.method} ${url.pathname}`);
     const send = (value: Json, status = 200, headers = {}) =>
       response
         .writeHead(status, { 'content-type': 'application/json', ...headers })
         .end(JSON.stringify(value));
+    if (url.pathname.startsWith('/files/')) {
+      const file = files.get(url.pathname.slice('/files/'.length));
+      return response.writeHead(file ? 200 : 403).end(file);
+    }
     if (throttled > 0) {
       throttled--;
       return send(
@@ -73,11 +80,13 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
     if (kind === 'file_uploads' && !id) {
       const { filename } = JSON.parse(body) as { filename: string };
       const upload = `upload-${uploads.size + 1}`;
-      uploads.set(upload, { filename, body: '' });
+      uploads.set(upload, { filename, body: '', data: Buffer.alloc(0) });
       return send({ object: 'file_upload', id: upload });
     }
     if (kind === 'file_uploads' && action === 'send') {
-      uploads.get(id!)!.body = body.slice(body.indexOf('{'), body.lastIndexOf('}') + 1);
+      // The one part of a multipart form, between its headers and the closing boundary.
+      const part = data.subarray(data.indexOf('\r\n\r\n') + 4, data.lastIndexOf('\r\n--'));
+      Object.assign(uploads.get(id!)!, { data: part, body: part.toString() });
       return send({ object: 'file_upload', id });
     }
     if (kind === 'data_sources')
@@ -96,6 +105,7 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
     uploads,
+    files,
     setBody,
     throttle: (times: number) => (throttled = times),
     close: () => server.close(),

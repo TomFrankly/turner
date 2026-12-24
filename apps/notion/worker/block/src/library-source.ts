@@ -8,7 +8,7 @@ import type {
 } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPage } from '@notionhq/custom-blocks/pages';
 import { RowFiles } from './row-files.ts';
-import { columns, coverFile, pageIcon, rowValues } from './rows.ts';
+import { columns, coverFiles, pageIcon, rowValues } from './rows.ts';
 import { Texts } from './texts.ts';
 import type { PageBook } from './view.ts';
 
@@ -28,7 +28,7 @@ export type LibraryState =
 /** The pages of a Notion data source, kept up to date, as books. */
 export class NotionLibrary {
   readonly #source: NotionDataSource;
-  readonly #covers = new RowFiles(coverFile);
+  readonly #covers = new RowFiles(coverFiles);
   readonly #texts = new Texts();
   #books = new Map<string, PageBook>();
   #pages = new Map<string, NotionPage>();
@@ -46,6 +46,10 @@ export class NotionLibrary {
     const book = this.#books.get(bookId);
     if (!book) throw new Error('This book is no longer in the library');
     return this.#texts.load(book);
+  }
+
+  async loadImage(bookId: string, src: string): Promise<Blob> {
+    return this.#texts.image(bookId, src);
   }
 
   async coverUrl(bookId: string, failed?: string): Promise<string | undefined> {

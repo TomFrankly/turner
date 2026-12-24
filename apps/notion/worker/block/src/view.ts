@@ -27,6 +27,12 @@ export interface LibraryServices {
   /** The words. Rejects with a message for the reader. */
   loadBook(bookId: string): Promise<Book>;
   /**
+   * A picture in the book, by the `src` of its block, which is a name and not an address. Bound to a book, this is the
+   * `ImageLoader` that `measureImages` and `PagePainter` of `@turner/typeset` take. Rejects when the picture is gone;
+   * they put its caption or an empty frame there.
+   */
+  loadImage(bookId: string, src: string): Promise<Blob>;
+  /**
    * An address from which a cover can be loaded now. Prefer it to `ShelfBook.coverUrl`, which may have expired; pass an
    * address that failed to get another. `undefined` when the book has no cover that this block can load.
    */
