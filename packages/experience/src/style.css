@@ -237,15 +237,27 @@
 
 .scrubber {
   position: relative;
+  /* The line lies low in it, so that a hand has something to aim at and the row below keeps its place. */
+  --line: 0.9rem;
   max-width: 60rem;
-  height: 1.8rem;
-  margin: 0 auto;
+  height: 2.75rem;
+  margin: -0.95rem auto 0;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .scrubber .marks {
   position: absolute;
-  inset: 50% 5px auto;
+  inset: auto 5px var(--line);
   height: 1px;
-  background: rgb(241 228 204 / 30%);
+  /* As far as the book has been turned. */
+  background: linear-gradient(
+    to right,
+    rgb(220 183 124 / 75%) calc(var(--here, 0) * 100%),
+    rgb(241 228 204 / 30%) 0
+  );
 }
 .scrubber .marks i {
   position: absolute;
@@ -258,12 +270,12 @@
 .scrubber input {
   appearance: none;
   position: absolute;
-  inset: 0;
+  inset: auto 0 calc(var(--line) - 0.9rem);
   width: 100%;
+  height: 1.8rem;
   margin: 0;
   background: none;
-  cursor: pointer;
-  touch-action: none;
+  pointer-events: none;
 }
 .scrubber input::-webkit-slider-thumb {
   appearance: none;
@@ -279,6 +291,53 @@
   border: 0;
   border-radius: 50%;
   background: var(--gilt);
+}
+.scrubber .marker {
+  position: absolute;
+  bottom: calc(var(--line) - 7px);
+  left: calc(5px + var(--there, 0) * (100% - 10px));
+  width: 1px;
+  height: 15px;
+  background: var(--paper);
+}
+.scrubber .destination {
+  position: absolute;
+  bottom: calc(100% - 0.4rem);
+  left: 0;
+  width: max-content;
+  max-width: min(20rem, calc(100cqw - 12px));
+  padding: 0.35rem 0.8rem 0.45rem;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--paper);
+  background: rgb(14 9 6 / 90%);
+  border-radius: 3px;
+  pointer-events: none;
+}
+/* Clear of the fingertip. */
+.scrubber[data-touch] .destination {
+  margin-bottom: 0.9rem;
+}
+.scrubber :is(.marker, .destination) {
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+.scrubber[data-shown] :is(.marker, .destination) {
+  opacity: 1;
+  transition-duration: 0s;
+}
+.destination b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 400;
+  text-wrap: balance;
+}
+.destination span {
+  font-size: 0.86em;
+  font-style: italic;
+  color: var(--paper-dim);
 }
 
 /* The contents page, laid over the left of the desk. */

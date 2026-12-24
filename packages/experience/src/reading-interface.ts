@@ -51,6 +51,7 @@ export class ReadingInterface {
   readonly #silence: () => void;
   #type: TypeChoices;
   #lastSpread = 0;
+  #scrubbing = false;
   /** What was last read out: the pages, and the layout they belong to. */
   #spokenPages = '';
 
@@ -87,7 +88,12 @@ export class ReadingInterface {
     };
     this.#controls = new Controls({
       ...commands,
-      seek: (leavesTurned) => session.goToPage(2 * leavesTurned),
+      seek: (page) => this.#goTo(page),
+      singlePage: () => session.singlePage,
+      engaged: (engaged) => {
+        this.#scrubbing = engaged;
+        this.#holdControls();
+      },
     });
     this.#controls.setSound(sounds.mode);
     this.#typePanel.setChoices(this.#type);
@@ -160,13 +166,19 @@ export class ReadingInterface {
   #showPlace(): void {
     const { session } = this.#options;
     this.#lastSpread = session.book.state.spread;
-    this.#controls.setSpread(this.#lastSpread);
+    this.#controls.setPage(session.page);
     this.#contents.setCurrent(session.section?.sectionId);
   }
 
   #choose(entry: TocEntry): void {
     this.#showContents(false);
-    this.#options.session.goToPage(entry.pageIndex);
+    this.#goTo(entry.pageIndex);
+  }
+
+  #goTo(page: number): void {
+    this.#options.session.goToPage(page);
+    // The session settles on one of the two pages only after it has announced the place.
+    this.#showPlace();
   }
 
   #showContents(open: boolean): void {
@@ -174,7 +186,8 @@ export class ReadingInterface {
     if (open) this.#showType(false);
     this.#contents.open = open;
     this.#controls.setContentsOpen(open);
-    this.#holdControls(open);
+    this.#holdControls();
+    if (!open) this.#presence.hide();
   }
 
   #showType(open: boolean): void {
@@ -182,12 +195,13 @@ export class ReadingInterface {
     if (open) this.#showContents(false);
     this.#typePanel.open = open;
     this.#controls.setTypeOpen(open);
-    this.#holdControls(open);
+    this.#holdControls();
+    if (!open) this.#presence.hide();
   }
 
-  #holdControls(held: boolean): void {
-    this.#presence.hold(held);
-    if (!held) this.#presence.hide();
+  #holdControls(): void {
+    if (this.#abort.signal.aborted) return;
+    this.#presence.hold(this.#contents.open || this.#typePanel.open || this.#scrubbing);
   }
 
   /** Any setting may be changed again before the last change has been carried out. */
