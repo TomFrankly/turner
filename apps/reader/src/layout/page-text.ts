@@ -1,4 +1,4 @@
-import type { GlyphRun, Page } from '@octavo/core';
+import type { GlyphRun, Page } from '@turner/core';
 
 /**
  * The words of a page in reading order. Runs on one baseline are joined into a line; a hyphen at a line

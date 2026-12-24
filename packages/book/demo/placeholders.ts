@@ -1,4 +1,4 @@
-import type { CoverArt, PageRasterizer } from '@octavo/core';
+import type { CoverArt, PageRasterizer } from '@turner/core';
 
 const LOREM =
   `Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt

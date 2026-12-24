@@ -1,4 +1,4 @@
-import type { BookDimensions } from '@octavo/core';
+import type { BookDimensions } from '@turner/core';
 import { BOARD_GAP, blockThickness, boardReach, type BookPose } from './pose.ts';
 
 /** Points spent on the bend at the gutter, and on the rest of the leaf. */

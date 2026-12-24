@@ -1,4 +1,4 @@
-import type { BookDimensions } from '@octavo/core';
+import type { BookDimensions } from '@turner/core';
 import {
   ACESFilmicToneMapping,
   Color,

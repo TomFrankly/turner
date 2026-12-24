@@ -1,4 +1,4 @@
-import type { BookDimensions } from '@octavo/core';
+import type { BookDimensions } from '@turner/core';
 
 /**
  * Posture of the binding in cross-section (x right, y up; every z is alike).

@@ -1,4 +1,4 @@
-import { PaperSheet } from '@octavo/paper';
+import { PaperSheet } from '@turner/paper';
 import { describe, expect, it } from 'vitest';
 import { GRIDS } from '../src/flying-leaf.ts';
 import { solvePose } from '../src/pose.ts';

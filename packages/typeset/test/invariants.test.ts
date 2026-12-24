@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { Block, Book, LaidOutBook, Page } from '@octavo/core';
+import type { Block, Book, LaidOutBook, Page } from '@turner/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadBundledFont } from '../src/node.ts';
 import { measureBook, type MeasuredLine } from '../src/report.ts';

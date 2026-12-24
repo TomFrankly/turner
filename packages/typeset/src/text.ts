@@ -1,4 +1,4 @@
-import type { GlyphRun, Inline, InkColor } from '@octavo/core';
+import type { GlyphRun, Inline, InkColor } from '@turner/core';
 import type { Face } from './fonts.ts';
 import type { BookStyle, FaceName } from './style.ts';
 import { leftProtrusion, rightProtrusion } from './protrusion.ts';

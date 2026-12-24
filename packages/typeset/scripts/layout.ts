@@ -5,7 +5,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { Book } from '@octavo/core';
+import type { Book } from '@turner/core';
 import { createTypesetter } from '../src/index.ts';
 import { loadBundledFont } from '../src/node.ts';
 

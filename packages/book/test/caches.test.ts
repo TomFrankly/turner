@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import type { PageImage } from '@octavo/core';
+import type { PageImage } from '@turner/core';
 import { LruCache } from '../src/lru-cache.ts';
 import { PageTextures } from '../src/page-textures.ts';
 

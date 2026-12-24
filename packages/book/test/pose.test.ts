@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BookDimensions } from '@octavo/core';
+import type { BookDimensions } from '@turner/core';
 import { baseHeight, blockThickness, boardReach, solvePose } from '../src/pose.ts';
 import { StackProfile } from '../src/stack-profile.ts';
 

@@ -1,4 +1,4 @@
-import type { GlyphRun, Page } from '@octavo/core';
+import type { GlyphRun, Page } from '@turner/core';
 import { describe, expect, it } from 'vitest';
 import { fingerprint } from '../src/layout/cache.ts';
 import { Folios, sectionAt } from '../src/layout/folios.ts';

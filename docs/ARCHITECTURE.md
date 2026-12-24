@@ -1,22 +1,22 @@
 # Architecture
 
-Octavo turns a public-domain text into a physical book you can pick up and read.
+Turner turns a public-domain text into a physical book you can pick up and read.
 
 ```
 source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ──PageRasterizer──▶ book ──▶ scene
                           (meaning)        (glyphs on pages)                (paper, boards)
 ```
 
-| Package             | Responsibility                                                   | Depends on      |
-| ------------------- | ---------------------------------------------------------------- | --------------- |
-| `@octavo/core`      | Shared types and units. No behaviour.                            | –               |
-| `@octavo/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core            |
-| `@octavo/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core            |
-| `@octavo/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core            |
-| `@octavo/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core            |
-| `@octavo/book`      | Three.js book: binding, page blocks, page textures, page turning | core, paper     |
-| `@octavo/scene`     | Desk, light, dust, camera, post-processing                       | core            |
-| `@octavo/reader`    | The app: wires everything together                                | all             |
+| Package             | Responsibility                                                   | Depends on  |
+| ------------------- | ---------------------------------------------------------------- | ----------- |
+| `@turner/core`      | Shared types and units. No behaviour.                            | –           |
+| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core        |
+| `@turner/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core        |
+| `@turner/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core        |
+| `@turner/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core        |
+| `@turner/book`      | Three.js book: binding, page blocks, page textures, page turning | core, paper |
+| `@turner/scene`     | Desk, light, dust, camera, post-processing                       | core        |
+| `@turner/reader`    | The app: wires everything together                               | all         |
 
 `typeset` never imports three.js, and `book` never imports `typeset`; they meet at
 `PageRasterizer`. Units and axes are defined in `packages/core/src/physical.ts`.
@@ -24,13 +24,13 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 ## Package entry points
 
 ```ts
-// @octavo/gutenberg — runs in Node and the browser
+// @turner/gutenberg — runs in Node and the browser
 parseGutenbergHtml(html: string, overrides?: Partial<BookMeta>): Book;
 parseGutenbergText(text: string, overrides?: Partial<BookMeta>): Book;
 
-// @octavo/typeset — runs in Node and the browser
+// @turner/typeset — runs in Node and the browser
 interface FontLoader { (file: string): Promise<ArrayBuffer> }
-createTypesetter(options: { loadFont: FontLoader; style?: Partial<BookStyle> }): Promise<Typesetter>;
+createTypesetter(options: { loadFont: FontLoader; style?: StyleOverrides; languages?: string[] }): Promise<Typesetter>;
 interface Typesetter {
   layout(book: Book): LaidOutBook;
   drawPage(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -39,10 +39,12 @@ interface Typesetter {
 // Drawing needs only the laid-out book and the fonts, never the source text.
 createPageRasterizer(book: LaidOutBook, options: { loadFont: FontLoader }): Promise<PageRasterizer>;
 
-// @octavo/cover — browser canvas
-composeJacket(spec: JacketSpec): Promise<CoverArt>;
+// @turner/cover — browser canvas
+loadJacketSpec(url: string): Promise<JacketSpec>;
+composeJacket(spec: JacketSpec): Promise<JacketArt>;   // CoverArt plus the palette used
 
-// @octavo/paper — no DOM, no three.js
+// @turner/paper — no DOM, no three.js
+class SheetGroup { insert(sheet, index?); remove(sheet); step(dt); }  // keeps several sheets in order
 class PaperSheet {
   constructor(options: PaperSheetOptions);
   readonly columns: number; readonly rows: number;
@@ -56,14 +58,14 @@ class PaperSheet {
   readonly atRest: boolean;
 }
 
-// @octavo/book — three.js
+// @turner/book — three.js
 class BookObject extends THREE.Group {
   constructor(options: { dimensions: BookDimensions; rasterizer: PageRasterizer; cover: CoverArt });
   readonly state: BookState;                    // closed | opening | open | closing, spread
   open(): void; close(): void;
   goToPage(pageIndex: number): void; next(): void; previous(): void;
-  update(dt: number): void;
-  addEventListener('spreadchange' | 'statechange', ...)
+  update(dt: number): boolean;                  // whether anything changed
+  addEventListener('spreadchange' | 'statechange' | 'motion', ...)
 }
 class BookInteraction {                         // pointer → grab, drag, flick, click
   constructor(book: BookObject, camera: THREE.Camera, element: HTMLElement);
@@ -71,7 +73,7 @@ class BookInteraction {                         // pointer → grab, drag, flick
   readonly active: boolean;
 }
 
-// @octavo/scene — three.js
+// @turner/scene — three.js
 class Study {                                   // the room, desk, lights and dust; desk top at y = 0
   constructor(options: { canvas: HTMLCanvasElement; quality?: 'low' | 'medium' | 'high' });
   readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera;
@@ -79,6 +81,8 @@ class Study {                                   // the room, desk, lights and du
   setView(view: 'desk' | 'reading' | 'close', options?: { immediate?: boolean }): void;
   /** Nudges nearby dust, for instance when a page turns. World cm and cm/s. */
   disturbAir(position: THREE.Vector3, velocity: THREE.Vector3): void;
+  setMood(mood: 'afternoon' | 'evening', options?: { immediate?: boolean }): void;
+  setBookExtent(extent: { pageWidth: number; pageHeight: number; thickness: number }): void;
   resize(): void; render(dt: number): void; dispose(): void;
 }
 ```

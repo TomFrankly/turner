@@ -1,4 +1,4 @@
-import type { PageRasterizer } from '@octavo/core';
+import type { PageRasterizer } from '@turner/core';
 import {
   LinearFilter,
   LinearMipmapLinearFilter,

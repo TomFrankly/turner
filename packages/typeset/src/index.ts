@@ -1,4 +1,4 @@
-import type { Book, LaidOutBook } from '@octavo/core';
+import type { Book, LaidOutBook } from '@turner/core';
 import { PagePainter, type Context2D } from './raster.ts';
 import { BookTypesetter, type TypesetterOptions } from './typesetter.ts';
 

@@ -240,7 +240,7 @@ export class PaperMaterial extends MeshStandardMaterial {
   }
 
   override customProgramCacheKey(): string {
-    return this.defines?.LEAF === undefined ? 'octavo-paper' : 'octavo-leaf';
+    return this.defines?.LEAF === undefined ? 'turner-paper' : 'turner-leaf';
   }
 }
 
@@ -278,6 +278,6 @@ export function shadowMaterial(distance: number, side: Side = DoubleSide): MeshD
       gl_Position = projectionMatrix * mvPosition;`,
     );
   };
-  material.customProgramCacheKey = () => `octavo-shadow-${distance.toFixed(3)}`;
+  material.customProgramCacheKey = () => `turner-shadow-${distance.toFixed(3)}`;
   return material;
 }

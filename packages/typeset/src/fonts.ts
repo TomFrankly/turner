@@ -1,5 +1,5 @@
 import * as hb from 'harfbuzzjs';
-import type { FontRef } from '@octavo/core';
+import type { FontRef } from '@turner/core';
 
 /** Reads a font file by its name within the font directory. */
 export interface FontLoader {

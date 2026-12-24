@@ -1,4 +1,4 @@
-import type { Inline } from '@octavo/core';
+import type { Inline } from '@turner/core';
 import { mergeInlines } from './inline.ts';
 
 const NBSP = '\u00a0';

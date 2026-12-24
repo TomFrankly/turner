@@ -6,7 +6,7 @@ import type {
   PageKind,
   Section,
   TocEntry,
-} from '@octavo/core';
+} from '@turner/core';
 import { breakTitle, DisplayComposer } from './compose.ts';
 import { drawOrnament, FlowBuilder, solid, type FlowContext } from './flow.ts';
 import { Face, loadFaces, type FontLoader } from './fonts.ts';

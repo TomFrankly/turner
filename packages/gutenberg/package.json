@@ -1,5 +1,5 @@
 {
-  "name": "@octavo/gutenberg",
+  "name": "@turner/gutenberg",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@turner/core": "0.1.0",
     "parse5": "^8.1.1"
   }
 }

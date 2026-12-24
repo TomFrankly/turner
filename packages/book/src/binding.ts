@@ -1,4 +1,4 @@
-import type { BookDimensions, CoverArt } from '@octavo/core';
+import type { BookDimensions, CoverArt } from '@turner/core';
 import {
   BufferAttribute,
   BufferGeometry,

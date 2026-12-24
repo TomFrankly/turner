@@ -1,4 +1,4 @@
-import type { Block, Inline, InlineStyle, VerseLine } from '@octavo/core';
+import type { Block, Inline, InlineStyle, VerseLine } from '@turner/core';
 import {
   attribute,
   childrenOf,

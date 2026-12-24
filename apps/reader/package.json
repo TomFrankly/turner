@@ -1,5 +1,5 @@
 {
-  "name": "@octavo/reader",
+  "name": "@turner/reader",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -11,6 +11,11 @@
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
+    "@turner/book": "0.1.0",
+    "@turner/core": "0.1.0",
+    "@turner/cover": "0.1.0",
+    "@turner/scene": "0.1.0",
+    "@turner/typeset": "0.1.0",
     "three": "^0.187.0"
   }
 }

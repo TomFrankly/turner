@@ -33,7 +33,11 @@ export interface Section {
 }
 
 export type Block =
-  | { type: 'paragraph'; inlines: Inline[]; /** Continues the thought before a quote or verse; no indent. */ continuation?: boolean }
+  | {
+      type: 'paragraph';
+      inlines: Inline[];
+      /** Continues the thought before a quote or verse; no indent. */ continuation?: boolean;
+    }
   | { type: 'heading'; level: 1 | 2 | 3; inlines: Inline[] }
   | { type: 'quote'; blocks: Block[]; variant?: 'letter' | 'extract' | 'inscription' }
   | { type: 'verse'; lines: VerseLine[] }

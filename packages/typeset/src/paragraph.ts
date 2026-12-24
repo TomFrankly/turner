@@ -1,4 +1,4 @@
-import type { GlyphRun } from '@octavo/core';
+import type { GlyphRun } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { breakLines, type Breakpoint, type BrokenLine, type Setting } from './linebreak.ts';
 import type { Fragment, StyledRun, TextShaper } from './text.ts';

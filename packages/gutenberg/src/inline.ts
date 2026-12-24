@@ -1,4 +1,4 @@
-import type { Inline, InlineStyle } from '@octavo/core';
+import type { Inline, InlineStyle } from '@turner/core';
 
 const SPACE = /[ \t\r\n\f\u00a0\u2002\u2003\u2009\u200a\u202f\ufeff]+/g;
 

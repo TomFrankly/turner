@@ -1,4 +1,4 @@
-import type { BookMeta } from '@octavo/core';
+import type { BookMeta } from '@turner/core';
 import { typographicText } from './typography.ts';
 import { attribute, find, isElement, descendants, squash, textOf, type Node } from './dom.ts';
 

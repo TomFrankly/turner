@@ -1,4 +1,4 @@
-import type { LaidOutBook } from '@octavo/core';
+import type { LaidOutBook } from '@turner/core';
 
 const DATABASE = 'turner';
 const STORE = 'layouts';

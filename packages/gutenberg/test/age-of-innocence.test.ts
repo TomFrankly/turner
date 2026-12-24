@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import type { Block } from '@octavo/core';
+import type { Block } from '@turner/core';
 import { parseGutenbergHtml } from '../src/index.ts';
 import { blockText, sectionText, wordsOf } from './helpers.ts';
 

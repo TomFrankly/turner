@@ -1,4 +1,4 @@
-import type { SectionKind } from '@octavo/core';
+import type { SectionKind } from '@turner/core';
 
 const CARDINALS =
   'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred';

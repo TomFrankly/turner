@@ -1,4 +1,4 @@
-import type { CoverArt } from '@octavo/core';
+import type { CoverArt } from '@turner/core';
 
 /** Everything needed to design a jacket. Only `title` and `author` are required. */
 export interface JacketSpec {

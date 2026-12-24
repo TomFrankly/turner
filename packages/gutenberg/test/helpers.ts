@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Block, Book, Section } from '@octavo/core';
+import type { Block, Book, Section } from '@turner/core';
 
 export const fixture = (name: string): string =>
   readFileSync(new URL(`./fixtures/${name}.html.txt`, import.meta.url), 'utf8');

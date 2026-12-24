@@ -1,4 +1,4 @@
-import type { LaidOutBook, TocEntry } from '@octavo/core';
+import type { LaidOutBook, TocEntry } from '@turner/core';
 
 /** What the interface needs to know about a layout: everything but the glyphs. */
 export interface LayoutSummary {

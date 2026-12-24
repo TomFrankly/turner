@@ -1,5 +1,5 @@
-import type { BookDimensions } from '@octavo/core';
-import { PaperSheet, SheetSurface, type SupportSurface } from '@octavo/paper';
+import type { BookDimensions } from '@turner/core';
+import { PaperSheet, SheetSurface, type SupportSurface } from '@turner/paper';
 import {
   BufferAttribute,
   BufferGeometry,

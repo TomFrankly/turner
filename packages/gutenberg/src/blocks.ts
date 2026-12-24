@@ -1,4 +1,4 @@
-import type { Block, Inline, VerseLine } from '@octavo/core';
+import type { Block, Inline, VerseLine } from '@turner/core';
 import { collapseInlines, plainText } from './inline.ts';
 
 export const ORNAMENT = '* * *';

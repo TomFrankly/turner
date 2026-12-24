@@ -1,6 +1,6 @@
 import './style.css';
-import { composeJacket, loadJacketSpec, type JacketSpec } from '@octavo/cover';
-import { Study } from '@octavo/scene';
+import { composeJacket, loadJacketSpec, type JacketSpec } from '@turner/cover';
+import { Study } from '@turner/scene';
 import { LayoutService } from './layout/client.ts';
 import { BookNotFoundError, loadManifest, type BookManifest } from './manifest.ts';
 import { bookDimensions } from './dimensions.ts';

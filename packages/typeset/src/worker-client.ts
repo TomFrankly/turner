@@ -1,4 +1,4 @@
-import type { Book, LaidOutBook, PageRasterizer } from '@octavo/core';
+import type { Book, LaidOutBook, PageRasterizer } from '@turner/core';
 import type { PageInk } from './raster.ts';
 import type { StyleOverrides } from './style.ts';
 

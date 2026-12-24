@@ -1,4 +1,4 @@
-import type { DisplayItem } from '@octavo/core';
+import type { DisplayItem } from '@turner/core';
 
 /**
  * Chapter pagination by dynamic programming, in the spirit of M. F. Plass, "Optimal Pagination

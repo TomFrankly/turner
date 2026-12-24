@@ -1,4 +1,4 @@
-import type { Block, Inline, Section, SectionKind } from '@octavo/core';
+import type { Block, Inline, Section, SectionKind } from '@turner/core';
 import { attributionOf } from './blocks.ts';
 import type { DropListener, DropReason, Flow, Source } from './flow.ts';
 import {

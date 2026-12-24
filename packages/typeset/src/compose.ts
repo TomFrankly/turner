@@ -1,4 +1,4 @@
-import type { DisplayItem, InkColor } from '@octavo/core';
+import type { DisplayItem, InkColor } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { Paragraph } from './paragraph.ts';
 import type { PageMetrics } from './style.ts';

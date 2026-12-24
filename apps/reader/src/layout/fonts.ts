@@ -1,4 +1,4 @@
-import type { FontLoader } from '@octavo/typeset';
+import type { FontLoader } from '@turner/typeset';
 
 const urls = import.meta.glob<string>('../../../../packages/typeset/fonts/*.{ttf,otf,woff2}', {
   query: '?url',

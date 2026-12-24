@@ -1,5 +1,5 @@
 {
-  "name": "octavo",
+  "name": "turner",
   "private": true,
   "version": "0.1.0",
   "description": "Read public-domain books as physical objects: real typesetting, simulated paper, and a desk to read at.",
@@ -13,11 +13,13 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "dev": "npm run dev -w @octavo/reader",
-    "build": "npm run build -w @octavo/reader",
+    "dev": "npm run dev -w @turner/reader",
+    "build": "npm run build -w @turner/reader",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "smoke": "npm run smoke -w @turner/reader",
+    "ingest": "tsx scripts/ingest.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -29,5 +31,9 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TomFrankly/turner.git"
   }
 }

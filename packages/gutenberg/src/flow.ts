@@ -1,4 +1,4 @@
-import type { Block, Inline } from '@octavo/core';
+import type { Block, Inline } from '@turner/core';
 
 /** A source document flattened to headings and blocks, before it is known what the headings mean. */
 export type Flow =

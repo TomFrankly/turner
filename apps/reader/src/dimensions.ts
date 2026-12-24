@@ -1,5 +1,5 @@
-import { CM_PER_POINT, type BookDimensions } from '@octavo/core';
-import { resolveStyle } from '@octavo/typeset';
+import { CM_PER_POINT, type BookDimensions } from '@turner/core';
+import { resolveStyle } from '@turner/typeset';
 import type { BookManifest } from './manifest.ts';
 
 /** Used for a manifest that does not say how long its book is, cm-true only after layout. */

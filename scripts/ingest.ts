@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { Block, Book } from '@octavo/core';
+import type { Block, Book } from '@turner/core';
 import {
   parseGutenbergHtml,
   parseGutenbergText,
@@ -69,7 +69,7 @@ async function fromCatalogue(id: string): Promise<{ path?: string; content: stri
   if (cached) return { path: resolve(cached), content: await readFile(cached, 'utf8') };
   for (const format of ['html.images', 'txt.utf-8']) {
     const response = await fetch(`https://www.gutenberg.org/ebooks/${id}.${format}`, {
-      headers: { 'User-Agent': 'octavo-ingest/0.1' },
+      headers: { 'User-Agent': 'turner-ingest/0.1' },
     });
     if (response.ok) return { content: await response.text() };
     if (response.status !== 404)

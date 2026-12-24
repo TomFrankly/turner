@@ -1,4 +1,4 @@
-import type { StyleOverrides } from '@octavo/typeset';
+import type { StyleOverrides } from '@turner/typeset';
 import type { LayoutSummary } from './folios.ts';
 
 export interface OpenRequest {

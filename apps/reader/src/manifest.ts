@@ -1,4 +1,4 @@
-import type { StyleOverrides } from '@octavo/typeset';
+import type { StyleOverrides } from '@turner/typeset';
 
 /**
  * Everything the reader needs to know about one title. A manifest is data: adding a book means adding

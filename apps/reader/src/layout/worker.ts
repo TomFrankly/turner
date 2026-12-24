@@ -1,5 +1,5 @@
-import type { Book, LaidOutBook, PageRasterizer } from '@octavo/core';
-import { createPageRasterizer, createTypesetter } from '@octavo/typeset';
+import type { Book, LaidOutBook, PageRasterizer } from '@turner/core';
+import { createPageRasterizer, createTypesetter } from '@turner/typeset';
 import { fingerprint, readCachedLayout, writeCachedLayout } from './cache.ts';
 import { loadFont } from './fonts.ts';
 import { summarize, type LayoutSummary } from './folios.ts';

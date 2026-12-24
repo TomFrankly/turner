@@ -1,5 +1,11 @@
 import { MathUtils, type PerspectiveCamera, Vector3 } from 'three';
-import { type BookExtent, eyeDirection, frameView, type PageSide, type StudyView } from './framing.ts';
+import {
+  type BookExtent,
+  eyeDirection,
+  frameView,
+  type PageSide,
+  type StudyView,
+} from './framing.ts';
 import { Spring } from './spring.ts';
 
 const DEG = Math.PI / 180;

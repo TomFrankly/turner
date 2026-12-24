@@ -1,4 +1,4 @@
-import type { TocEntry } from '@octavo/core';
+import type { TocEntry } from '@turner/core';
 import { headingOf } from '../layout/folios.ts';
 import { element } from './dom.ts';
 

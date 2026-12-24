@@ -1,6 +1,6 @@
-import { BookInteraction, BookObject, spreadOfPage, type BookMotion } from '@octavo/book';
-import type { CoverArt, TocEntry } from '@octavo/core';
-import type { Mood, PageSide, Study } from '@octavo/scene';
+import { BookInteraction, BookObject, spreadOfPage, type BookMotion } from '@turner/book';
+import type { CoverArt, TocEntry } from '@turner/core';
+import type { Mood, PageSide, Study } from '@turner/scene';
 import { Vector3 } from 'three';
 import { bookDimensions } from './dimensions.ts';
 import { PageGestures } from './page-gestures.ts';

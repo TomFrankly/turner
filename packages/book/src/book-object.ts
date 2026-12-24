@@ -1,5 +1,5 @@
-import type { BookDimensions, PageRasterizer } from '@octavo/core';
-import { PaperSheet, SheetGroup, type Side as PaperSide, type SupportSurface } from '@octavo/paper';
+import type { BookDimensions, PageRasterizer } from '@turner/core';
+import { PaperSheet, SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
 import {
   Color,
   DataTexture,
@@ -69,7 +69,7 @@ const POSE_LAG = 0.16;
  */
 export class BookObject extends Group<BookEventMap> {
   readonly dimensions: BookDimensions;
-  /** Book-local space as defined by `@octavo/core`: the gutter near x = 0. */
+  /** Book-local space as defined by `@turner/core`: the gutter near x = 0. */
   readonly local = new Group();
   /** Set whenever the picture has changed; clear it after rendering. */
   needsRender = true;

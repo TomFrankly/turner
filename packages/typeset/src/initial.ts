@@ -1,4 +1,4 @@
-import type { DisplayItem, Inline } from '@octavo/core';
+import type { DisplayItem, Inline } from '@turner/core';
 import type { Face } from './fonts.ts';
 import type { StyledRun, TextShaper } from './text.ts';
 

@@ -1,4 +1,4 @@
-import type { Block, Book, Inline } from '@octavo/core';
+import type { Block, Book, Inline } from '@turner/core';
 
 const p = (text: string): Block => ({ type: 'paragraph', inlines: [{ text }] });
 const rich = (...inlines: Inline[]): Block => ({ type: 'paragraph', inlines });

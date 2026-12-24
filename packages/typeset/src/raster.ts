@@ -1,4 +1,4 @@
-import type { InkColor, LaidOutBook, PageImage, PageRasterizer } from '@octavo/core';
+import type { InkColor, LaidOutBook, PageImage, PageRasterizer } from '@turner/core';
 import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
 
 export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;

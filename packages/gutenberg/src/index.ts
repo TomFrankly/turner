@@ -1,5 +1,5 @@
 import { parse } from 'parse5';
-import type { Book, BookMeta, SectionKind } from '@octavo/core';
+import type { Book, BookMeta, SectionKind } from '@turner/core';
 import { descendants, textOf } from './dom.ts';
 import type { DropListener } from './flow.ts';
 import { readHtml } from './html.ts';

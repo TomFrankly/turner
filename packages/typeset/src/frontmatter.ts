@@ -1,4 +1,4 @@
-import type { BookMeta, DisplayItem, Section } from '@octavo/core';
+import type { BookMeta, DisplayItem, Section } from '@turner/core';
 import type { DisplayComposer } from './compose.ts';
 import { breakTitle, rankTitle, tint } from './compose.ts';
 import { drawOrnament } from './flow.ts';

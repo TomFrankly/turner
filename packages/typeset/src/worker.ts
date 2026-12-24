@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import type { Book, LaidOutBook } from '@octavo/core';
+import type { Book, LaidOutBook } from '@turner/core';
 import type { PagePainter } from './raster.ts';
 import type { WorkerReply, WorkerRequest } from './worker-client.ts';
 

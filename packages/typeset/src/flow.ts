@@ -1,4 +1,4 @@
-import type { Block, DisplayItem, Inline } from '@octavo/core';
+import type { Block, DisplayItem, Inline } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { makeInitial } from './initial.ts';
 import { asterism, type Ornament } from './ornaments.ts';

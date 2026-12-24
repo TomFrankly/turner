@@ -1,5 +1,5 @@
 {
-  "name": "@octavo/typeset",
+  "name": "@turner/typeset",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@turner/core": "0.1.0",
     "harfbuzzjs": "^1.6.4",
     "hyphen": "^1.14.1"
   }

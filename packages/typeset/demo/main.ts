@@ -2,7 +2,7 @@
  * Lays a book out in the browser and shows it spread by spread. `?page=12&width=900`; add
  * `&specimen` for a short book that uses every construct.
  */
-import type { Book } from '@octavo/core';
+import type { Book } from '@turner/core';
 import bookUrl from '../../../books/age-of-innocence/book.json?url';
 import { fixture } from '../test/fixture.ts';
 import { createPageRasterizer, createTypesetter } from '../src/index.ts';

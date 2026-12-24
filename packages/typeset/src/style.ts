@@ -1,4 +1,4 @@
-import type { FontKey, PageMargins, TrimSize } from '@octavo/core';
+import type { FontKey, PageMargins, TrimSize } from '@turner/core';
 
 /** One face of the type family. `weight` positions the `wght` axis of a variable font. */
 export interface FaceSpec {

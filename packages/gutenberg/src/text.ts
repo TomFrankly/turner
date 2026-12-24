@@ -1,4 +1,4 @@
-import type { Inline, InlineStyle, VerseLine } from '@octavo/core';
+import type { Inline, InlineStyle, VerseLine } from '@turner/core';
 import { isOrnament, ORNAMENT, attributionOf, versesFromLines } from './blocks.ts';
 import type { DropListener, Flow, Source } from './flow.ts';
 import { mostCommon } from './structure.ts';

@@ -1,4 +1,4 @@
-import type { GlyphRun, LaidOutBook, Page } from '@octavo/core';
+import type { GlyphRun, LaidOutBook, Page } from '@turner/core';
 import type { Face } from './fonts.ts';
 import { leftProtrusion, rightProtrusion } from './protrusion.ts';
 import { pageMetrics, type BookStyle } from './style.ts';

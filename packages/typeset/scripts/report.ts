@@ -4,7 +4,7 @@
  *   npx tsx packages/typeset/scripts/report.ts books/<slug>/book.json
  */
 import { readFile } from 'node:fs/promises';
-import type { Book } from '@octavo/core';
+import type { Book } from '@turner/core';
 import { loadBundledFont } from '../src/node.ts';
 import { measureBook } from '../src/report.ts';
 import { pageMetrics } from '../src/style.ts';
