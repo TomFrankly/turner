@@ -40,9 +40,13 @@ describe('a book taken from its shelf', () => {
   });
   afterAll(() => vi.unstubAllGlobals());
 
-  const books: Pick<ShelfBook, 'size' | 'pageCount'>[] = [
+  const books: Pick<ShelfBook, 'size' | 'pageCount' | 'wordCount'>[] = [
     { pageCount: 362, size: { width: 14.86, height: 21.6 } },
     { pageCount: 48 },
+    { pageCount: 24 },
+    { pageCount: 6 },
+    { wordCount: 5000, size: { width: 21, height: 29.7 } },
+    { size: { thickness: 0.3 }, pageCount: 80 },
     { pageCount: 1200 },
     { pageCount: 200, size: { width: 24, height: 30 } },
     { pageCount: 90, size: { width: 9, height: 14, thickness: 3 } },

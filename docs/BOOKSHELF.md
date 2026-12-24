@@ -27,8 +27,8 @@ source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶
 | `apps/notion`        | The library as a Notion custom block                                                                         |
 
 The shelf and an opened book show the same design: `TakenBook.artwork()` composes at reading resolution what the shelf
-paints small. Books of 24 pages or fewer are stapled pamphlets, about 0.3 cm thick. A `BookObject` cannot be as thin, so
-the reader scales it to `TakenBook.size`.
+paints small. Books of 24 pages or fewer are stapled pamphlets, about 0.3 cm thick; `bindingOf` gives a `BookObject` the
+same shape and size.
 
 The types that join them are in `packages/core/src/library.ts`.
 

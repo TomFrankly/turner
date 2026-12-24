@@ -2,6 +2,7 @@ import type { BookDimensions, CoverArt } from '@turner/core';
 import {
   BufferAttribute,
   BufferGeometry,
+  CapsuleGeometry,
   DoubleSide,
   Group,
   Mesh,
@@ -16,9 +17,18 @@ import {
   type Texture,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clothNormals, headbandTexture, printedJacket } from './materials.ts';
 import { pageTexture } from './page-textures.ts';
-import { boardReach, GROOVE, spinePoint, type BookPose } from './pose.ts';
+import {
+  blockThickness,
+  boardReach,
+  FOLD_ROUND,
+  GROOVE,
+  hasBoards,
+  spinePoint,
+  type BookPose,
+} from './pose.ts';
 import { StripGeometry } from './strip.ts';
 
 /** Jacket artwork with, optionally, printed flaps; otherwise they take up the colour at the fore-edge. */
@@ -37,10 +47,12 @@ const SPINE_POINTS = 28;
 const HEADBAND_RINGS = 28;
 const HEADBAND_SIDES = 7;
 const HEADBAND_RADIUS = 0.085;
+/** Staples of a pamphlet: length, thickness, and how far from its middle, as a share of its height. */
+const STAPLE = { length: 1.15, radius: 0.04, at: 0.26 };
 
 /**
  * Case and dust jacket: two boards that swing on the spine, the flexible strip joining them, the
- * endpapers pasted inside and the headbands.
+ * endpapers pasted inside and the headbands. A book without boards has a card cover and two staples instead.
  *
  * Board-local axes: x from the hinge to the fore-edge, y away from the hinge line across the
  * thickness. The inner face lies at y = 0 on both boards.
@@ -55,7 +67,8 @@ export class Binding extends Group {
   private readonly backHinge: Mesh<StripGeometry>;
   private readonly clothSpine: Mesh<StripGeometry>;
   private readonly lining: Mesh<StripGeometry>;
-  private readonly headbands: Mesh;
+  private readonly headbands: Mesh | null = null;
+  private readonly staples: Mesh | null = null;
   private readonly textures: Texture[] = [];
   private readonly materials: Material[] = [];
   /** Control points of the jacket's path around the spine, x, y pairs from front to back. */
@@ -113,9 +126,7 @@ export class Binding extends Group {
         side: DoubleSide,
       }),
     );
-    const silk = headbandTexture(cover.clothColor);
-    silk.repeat.set(4, 1);
-    this.textures.push(weave, silk);
+    this.textures.push(weave);
 
     // Around the spine the outside of the jacket carries on from the panels; its share of the panel
     // artwork is that of the groove.
@@ -145,10 +156,6 @@ export class Binding extends Group {
     }
     this.clothSpine = new Mesh(new StripGeometry(SPINE_POINTS, length - 0.02), shaded);
     this.lining = new Mesh(new StripGeometry(SPINE_POINTS, dimensions.pageHeight - 0.02), shaded);
-    this.headbands = new Mesh(
-      headbandGeometry(),
-      this.keep(new MeshStandardMaterial({ map: silk, roughness: 0.6 })),
-    );
     this.add(
       this.frontBoard,
       this.backBoard,
@@ -157,8 +164,23 @@ export class Binding extends Group {
       this.backHinge,
       this.clothSpine,
       this.lining,
-      this.headbands,
     );
+    if (hasBoards(dimensions)) {
+      const silk = headbandTexture(cover.clothColor);
+      silk.repeat.set(4, 1);
+      this.textures.push(silk);
+      this.headbands = new Mesh(
+        headbandGeometry(),
+        this.keep(new MeshStandardMaterial({ map: silk, roughness: 0.6 })),
+      );
+      this.add(this.headbands);
+    } else {
+      this.staples = new Mesh(
+        stapleGeometry(dimensions.pageHeight),
+        this.keep(new MeshStandardMaterial({ color: '#c4c3bf', metalness: 0.9, roughness: 0.34 })),
+      );
+      this.add(this.staples);
+    }
     this.traverse((object: Object3D) => {
       if (!(object instanceof Mesh)) return;
       object.castShadow = object.receiveShadow = true;
@@ -172,7 +194,7 @@ export class Binding extends Group {
     this.backBoard.position.set(pose.rightHingeX, pose.rightHingeY, 0);
     this.backBoard.rotation.z = pose.rightBoardAngle;
     this.updateSpine(pose);
-    this.updateHeadbands(pose);
+    this.updateStitching(pose);
   }
 
   dispose(): void {
@@ -202,23 +224,26 @@ export class Binding extends Group {
     const reach = boardReach(d);
     const length = d.pageHeight + 2 * d.boardSquare;
 
+    const boarded = hasBoards(d);
+    // Card runs right up to the fold.
+    const from = boarded ? GROOVE : 0;
     const board = new Mesh(
-      new RoundedBoxGeometry(reach - GROOVE, b - SINK, length, 2, 0.05),
-      cloth,
+      new RoundedBoxGeometry(reach - from, b - SINK, length, 2, Math.min(0.05, (b - SINK) * 0.4)),
+      boarded ? cloth : endpaper,
     );
-    chamferJoint(board.geometry, -out);
+    if (boarded) chamferJoint(board.geometry, -out);
     projectUvs(board.geometry);
-    board.position.set((reach + GROOVE) / 2, (out * (b + SINK)) / 2, 0);
+    board.position.set((reach + from) / 2, (out * (b + SINK)) / 2, 0);
 
     // The endpaper runs from the gutter across the joint and stops short of the board's edges.
-    const paperWidth = reach - 0.35;
-    const paper = new Mesh(new PlaneGeometry(paperWidth, length - 0.7), endpaper);
+    const paperWidth = reach - (boarded ? 0.35 : 0.02);
+    const paper = new Mesh(new PlaneGeometry(paperWidth, length - (boarded ? 0.7 : 0)), endpaper);
     paper.rotation.x = (out * Math.PI) / 2;
     paper.position.set(paperWidth / 2, 0, 0);
 
     // Outside, round the fore-edge and in again; the artwork gives way to the flap halfway round.
     const e = JACKET_OFFSET;
-    const corner = 0.05;
+    const corner = Math.min(0.05, b / 2);
     const around = (y: number, sign: 1 | -1, i: number): [number, number] => {
       const angle = (Math.PI / 2) * (i / 9);
       return [
@@ -233,7 +258,8 @@ export class Binding extends Group {
     const flap = new StripGeometry(12, length);
     const fold: [number, number][] = [[reach + e, b / 2]];
     for (let i = 0; i < 10; i++) fold.push(around(corner, -1, i));
-    fold.push([reach - FLAP_WIDTH, -e]);
+    // A jacket has flaps; the cover of a pamphlet ends at the fore-edge.
+    fold.push([reach - (boarded ? FLAP_WIDTH : corner), -e]);
 
     // The back board is traversed the other way round, so that normals still face outward.
     const place = (strip: StripGeometry, path: [number, number][]) => {
@@ -255,6 +281,7 @@ export class Binding extends Group {
     const spineX = -Math.sin(pose.tilt);
     const spineY = -Math.cos(pose.tilt);
     const outer = d.boardThickness + JACKET_OFFSET;
+    const boarded = hasBoards(d);
 
     // Front board: outward is +90° from its direction; back board: -90°.
     const fx = Math.cos(pose.leftBoardAngle);
@@ -262,6 +289,11 @@ export class Binding extends Group {
     const bx = Math.cos(pose.rightBoardAngle);
     const by = Math.sin(pose.rightBoardAngle);
     const corner = (hx: number, hy: number, ox: number, oy: number, at: number) => {
+      if (!boarded) {
+        c[at] = hx + ox * outer;
+        c[at + 1] = hy + oy * outer;
+        return;
+      }
       const x = ox * outer + spineX * outer * 0.8;
       const y = oy * outer + spineY * outer * 0.8;
       const scale = outer / Math.max(outer, Math.hypot(x, y) * 0.86);
@@ -275,13 +307,14 @@ export class Binding extends Group {
     c[12] = pose.rightHingeX + bx * GROOVE + by * outer;
     c[13] = pose.rightHingeY + by * GROOVE - bx * outer;
     // The French groove: the jacket sags a little between board and shoulder.
-    const sag = 0.09;
+    const sag = boarded ? 0.09 : 0;
     c[2] = (c[0]! + c[4]!) / 2 + fy * sag;
     c[3] = (c[1]! + c[5]!) / 2 - fx * sag;
     c[10] = (c[8]! + c[12]!) / 2 - by * sag;
     c[11] = (c[9]! + c[13]!) / 2 + bx * sag;
     const upright = Math.sin(pose.tilt) ** 2;
-    const bulge = 0.3 * upright;
+    const round = boarded ? 0.3 : FOLD_ROUND * (blockThickness(d) + 2 * outer);
+    const bulge = round * upright;
     c[6] = (c[4]! + c[8]!) / 2 + spineX * bulge;
     c[7] = (c[5]! + c[9]!) / 2 + spineY * bulge;
 
@@ -345,7 +378,9 @@ export class Binding extends Group {
     }
   }
 
-  private updateHeadbands(pose: BookPose): void {
+  private updateStitching(pose: BookPose): void {
+    this.staples?.position.set(this.control[6]!, this.control[7]!, 0);
+    if (!this.headbands) return;
     const position = this.headbands.geometry.attributes.position as BufferAttribute;
     const normal = this.headbands.geometry.attributes.normal as BufferAttribute;
     const nx = Math.sin(pose.tilt);
@@ -416,6 +451,18 @@ function projectUvs(geometry: BufferGeometry): void {
     else if (nx >= nz) uv!.setXY(i, z, y);
     else uv!.setXY(i, x, y);
   }
+}
+
+/** Two wires along z, on the fold. */
+function stapleGeometry(height: number): BufferGeometry {
+  const wire = (z: number) =>
+    new CapsuleGeometry(STAPLE.radius, STAPLE.length - 2 * STAPLE.radius, 2, 6)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0, z);
+  const parts = [wire(-STAPLE.at * height), wire(STAPLE.at * height)];
+  const merged = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return merged;
 }
 
 function headbandGeometry(): BufferGeometry {

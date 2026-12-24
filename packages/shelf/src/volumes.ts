@@ -1,5 +1,5 @@
 import type { BookSize, ShelfBook } from '@turner/core';
-import type { Binding } from '@turner/cover';
+import type { Binding, Steps } from '@turner/cover';
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -81,12 +81,19 @@ const FADE = 5;
 /** Half the time that a change of design takes, seconds. */
 const CHANGE = 0.35;
 /** Time per frame for painting, ms; more while a library first appears. */
-const PAINT_MS = 5;
+const PAINT_MS = 4;
 const FIRST_PAINT_MS = 14;
 /** On-screen height in device pixels from which bevels and headbands are worth drawing. */
 const NEAR_PIXELS = 150;
 /** On-screen height from which it matters what is printed on a book. */
 const LEGIBLE_PIXELS = 50;
+
+/** A panel being painted, a few steps in each frame. */
+interface Job {
+  steps: Steps;
+  isWanted(): boolean;
+  finish(): void;
+}
 
 interface Tier {
   sheet: Sheet;
@@ -127,6 +134,7 @@ export class Volumes extends Group {
   private readonly unpainted = new Set<Volume>();
   private readonly uncovered = new Set<Volume>();
   private readonly queue: { tier: Tier; volume: Volume }[] = [];
+  private job: Job | null = null;
   private readonly loading = new Set<Volume>();
   private readonly changes = new Map<Volume, Change>();
   /** Books whose covers have been painted and are fading in. */
@@ -471,34 +479,64 @@ export class Volumes extends Group {
     if (!this.busy) return false;
     const budget = this.unpainted.size > 40 ? FIRST_PAINT_MS : PAINT_MS;
     const start = performance.now();
-    const spent = () => performance.now() - start > budget;
     let painted = false;
-
-    for (const volume of this.unpainted) {
-      if (painted && spent()) break;
-      this.unpainted.delete(volume);
-      const at = volume.slot * STRIDE;
-      if (volume.slot < this.spines.capacity) {
-        this.spines.paint(renderer, volume.slot, this.drawSpine(volume));
-        this.spines.rect(volume.slot, this.data, at + 16);
-        this.data[at + 28] = this.changes.has(volume) ? 0.001 : 1;
-      }
+    do {
+      if (this.job && !this.job.isWanted()) this.job = null;
+      this.job ??= this.nextJob(renderer);
+      if (!this.job) break;
+      if (!this.job.steps.next().done) continue;
+      this.job.finish();
+      this.job = null;
       painted = true;
+    } while (performance.now() - start < budget);
+    if (!painted) return false;
+    this.spines.flush(renderer);
+    this.covers.sheet.flush(renderer);
+    this.nearSpines.sheet.flush(renderer);
+    this.nearCovers.sheet.flush(renderer);
+    this.touched = true;
+    return true;
+  }
+
+  /** What to paint next. It stays on its list until it is finished, so that nothing is lost if it is given up. */
+  private nextJob(renderer: WebGLRenderer): Job | null {
+    for (const volume of this.unpainted) {
+      const at = volume.slot * STRIDE;
+      const finish = () => {
+        this.unpainted.delete(volume);
+        this.data[at + 28] = this.changes.has(volume) ? 0.001 : 1;
+      };
+      if (volume.slot < this.spines.capacity) {
+        return this.begin(renderer, volume, 'spine', this.spines, volume.slot, {
+          isWanted: () => this.unpainted.has(volume),
+          finish: () => {
+            this.spines.rect(volume.slot, this.data, at + 16);
+            finish();
+          },
+        });
+      }
+      this.unpainted.delete(volume);
     }
     for (const volume of this.uncovered) {
-      if (painted && spent()) break;
       if (this.awaitsRepaint(volume) || !this.isPaintable(volume)) continue;
-      this.uncovered.delete(volume);
       const t = this.covers;
-      if (!t.free.length) continue;
-      const held = { cell: t.free.pop()!, ready: true, fade: 1, used: this.tick };
-      t.cells.set(volume, held);
-      t.sheet.paint(renderer, held.cell, this.drawFront(volume));
-      if (!this.nearCovers.cells.get(volume)?.ready) this.restoreSmallCover(volume);
-      painted = true;
+      const cell = t.free.at(-1);
+      if (cell === undefined) {
+        this.uncovered.delete(volume);
+        continue;
+      }
+      return this.begin(renderer, volume, 'front', t.sheet, cell, {
+        isWanted: () => t === this.covers && this.uncovered.has(volume) && t.free.at(-1) === cell,
+        finish: () => {
+          this.uncovered.delete(volume);
+          t.free.pop();
+          t.cells.set(volume, { cell, ready: true, fade: 1, used: this.tick });
+          if (!this.nearCovers.cells.get(volume)?.ready) this.restoreSmallCover(volume);
+        },
+      });
     }
-    // Large cells wait until the small ones are done, and until fast movement is over.
-    for (let i = 0; i < this.queue.length && !(painted && spent());) {
+    // Large cells wait until the small ones are done.
+    for (let i = 0; i < this.queue.length;) {
       const { tier: t, volume } = this.queue[i]!;
       const held = t.cells.get(volume);
       if (!held || held.ready) {
@@ -509,31 +547,51 @@ export class Volumes extends Group {
         i++;
         continue;
       }
-      this.queue.splice(i, 1);
-      t.sheet.paint(
-        renderer,
-        held.cell,
-        t === this.nearSpines ? this.drawSpine(volume) : this.drawFront(volume),
-      );
-      held.ready = true;
-      const at = volume.slot * STRIDE;
-      if (t === this.nearSpines) {
-        t.sheet.rect(held.cell, this.data, at + 20);
-        this.data[at + 29] = 0;
-      } else {
-        t.sheet.rect(held.cell, this.data, at + 24);
-        held.fade = 1;
-        this.appear(volume);
-      }
-      painted = true;
+      const panel = t === this.nearSpines ? 'spine' : 'front';
+      return this.begin(renderer, volume, panel, t.sheet, held.cell, {
+        isWanted: () => t.cells.get(volume) === held && !held.ready && !this.awaitsRepaint(volume),
+        // Its entry in the queue goes when it is next looked at.
+        finish: () => {
+          held.ready = true;
+          const at = volume.slot * STRIDE;
+          if (panel === 'spine') {
+            t.sheet.rect(held.cell, this.data, at + 20);
+            this.data[at + 29] = 0;
+          } else {
+            t.sheet.rect(held.cell, this.data, at + 24);
+            held.fade = 1;
+            this.appear(volume);
+          }
+        },
+      });
     }
-    if (!painted) return false;
-    this.spines.flush(renderer);
-    this.covers.sheet.flush(renderer);
-    this.nearSpines.sheet.flush(renderer);
-    this.nearCovers.sheet.flush(renderer);
-    this.touched = true;
-    return true;
+    return null;
+  }
+
+  private begin(
+    renderer: WebGLRenderer,
+    volume: Volume,
+    panel: 'front' | 'spine',
+    sheet: Sheet,
+    cell: number,
+    { isWanted, finish }: Pick<Job, 'isWanted' | 'finish'>,
+  ): Job {
+    const { book, size } = volume;
+    const design = this.wardrobe.look(book, size);
+    const illustrated = this.wardrobe.isPaintable(book);
+    return {
+      steps: sheet.paintSteps(renderer, cell, (ctx, area) =>
+        this.wardrobe.paint(panel, ctx, area, book, size),
+      ),
+      // The book may have left, or been given another design or lost its pictures, while it was being painted.
+      isWanted: () =>
+        this.volumes[volume.slot] === volume &&
+        volume.book === book &&
+        this.wardrobe.isPaintable(book) === illustrated &&
+        this.wardrobe.look(book, size) === design &&
+        isWanted(),
+      finish,
+    };
   }
 
   /** Brings lettering and covers in gradually, so that nothing snaps into focus. */
@@ -616,16 +674,6 @@ export class Volumes extends Group {
       this.changes.set(volume, { time: 0, painted: false, from: before, to });
     });
   }
-
-  private drawSpine =
-    ({ book, size }: Volume) =>
-    (ctx: Context2D, area: Rect) =>
-      this.wardrobe.spine(ctx, area, book, size);
-
-  private drawFront =
-    ({ book, size }: Volume) =>
-    (ctx: Context2D, area: Rect) =>
-      this.wardrobe.front(ctx, area, book, size);
 }
 
 function instanced(shape: BufferGeometry, capacity: number): InstancedBufferGeometry {

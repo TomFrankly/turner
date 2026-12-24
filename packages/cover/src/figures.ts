@@ -232,7 +232,7 @@ const FIGURES: Record<Figure, Draw> = {
           ctx.lineTo(summit.x + Math.cos(t) * r * wobble, summit.y + Math.sin(t) * r * wobble);
         }
         ctx.stroke();
-        if (ring % 6 === 0) yield;
+        if (ring % 2 === 0) yield;
       }
       ctx.restore();
       disc(ctx, summit.x, summit.y, 15, summit.color);

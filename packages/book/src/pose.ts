@@ -36,6 +36,17 @@ const JACKET_CLEARANCE = 0.035;
 const CLOSED_ROUND = 0.3;
 const OPEN_ROUND = -0.35;
 
+/**
+ * Boards overhang the leaves. Without an overhang a book is a pamphlet: leaves folded into a card cover and
+ * stapled, with no groove along the spine, no headbands, and a back only as round as the leaves are thick.
+ */
+export function hasBoards(d: BookDimensions): boolean {
+  return d.boardSquare > 0;
+}
+
+/** How far the folded leaves of a pamphlet round its back, per centimetre of thickness. */
+export const FOLD_ROUND = 0.35;
+
 export function blockThickness(d: BookDimensions): number {
   return d.leafCount * d.leafThickness;
 }
@@ -113,6 +124,7 @@ export function solvePose(
   out.rightBoardAngle = (1 - backOpen) * Math.PI - backOpen * (sin < 0 ? slope : 0) + raised;
 
   out.round = OPEN_ROUND + (CLOSED_ROUND - OPEN_ROUND) * sin * sin;
+  if (!hasBoards(d)) out.round *= T;
   spinePoint(d, out, T > 0 ? right / T : 0, gutter);
   out.gutterX = gutter.x;
   out.gutterY = gutter.y;

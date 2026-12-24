@@ -7,10 +7,10 @@ import {
   designCover,
   loadBookImages,
   loadFonts,
-  paintFront,
-  paintSpine,
+  paintSteps,
   type JacketSpec,
   type PaintOptions,
+  type Steps,
 } from '@turner/cover';
 import type { Context2D, Rect } from './sheet.ts';
 
@@ -94,16 +94,18 @@ export class Wardrobe {
     return request;
   }
 
-  spine(ctx: Context2D, area: Rect, book: ShelfBook, size: BookSize): void {
-    const panel = this.recall(book)?.given?.spine;
-    if (panel) drawPanel(ctx, panel, area, size.thickness / size.height);
-    else paintSpine(ctx, area, this.look(book, size), size, this.options(book));
-  }
-
-  front(ctx: Context2D, area: Rect, book: ShelfBook, size: BookSize): void {
-    const panel = this.recall(book)?.given?.front;
-    if (panel) drawPanel(ctx, panel, area, size.width / size.height);
-    else paintFront(ctx, area, this.look(book, size), size, this.options(book));
+  /** Paints a panel in short steps. The pictures must be at hand: see `isPaintable`. */
+  *paint(
+    name: 'front' | 'spine',
+    ctx: Context2D,
+    area: Rect,
+    book: ShelfBook,
+    size: BookSize,
+  ): Steps {
+    const panel = this.recall(book)?.given?.[name];
+    const width = name === 'spine' ? size.thickness : size.width;
+    if (panel) drawPanel(ctx, panel, area, width / size.height);
+    else yield* paintSteps(name, ctx, area, this.look(book, size), size, this.options(book));
   }
 
   /** The whole cover at reading resolution. */

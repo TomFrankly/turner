@@ -30,6 +30,42 @@ function letter(ctx: Context2D, text: string, size: number, room: number, spacin
   return fitted;
 }
 
+const CASE_FONT = (size: number) => `${size}px "Jacket Text", Georgia, serif`;
+/** Between two lines of capitals, em. */
+const LEADING = 0.9;
+/** Sizes in card heights: the largest for one line and for two, and the smallest that can be read across a room. */
+const ONE_LINE = 0.86;
+const TWO_LINES = 0.55;
+const LEGIBLE = 0.38;
+
+/**
+ * Sets a label in one line or two, whichever lets it be larger, and shortens it if it would still be small.
+ * `fitting` tells at what size words fill the width of the card.
+ */
+export function inscription(
+  text: string,
+  fitting: (words: string) => number,
+): { lines: string[]; size: number } {
+  const sizeOf = (lines: string[]) =>
+    Math.min(lines.length > 1 ? TWO_LINES : ONE_LINE, ...lines.map(fitting));
+  let lines = [text];
+  for (const { index } of text.matchAll(/\s+/g)) {
+    const rest = text.slice(index).trim();
+    if (/^[·–]/.test(rest)) continue;
+    // A dot between names is not needed where the line ends; a dash is.
+    const pair = [text.slice(0, index).replace(/\s*·$/, ''), rest];
+    const gain = lines.length > 1 ? 1 : 1.05;
+    if (sizeOf(pair) > sizeOf(lines) * gain) lines = pair;
+  }
+  lines = lines.map((line) => {
+    if (fitting(line) >= LEGIBLE) return line;
+    let end = line.length - 1;
+    while (end > 1 && fitting(`${line.slice(0, end).trimEnd()}…`) < LEGIBLE) end--;
+    return `${line.slice(0, end).trimEnd()}…`;
+  });
+  return { lines, size: sizeOf(lines) };
+}
+
 /** Written cards, for the brass holders on the bookcases. */
 export const caseLabels = (): LabelKind => ({
   ...LABEL.card,
@@ -40,10 +76,19 @@ export const caseLabels = (): LabelKind => ({
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#1d1510';
     ctx.textAlign = 'center';
-    const words = text.toLocaleUpperCase();
-    const size = letter(ctx, words, height * 0.86, width * 0.92, 0.06);
-    // Letter spacing also follows the last letter.
-    ctx.fillText(words, width / 2 + size * 0.03, height / 2 + size * 0.34);
+    const { lines, size } = inscription(text.toLocaleUpperCase(), (words) => {
+      ctx.font = CASE_FONT(100);
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '6px';
+      return (100 * width * 0.92) / ctx.measureText(words).width / height;
+    });
+    const pixels = size * height;
+    ctx.font = CASE_FONT(pixels);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${pixels * 0.06}px`;
+    lines.forEach((words, i) => {
+      const middle = height / 2 + (i - (lines.length - 1) / 2) * LEADING * pixels;
+      // Capitals are 0.66 em high, and letter spacing also follows the last letter.
+      ctx.fillText(words, width / 2 + pixels * 0.03, middle + pixels * 0.33);
+    });
   },
 });
 

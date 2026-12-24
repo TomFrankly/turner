@@ -15,18 +15,14 @@ export const BINDING = {
   slack: 0.1,
 } as const;
 
-/**
- * A few leaves stitched into a paper cover, with nothing to overhang them. A `BookObject` cannot be as thin: whoever
- * puts one in place of a pamphlet on the shelf scales it to `deriveSize`.
- */
+/** A few leaves stitched into a card cover, with nothing to overhang them. */
 const PAMPHLET: Record<keyof typeof BINDING, number> = {
   boardThickness: 0.06,
   boardSquare: 0,
-  spine: 0.4,
+  /** The rounded fold and the thickness of the card. */
+  spine: 0.15,
   slack: 0.1,
 };
-/** The thinnest boards whose rounded edges stay inside the jacket of a `BookObject`. */
-const THINNEST_BOARD = 0.12;
 /** Up to so many pages are not worth a case. Covers are designed for the same limits: see `@turner/cover`. */
 const PAMPHLET_PAGES = 24;
 const PAMPHLET_THICKNESS = 0.7;
@@ -274,7 +270,7 @@ export function bindingOf(
     ...pageOf(size, binding),
     leafCount,
     leafThickness: Math.max(0.05, size.thickness - caseThickness(binding)) / leafCount,
-    boardThickness: Math.max(THINNEST_BOARD, binding.boardThickness),
+    boardThickness: binding.boardThickness,
     boardSquare: binding.boardSquare,
   };
 }

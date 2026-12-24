@@ -1,5 +1,6 @@
 import type { ShelfBook } from '@turner/core';
 import { STUDY_WIDTH, studyPixels, type ImageStudy } from './study.ts';
+import { drawSvg, isSvg } from './svg.ts';
 
 /** A picture ready for printing, and what is known of it. */
 export interface CoverImage {
@@ -26,7 +27,9 @@ export async function loadCoverImage(
     const response = await fetch(src, signal ? { signal } : {});
     if (!response.ok) return undefined;
     const blob = await response.blob();
-    let bitmap = await createImageBitmap(blob);
+    let bitmap = (await isSvg(blob))
+      ? await drawSvg(blob, maxSize, signal)
+      : await createImageBitmap(blob);
     // Icons of a few pixels and hairline strips have nothing to show.
     if (Math.min(bitmap.width, bitmap.height) < 8) {
       bitmap.close();

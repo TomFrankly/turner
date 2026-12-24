@@ -1,3 +1,4 @@
+import { finish, type Steps } from '@turner/cover';
 import {
   Box2,
   CanvasTexture,
@@ -24,6 +25,8 @@ export interface Rect {
 const MAX_SIDE = 4096;
 /** Pixels at the edge of a cell left to its neighbour's bleed. */
 const GUTTER = 0.75;
+/** Cells of more pixels than this are uploaded in a step of their own. */
+const UPLOAD_ALONE = 100_000;
 
 /**
  * One large texture divided into equal cells, each painted on a small canvas and copied into place.
@@ -40,6 +43,7 @@ export class Sheet {
   private readonly region: Box2;
   private readonly at = new Vector2();
   private dirty = false;
+  private painting = false;
 
   constructor(
     readonly cellWidth: number,
@@ -94,11 +98,37 @@ export class Sheet {
     cell: number,
     draw: (context: Context2D, area: Rect) => void,
   ): void {
+    finish(
+      this.paintSteps(renderer, cell, function* (context, area) {
+        draw(context, area);
+      }),
+    );
+  }
+
+  /**
+   * The same in short steps. Cells share a canvas, so that one has to be finished, or given up, before the next is
+   * begun.
+   */
+  *paintSteps(
+    renderer: WebGLRenderer,
+    cell: number,
+    draw: (context: Context2D, area: Rect) => Steps,
+  ): Steps {
     const { context, cellWidth: width, cellHeight: height } = this;
+    // Clears what a painting that was given up has left behind: colours, clips and transformations.
+    if (this.painting) this.canvas.width = width;
+    this.painting = true;
     context.save();
     context.clearRect(0, 0, width, height);
-    draw(context, { x: 0, y: 0, width, height });
+    // Browsers put drawing off until its result is needed. Reading a pixel at every step has it done there and then,
+    // where it would otherwise all fall due at the upload.
+    for (const _ of draw(context, { x: 0, y: 0, width, height })) {
+      context.getImageData(0, 0, 1, 1);
+      yield;
+    }
     context.restore();
+    this.painting = false;
+    if (width * height > UPLOAD_ALONE) yield;
     this.at.set((cell % this.columns) * width, Math.floor(cell / this.columns) * height);
     this.texture.mipmapsAutoUpdate = false;
     renderer.copyTextureToTexture(this.source, this.texture, this.region, this.at);

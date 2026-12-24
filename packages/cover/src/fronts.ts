@@ -235,6 +235,7 @@ function* gilt({ press, design, width, height, pictures, ctx }: Panel): Steps {
     max: 200,
     small: authorStyle(design),
   }).bottom;
+  yield;
   const foot = imprint(design);
   const footTop = inner.y + inner.height - 62;
   if (foot) press.set(foot, CAPS, { ...text, y: footTop, height: 34 }, { max: 27, whole: true });
@@ -249,6 +250,7 @@ function* gilt({ press, design, width, height, pictures, ctx }: Panel): Steps {
     ctx.fill();
   }
   if (habit > 0.3 && radius > 60) wreath(press, ...center, radius * 1.42, seed);
+  yield;
   stampEmblem(press, design.emblem, ...center, radius, pictures.icon);
 }
 
