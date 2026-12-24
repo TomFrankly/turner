@@ -199,9 +199,19 @@ button {
 .controls button[aria-expanded='true'] {
   color: var(--paper);
 }
-.controls button[aria-pressed='false'] {
+.controls [data-sound='off'] {
   text-decoration: line-through;
   text-decoration-thickness: 1px;
+}
+/* Wide enough for the longest setting, so that its neighbours keep still. */
+.controls .setting {
+  display: inline-block;
+  min-width: 6.6em;
+  font-size: 0.86em;
+  opacity: 0.75;
+}
+.controls [data-sound='off'] .setting {
+  text-decoration: none;
 }
 .controls .place {
   color: var(--paper);
@@ -353,6 +363,12 @@ button {
   }
   .controls .toggles {
     gap: 1rem;
+  }
+  .controls .setting {
+    display: none;
+  }
+  .controls [data-sound='room']::after {
+    content: '& room';
   }
   .controls .place .chapter {
     display: none;

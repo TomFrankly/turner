@@ -1,4 +1,5 @@
 import { headingOf, sectionAt, type Folios, type LayoutSummary } from '../layout/folios.ts';
+import type { SoundMode } from '../sound/index.ts';
 import { element } from './dom.ts';
 
 export interface ControlHandlers {
@@ -10,6 +11,12 @@ export interface ControlHandlers {
   seek(leavesTurned: number): void;
 }
 
+const SOUND_NAMES: Record<SoundMode, string> = {
+  off: 'off',
+  pages: 'pages',
+  room: 'pages and room',
+};
+
 /** The scrubber and a line of words beneath it. */
 export class Controls {
   readonly element = element('div', {
@@ -19,6 +26,7 @@ export class Controls {
   });
   readonly contentsButton = button('Contents', 'Contents (C)');
   readonly #sound = button('Sound', 'Sound (S)');
+  readonly #soundName = element('span', { class: 'setting' });
   readonly #marks = element('div', { class: 'marks' });
   readonly #range = element('input', {
     type: 'range',
@@ -44,6 +52,7 @@ export class Controls {
       light.addEventListener('click', handlers.light);
       toggles.append(light);
     }
+    this.#sound.append(' ', this.#soundName);
     toggles.append(this.#sound);
 
     this.#range.addEventListener('input', () => {
@@ -85,8 +94,10 @@ export class Controls {
     this.#describe(leavesTurned);
   }
 
-  setSound(on: boolean): void {
-    this.#sound.setAttribute('aria-pressed', String(on));
+  setSound(mode: SoundMode): void {
+    this.#sound.dataset.sound = mode;
+    this.#sound.setAttribute('aria-label', `Sound: ${SOUND_NAMES[mode]}`);
+    this.#soundName.textContent = SOUND_NAMES[mode];
   }
 
   setContentsOpen(open: boolean): void {

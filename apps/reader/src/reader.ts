@@ -9,7 +9,7 @@ import type { LayoutService } from './layout/client.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
 import type { BookManifest } from './manifest.ts';
 import { memory } from './memory.ts';
-import { BookSounds } from './sound.ts';
+import { nextSoundMode, readSoundMode, Sounds } from './sound/index.ts';
 import { Contents } from './ui/contents.ts';
 import { Controls } from './ui/controls.ts';
 import { element } from './ui/dom.ts';
@@ -34,7 +34,6 @@ export class Reader {
   book!: BookObject;
   readonly #options: ReaderOptions;
   readonly #hints = new Hints('turner:learned');
-  readonly #sounds = new BookSounds(memory.recall<boolean>('sound') ?? true);
   readonly #controls: Controls;
   readonly #contents = new Contents((entry) => this.#choose(entry));
   readonly #presence: Presence;
@@ -49,6 +48,7 @@ export class Reader {
   #summary: LayoutSummary | undefined;
   #folios = new Folios([]);
   #mood: Mood = memory.recall<Mood>('mood') === 'evening' ? 'evening' : 'afternoon';
+  readonly #sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
   /** The view chosen by hand; otherwise it follows from the shape of the window. */
   #chosenView: 'reading' | 'close' | undefined;
   /** Page being read when only one fits. */
@@ -56,9 +56,6 @@ export class Reader {
   #lastSpread = 0;
   #spokenSpread = -1;
   #pageCount = 0;
-  /** Speed of the fastest sheet since the last frame, cm/s, and where it was. */
-  #rustle = 0;
-  #rustleSide = 0;
   #lastFrame = 0;
   #frame = 0;
 
@@ -80,16 +77,18 @@ export class Reader {
       view: () => this.#changeView(),
       light: () => this.#changeLight(),
       sound: () => {
-        this.#sounds.on = !this.#sounds.on;
-        memory.keep('sound', this.#sounds.on);
-        this.#controls.setSound(this.#sounds.on);
+        this.#sounds.mode = nextSoundMode(this.#sounds.mode);
+        memory.keep('sound', this.#sounds.mode);
+        this.#controls.setSound(this.#sounds.mode);
+        // Chosen by key, the setting would otherwise change unseen.
+        this.#presence.show(2500);
       },
     };
     this.#controls = new Controls({
       ...commands,
       seek: (leavesTurned) => this.goToPage(2 * leavesTurned),
     });
-    this.#controls.setSound(this.#sounds.on);
+    this.#controls.setSound(this.#sounds.mode);
     this.#presence = new Presence(root, canvas, () => this.#interaction.active);
     listenForKeys(commands);
     root.append(this.#spoken, this.#hints.element, this.#contents.element, this.#controls.element);
@@ -216,8 +215,7 @@ export class Reader {
     } else {
       this.book.update(dt);
     }
-    this.#sounds.movePaper(this.#rustle, this.#rustleSide);
-    this.#rustle = 0;
+    this.#sounds.frame();
     study.controls.enabled = !this.#interaction.active;
     study.render(dt);
     this.#speak();
@@ -274,18 +272,15 @@ export class Reader {
 
   /** What moves is heard, and stirs the dust. */
   #onMotion({ kind, phase, position, velocity }: BookMotion): void {
-    const speed = velocity.length();
-    const side = position.x / this.book.dimensions.pageWidth;
-    if (phase === 'move') {
-      this.#options.study.disturbAir(position, velocity);
-      if (kind === 'page') this.#rustle = Math.max(this.#rustle, speed);
-      this.#rustleSide = side;
-    } else if (phase === 'land') {
-      if (kind === 'page') this.#sounds.landPaper(Math.min(1, speed / 60), side);
-      else this.#sounds.landCover(side);
-    } else if (kind === 'cover') {
-      this.#sounds.moveCover(side);
-    }
+    if (phase === 'move') this.#options.study.disturbAir(position, velocity);
+    this.#sounds.hear({
+      kind,
+      phase,
+      speed: velocity.length(),
+      side: position.x / this.book.dimensions.pageWidth,
+      inward: position.x * velocity.x < 0,
+      closing: this.book.state.phase === 'closing',
+    });
   }
 
   #phase: BookObject['state']['phase'] = 'closed';
@@ -375,6 +370,7 @@ export class Reader {
     this.#mood = this.#mood === 'afternoon' ? 'evening' : 'afternoon';
     memory.keep('mood', this.#mood);
     this.#options.study.setMood(this.#mood);
+    this.#sounds.setMood(this.#mood);
   }
 
   /** Puts the words of the open pages where a screen reader will find them. */
