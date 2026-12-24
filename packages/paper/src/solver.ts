@@ -14,8 +14,11 @@ import type { PaperMaterial, SupportSurface } from './types.ts';
 
 /** Simulation advances in ticks of this length whatever the frame rate. */
 export const TICK = 1 / 120;
-export const SUBSTEPS = 10;
-const H = TICK / SUBSTEPS;
+/**
+ * Substeps per tick are chosen in proportion to the fineness of the grid (this many cm per tick):
+ * what a single pass leaves unsolved grows with h² over the mass of a grid point.
+ */
+const SPACING_PER_TICK = 6.3;
 const GRAVITY = 981;
 
 /** Hand force limit in dyn; 10³ is about one gram-force and a page weighs three. Beyond it the page slips behind the hand. */
@@ -102,6 +105,9 @@ function factorBendingLine(
 
 export class SheetSolver {
   readonly count: number;
+  readonly substeps: number;
+  /** Length of a substep, s. */
+  private readonly h: number;
   readonly dx: number;
   readonly dz: number;
   readonly x: Float64Array;
@@ -208,6 +214,8 @@ export class SheetSolver {
     const n = (this.count = columns * rows);
     this.dx = width / (columns - 1);
     this.dz = height / (rows - 1);
+    this.substeps = Math.max(4, Math.round(SPACING_PER_TICK / Math.min(this.dx, this.dz)));
+    this.h = TICK / this.substeps;
     const array = () => new Float64Array(n);
     this.x = array();
     this.y = array();
@@ -262,8 +270,8 @@ export class SheetSolver {
       stiffAcross[c - 1] = (limp * material.bendAcross * dz) / dx ** 3;
     }
     const stiffAlong = new Float64Array(rows - 2).fill((material.bendAlong * dx) / dz ** 3);
-    this.across = factorBendingLine(columns - 1, mass / (H * H), stiffAcross, this.hinge);
-    this.along = factorBendingLine(rows, mass / (H * H), stiffAlong);
+    this.across = factorBendingLine(columns - 1, mass / (this.h * this.h), stiffAcross, this.hinge);
+    this.along = factorBendingLine(rows, mass / (this.h * this.h), stiffAlong);
     for (let r = 0; r < rows; r++) {
       for (let c = 1; c < columns; c++) {
         const share = (c === columns - 1 ? 0.5 : 1) * (r === 0 || r === rows - 1 ? 0.5 : 1);
@@ -540,17 +548,17 @@ export class SheetSolver {
   }
 
   private predict(): void {
-    const { count, x, y, z, vx, vy, vz, px, py, pz, w } = this;
-    const fall = GRAVITY * H;
+    const { count, x, y, z, vx, vy, vz, px, py, pz, w, h } = this;
+    const fall = GRAVITY * h;
     for (let i = 0; i < count; i++) {
       px[i] = x[i]!;
       py[i] = y[i]!;
       pz[i] = z[i]!;
       if (w[i] === 0) continue;
       vy[i] = vy[i]! - fall;
-      x[i] = x[i]! + vx[i]! * H;
-      y[i] = y[i]! + vy[i]! * H;
-      z[i] = z[i]! + vz[i]! * H;
+      x[i] = x[i]! + vx[i]! * h;
+      y[i] = y[i]! + vy[i]! * h;
+      z[i] = z[i]! + vz[i]! * h;
     }
   }
 
@@ -606,7 +614,7 @@ export class SheetSolver {
 
   updateVelocities(): void {
     const { count, x, y, z, vx, vy, vz, px, py, pz } = this;
-    const rate = 1 / H;
+    const rate = 1 / this.h;
     for (let i = 0; i < count; i++) {
       vx[i] = (x[i]! - px[i]!) * rate;
       vy[i] = (y[i]! - py[i]!) * rate;
@@ -620,7 +628,7 @@ export class SheetSolver {
     let cx = -this.handX;
     let cy = -this.handY;
     let cz = -this.handZ;
-    let sum = HAND_COMPLIANCE / (H * H);
+    let sum = HAND_COMPLIANCE / (this.h * this.h);
     for (let k = 0; k < handCount; k++) {
       const i = handIndex[k]!;
       const a = handWeight[k]!;
@@ -630,7 +638,7 @@ export class SheetSolver {
       sum += a * a * w[i]!;
     }
     let lambda = 1 / sum;
-    const force = (Math.sqrt(cx * cx + cy * cy + cz * cz) * lambda) / (H * H);
+    const force = (Math.sqrt(cx * cx + cy * cy + cz * cz) * lambda) / (this.h * this.h);
     if (force > HAND_FORCE) lambda *= HAND_FORCE / force;
     for (let k = 0; k < handCount; k++) {
       const i = handIndex[k]!;
@@ -736,7 +744,8 @@ export class SheetSolver {
   /** The mixed term of the plate energy, 2D|x_uv|²: resistance to twisting a cell. */
   private solveTwist(): void {
     const { columns, rows, dx, dz, material, x, y, z, w, stripOrder } = this;
-    const alpha = (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * H * H);
+    const alpha =
+      (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * this.h * this.h);
     for (let q = 0; q < rows - 1; q++) {
       const row = stripOrder[q]! * columns;
       for (let c = 0; c < columns - 1; c++) {
@@ -785,7 +794,7 @@ export class SheetSolver {
    */
   private stretchLine(start: number, stride: number, edges: number, rest: number): void {
     const { x, y, z, w, lineX, lineY, lineZ, lineUpper, lineLambda } = this;
-    const alpha = EDGE_COMPLIANCE / (H * H);
+    const alpha = EDGE_COMPLIANCE / (this.h * this.h);
     let xi = x[start]!;
     let yi = y[start]!;
     let zi = z[start]!;
@@ -861,7 +870,7 @@ export class SheetSolver {
   private shearStrip(start: number): void {
     const { columns, x, y, z, w, lineX, lineY, lineZ, lineBX, lineBY, lineBZ } = this;
     const { lineUpper, lineLambda } = this;
-    const alpha = SHEAR_COMPLIANCE / (H * H);
+    const alpha = SHEAR_COMPLIANCE / (this.h * this.h);
     const cells = columns - 1;
     let i = start;
     let k = start + columns;

@@ -1,7 +1,7 @@
 import type { PaperSheet } from './sheet.ts';
 import { MAX_FRAME } from './sheet.ts';
 import type { SheetSolver } from './solver.ts';
-import { SUBSTEPS, TICK } from './solver.ts';
+import { TICK } from './solver.ts';
 
 /** Clearance kept between neighbouring sheets, cm: enough that their render meshes do not touch. */
 const GAP = 0.03;
@@ -60,7 +60,8 @@ export class SheetGroup {
       this.accumulator -= TICK;
       for (const sheet of sheets) if (!sheet.atRest) sheet.beginTick();
       for (const pair of pairs) pair.beginTick();
-      for (let s = 0; s < SUBSTEPS; s++) {
+      const { substeps } = sheets[0]!.solver;
+      for (let s = 0; s < substeps; s++) {
         for (const sheet of sheets) if (!sheet.atRest) sheet.solver.advance();
         for (const pair of pairs) pair.separate(s % 2 === 0);
         for (const sheet of sheets) if (!sheet.atRest) sheet.solver.updateVelocities();

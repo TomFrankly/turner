@@ -1,4 +1,4 @@
-import { SheetSolver, SUBSTEPS, TICK } from './solver.ts';
+import { SheetSolver, TICK } from './solver.ts';
 import type {
   PaperMaterial,
   PaperSheetOptions,
@@ -265,7 +265,7 @@ export class PaperSheet {
     while (this.accumulator >= TICK) {
       this.accumulator -= TICK;
       this.beginTick();
-      for (let s = 0; s < SUBSTEPS; s++) {
+      for (let s = 0; s < this.solver.substeps; s++) {
         this.solver.advance();
         this.solver.updateVelocities();
       }
