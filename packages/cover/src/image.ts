@@ -13,6 +13,8 @@ export interface LoadOptions {
   signal?: AbortSignal;
   /** Longest side to keep in memory, in pixels. */
   maxSize?: number;
+  /** Finds another address for the picture on the cover when one has failed, as when it has expired. */
+  renew?: ((failed: string) => Promise<string | undefined>) | undefined;
 }
 
 /**
@@ -21,7 +23,17 @@ export interface LoadOptions {
  */
 export async function loadCoverImage(
   src: string,
-  { signal, maxSize = 2400 }: LoadOptions = {},
+  { renew, ...options }: LoadOptions = {},
+): Promise<CoverImage | undefined> {
+  const image = await load(src, options);
+  if (image || !renew || options.signal?.aborted) return image;
+  const other = await renew(src).catch(() => undefined);
+  return other && other !== src ? load(other, options) : undefined;
+}
+
+async function load(
+  src: string,
+  { signal, maxSize = 2400 }: Omit<LoadOptions, 'renew'>,
 ): Promise<CoverImage | undefined> {
   try {
     const response = await fetch(src, signal ? { signal } : {});
@@ -59,7 +71,7 @@ export async function loadBookImages(
   const iconUrl = book.icon && 'url' in book.icon ? book.icon.url : undefined;
   const [art, icon] = await Promise.all([
     book.coverUrl ? loadCoverImage(book.coverUrl, options) : undefined,
-    iconUrl ? loadCoverImage(iconUrl, { ...options, maxSize: 256 }) : undefined,
+    iconUrl ? loadCoverImage(iconUrl, { ...options, renew: undefined, maxSize: 256 }) : undefined,
   ]);
   return { ...(art && { art }), ...(icon && { icon }) };
 }

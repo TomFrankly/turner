@@ -84,14 +84,12 @@ export function reversed(motion: Motion, seconds = motion.duration): Motion {
 
 /** Straight from one pose to the other, for readers who prefer little motion. */
 export function gliding(from: Pose, to: Pose, seconds: number, shelter: [number, number]): Motion {
-  const start = copyPose(from, pose());
-  const end = copyPose(to, pose());
   return {
     duration: seconds,
     sample(time, out) {
       const t = smooth(time / seconds);
-      out.position.lerpVectors(start.position, end.position, t);
-      out.quaternion.slerpQuaternions(start.quaternion, end.quaternion, t);
+      out.position.lerpVectors(from.position, to.position, t);
+      out.quaternion.slerpQuaternions(from.quaternion, to.quaternion, t);
       return shelter[0] + (shelter[1] - shelter[0]) * t;
     },
   };

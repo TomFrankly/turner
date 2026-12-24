@@ -47,10 +47,11 @@ export async function composeCover(
   book: ShelfBook,
   options: CoverOptions = {},
 ): Promise<JacketArt> {
-  const { pixelsPerCm, signal, maxSize } = options;
+  const { pixelsPerCm, signal, maxSize, renew } = options;
   const images = await loadBookImages(book, {
     ...(signal && { signal }),
     ...(maxSize && { maxSize }),
+    renew,
   });
   const spec = designCover(book, images.art, options);
   try {

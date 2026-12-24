@@ -303,6 +303,14 @@ export class Volumes extends Group {
     this.touched = this.shadowsChanged = true;
   }
 
+  /** Unlike other changes this one shows in the very next picture, even without a `prepare` before it. */
+  setVisible(volume: Volume, visible: boolean): void {
+    if (volume.visible === visible) return;
+    volume.visible = visible;
+    this.place(volume);
+    this.texture.needsUpdate = true;
+  }
+
   setFacing(volume: Volume, facing: boolean): void {
     if (volume.facing === facing) return;
     volume.facing = facing;

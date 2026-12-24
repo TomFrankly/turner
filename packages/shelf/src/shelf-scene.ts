@@ -53,7 +53,7 @@ import {
 import { findRuns, type Plan, planOf, Setting } from './setting.ts';
 import { brass, Walnut } from './surfaces.ts';
 import { type Volume, Volumes } from './volumes.ts';
-import { type ArtworkSource, Wardrobe } from './wardrobe.ts';
+import { type ArtworkSource, type RenewCover, Wardrobe } from './wardrobe.ts';
 
 /** An arrangement and, optionally, the names of the groups in it, each set on the shelf where it begins. */
 export interface ShelfArrangement extends LibraryArrangement {
@@ -65,6 +65,8 @@ export interface ShelfSceneOptions {
   books: readonly ShelfBook[];
   /** Finished jackets, for books that have them. */
   artwork?: ArtworkSource;
+  /** Asked when the picture at a book's `coverUrl` cannot be fetched, as when the address has expired. */
+  renewCover?: RenewCover;
   /** `room` is a panelled library; `plain` a bookcase against a bare wall, with little to download. */
   setting?: 'room' | 'plain';
   mood?: Mood;
@@ -125,6 +127,8 @@ interface Entry {
   /** Lean into the gap left by a neighbour, radians. */
   lean: Spring;
   onArrival: (() => void) | null;
+  /** Where the hand is that has it, or had it last. */
+  held: Pose | null;
   taken: TakenBook | null;
 }
 
@@ -196,7 +200,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.reducedMotion = this.preference?.matches ?? false;
     this.preference?.addEventListener('change', this.onPreference);
 
-    this.wardrobe = new Wardrobe(options.artwork);
+    this.wardrobe = new Wardrobe(options.artwork, options.renewCover);
     this.volumes = this.createVolumes(books.length);
     this.walnut = new Walnut(arrangement.spec);
     this.setting = new Setting(this.plain ? 'plain' : 'room');
@@ -378,7 +382,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     const onShelf = entry.state === 'shelved' && !entry.motion;
     const motion =
       this.reducedMotion || !onShelf
-        ? gliding(volume.pose, held, 0.35, [volume.shelter, 0])
+        ? gliding(copyPose(volume.pose, pose()), held, 0.35, [volume.shelter, 0])
         : taking({
             size,
             rest: restPose(placement, bookcase, pose(), entry.lean.value),
@@ -390,6 +394,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
           });
     entry.ease.snap(0);
     entry.state = 'taken';
+    entry.held = held;
     const settled = this.play(entry, motion);
     const { binding, palette } = this.wardrobe.look(book, size);
     entry.taken = {
@@ -434,12 +439,35 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
       ? gliding(held, rest, 0.35, [0, 1])
       : reversed(taking({ size, rest, held, out, headroom, upright, eased: 0 }), 1.35);
     entry.taken = null;
+    entry.held = held;
     if (upright) this.relax(entry, false);
     await this.play(entry, motion);
     if (entry.taken) return;
     entry.state = 'shelved';
+    entry.held = null;
     this.volumes.want(this.hovered?.volume ?? null);
     this.dispatchEvent({ type: 'putback', book });
+  }
+
+  /**
+   * Moves the hand that a book is on its way to, or that it has just left; a book that is in it goes along.
+   *
+   * @param to in world space and a standing book's axes
+   */
+  carry(bookId: string, to: Pose): void {
+    const entry = this.entries.get(bookId);
+    if (!entry?.held) return;
+    copyPose(this.toLocal(to), entry.held);
+    if (entry.state !== 'taken' || entry.motion) return;
+    copyPose(entry.held, entry.volume.pose);
+    this.volumes.place(entry.volume);
+    this.report(entry);
+  }
+
+  /** Leaves a book out of the picture, or draws it again, wherever it is and whatever it is doing. */
+  show(bookId: string, visible: boolean): void {
+    const volume = this.entries.get(bookId)?.volume;
+    if (volume) this.volumes.setVisible(volume, visible);
   }
 
   /** Where a book stands, or how it is held, in world space and a standing book's axes. */
@@ -604,6 +632,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
         lean: new Spring(0),
         onArrival: null,
         taken: null,
+        held: null,
       };
       this.entries.set(book.id, entry);
       if (!gliders) continue;
