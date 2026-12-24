@@ -55,8 +55,7 @@ export class PageTextures {
     this.onFirstImage = onFirstImage;
     const release = (texture: Texture) => {
       texture.dispose();
-      const image = texture.image as unknown;
-      if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close();
+      close(texture.image);
     };
     const pinned = (key: number) => this.wantedSet.has(key);
     this.draft = new LruCache(options.draftCapacity, release, pinned);
@@ -98,7 +97,10 @@ export class PageTextures {
     this.disposed = true;
     this.draft.clear();
     this.fine.clear();
-    for (const { texture } of this.uploads) texture.dispose();
+    for (const { texture } of this.uploads) {
+      texture.dispose();
+      close(texture.image);
+    }
     this.uploads.length = 0;
   }
 
@@ -125,13 +127,14 @@ export class PageTextures {
     const width = key % 2 === 1 ? this.options.fineWidth : this.options.draftWidth;
     try {
       const image = await this.rasterizer.rasterize(key >> 1, width);
-      if (this.disposed) return;
+      if (this.disposed) return close(image);
       if (!this.seenImage) {
         this.seenImage = true;
         this.onFirstImage(image);
       }
       this.uploads.push({ key, texture: pageTexture(image) });
     } catch (error) {
+      if (this.disposed) return;
       this.failed.add(key);
       console.error(`Page ${key >> 1} could not be drawn`, error);
     } finally {
@@ -139,6 +142,11 @@ export class PageTextures {
       this.pull();
     }
   }
+}
+
+/** Frees the pixels of a bitmap now rather than when it is collected. */
+function close(image: unknown): void {
+  if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close();
 }
 
 /** Texture whose v runs downward from the top of the image, whatever kind of image it is. */

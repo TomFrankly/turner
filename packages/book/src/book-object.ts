@@ -1,6 +1,7 @@
 import type { BookDimensions, PageRasterizer } from '@turner/core';
 import { PaperSheet, SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
 import {
+  Box3,
   Color,
   DataTexture,
   FrontSide,
@@ -58,6 +59,8 @@ export interface BookObjectOptions {
   /** Most sheets in the air at once. Default 6. */
   maxSheets?: number;
   textures?: Partial<PageTexturesOptions>;
+  /** Angle at which hands hold the open boards up, radians. 0, the default, is a book on a desk. */
+  cradle?: number;
 }
 
 /** Time constant with which the binding follows the weight of the pages, seconds. */
@@ -69,6 +72,8 @@ const POSE_LAG = 0.16;
  */
 export class BookObject extends Group<BookEventMap> {
   readonly dimensions: BookDimensions;
+  /** Extent of the closed book, front cover up, in this object's own space. */
+  readonly closedBounds: Box3;
   /** Book-local space as defined by `@turner/core`: the gutter near x = 0. */
   readonly local = new Group();
   /** Set whenever the picture has changed; clear it after rendering. */
@@ -111,6 +116,7 @@ export class BookObject extends Group<BookEventMap> {
   private readonly coverEdge = new Vector3();
   private coverDown = true;
   private readonly maxSheets: number;
+  private readonly cradle: number;
   private randomSeed = 1;
 
   constructor(options: BookObjectOptions) {
@@ -123,6 +129,7 @@ export class BookObject extends Group<BookEventMap> {
     }
     PaperSheet.warmUp();
     this.maxSheets = options.maxSheets ?? 6;
+    this.cradle = options.cradle ?? 0;
     const start = spreadOfPage(options.initialPage ?? 0, d.leafCount);
     this.model = new BookModel(
       d.leafCount,
@@ -205,12 +212,18 @@ export class BookObject extends Group<BookEventMap> {
     };
     this.pose = solvePose(d, start, 0, 1);
     this.applyPose();
+    this.closedBounds = new Box3().setFromObject(this.binding, true);
     this.updateWishes();
     this.bindTextures();
   }
 
   get state(): BookState {
     return this.model.state;
+  }
+
+  /** 0 with a cover shut, 1 with both covers down. */
+  get openness(): number {
+    return Math.min(this.model.front.value, this.model.back.value);
   }
 
   /** Lowest page index visible on the current spread. */
@@ -263,6 +276,7 @@ export class BookObject extends Group<BookEventMap> {
         this.model.front.value,
         this.model.back.value,
         this.pose,
+        this.cradle,
       );
       this.applyPose();
       this.reportCover();

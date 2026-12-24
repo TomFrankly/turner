@@ -75,7 +75,8 @@ export function spinePoint(
 
 /**
  * Solves the posture. `frontOpen` and `backOpen` run from 0 (cover shut on the block) to 1 (resting
- * on the desk); at most one of them may be below 1.
+ * on the desk); at most one of them may be below 1. `cradle` is the angle, radians, by which the hands
+ * holding a book in the air raise each open board above the level.
  */
 export function solvePose(
   d: BookDimensions,
@@ -83,6 +84,7 @@ export function solvePose(
   frontOpen: number,
   backOpen: number,
   out: BookPose = {} as BookPose,
+  cradle = 0,
 ): BookPose {
   const half = Math.PI / 2;
   const T = blockThickness(d);
@@ -106,8 +108,9 @@ export function solvePose(
 
   // An open board whose hinge is raised slopes down until its fore-edge meets the desk.
   const slope = Math.asin(Math.min(1, (span * Math.abs(sin)) / boardReach(d)));
-  out.leftBoardAngle = frontOpen * (Math.PI + (sin > 0 ? slope : 0));
-  out.rightBoardAngle = (1 - backOpen) * Math.PI - backOpen * (sin < 0 ? slope : 0);
+  const raised = cradle * Math.min(frontOpen, backOpen);
+  out.leftBoardAngle = frontOpen * (Math.PI + (sin > 0 ? slope : 0) - raised);
+  out.rightBoardAngle = (1 - backOpen) * Math.PI - backOpen * (sin < 0 ? slope : 0) + raised;
 
   out.round = OPEN_ROUND + (CLOSED_ROUND - OPEN_ROUND) * sin * sin;
   spinePoint(d, out, T > 0 ? right / T : 0, gutter);
