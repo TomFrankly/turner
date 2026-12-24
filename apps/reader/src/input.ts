@@ -61,7 +61,10 @@ export class Presence {
     });
     let down: { x: number; y: number } | undefined;
     canvas.addEventListener('pointerdown', (event) => {
-      down = event.pointerType !== 'mouse' && event.isPrimary ? { x: event.clientX, y: event.clientY } : undefined;
+      down =
+        event.pointerType !== 'mouse' && event.isPrimary
+          ? { x: event.clientX, y: event.clientY }
+          : undefined;
     });
     // Asked as the finger goes down, but after every listener has had the chance to claim it.
     window.addEventListener('pointerdown', () => {

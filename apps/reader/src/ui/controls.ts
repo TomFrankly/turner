@@ -12,11 +12,21 @@ export interface ControlHandlers {
 
 /** The scrubber and a line of words beneath it. */
 export class Controls {
-  readonly element = element('div', { class: 'controls', role: 'group', 'aria-label': 'Reading controls' });
+  readonly element = element('div', {
+    class: 'controls',
+    role: 'group',
+    'aria-label': 'Reading controls',
+  });
   readonly contentsButton = button('Contents', 'Contents (C)');
   readonly #sound = button('Sound', 'Sound (S)');
   readonly #marks = element('div', { class: 'marks' });
-  readonly #range = element('input', { type: 'range', min: 0, max: 1, value: 0, 'aria-label': 'Place in the book' });
+  readonly #range = element('input', {
+    type: 'range',
+    min: 0,
+    max: 1,
+    value: 0,
+    'aria-label': 'Place in the book',
+  });
   readonly #chapter = element('span', { class: 'chapter' });
   readonly #folio = element('span', { class: 'folio' });
   #layout: { summary: LayoutSummary; folios: Folios } | undefined;
@@ -62,7 +72,9 @@ export class Controls {
     this.#layout = { summary, folios };
     this.#range.max = String(summary.pageCount / 2);
     this.#marks.replaceChildren(
-      ...summary.toc.map(({ pageIndex }) => element('i', { style: `--at: ${pageIndex / summary.pageCount}` })),
+      ...summary.toc.map(({ pageIndex }) =>
+        element('i', { style: `--at: ${pageIndex / summary.pageCount}` }),
+      ),
     );
     this.#describe(this.#range.valueAsNumber);
   }
@@ -89,7 +101,10 @@ export class Controls {
     const pages = folios.describeSpread(leavesTurned) ?? '';
     this.#chapter.textContent = chapter;
     this.#folio.textContent = pages;
-    this.#range.setAttribute('aria-valuetext', [chapter, pages && `pages ${pages}`].filter(Boolean).join(', ') || 'Front matter');
+    this.#range.setAttribute(
+      'aria-valuetext',
+      [chapter, pages && `pages ${pages}`].filter(Boolean).join(', ') || 'Front matter',
+    );
   }
 }
 

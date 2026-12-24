@@ -6,7 +6,10 @@ import type { BookManifest } from './manifest.ts';
 const TYPICAL_PAGE_COUNT = 320;
 
 /** The physical book: the style's page, on a bulky antique wove such as novels of the 1920s used. */
-export function bookDimensions(manifest: BookManifest, pageCount = manifest.pages ?? TYPICAL_PAGE_COUNT): BookDimensions {
+export function bookDimensions(
+  manifest: BookManifest,
+  pageCount = manifest.pages ?? TYPICAL_PAGE_COUNT,
+): BookDimensions {
   const { trim } = resolveStyle(manifest.style);
   return {
     pageWidth: trim.width * CM_PER_POINT,

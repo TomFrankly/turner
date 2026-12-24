@@ -1,6 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 
 export type StudyView = 'desk' | 'reading' | 'close';
+export type PageSide = 'left' | 'right';
 
 /** The book as the camera sees it, in cm. Page sizes exclude the boards. */
 export interface BookExtent {
@@ -84,8 +85,16 @@ function fitRect(
   return { target, pitch, yaw, distance, fov: MathUtils.radToDeg(2 * Math.atan(tanY)) };
 }
 
-/** The pose for a view, given the frame's width / height. */
-export function frameView(view: StudyView, aspect: number, book: BookExtent): Framing {
+/**
+ * The pose for a view, given the frame's width / height. `side` is the page that a frame too narrow
+ * for both shows in the close view.
+ */
+export function frameView(
+  view: StudyView,
+  aspect: number,
+  book: BookExtent,
+  side: PageSide = 'right',
+): Framing {
   const { pageWidth: w, pageHeight: h, thickness } = book;
   // An open book's pages lie at about half the closed height, or a little above.
   const pagesY = thickness * 0.6;
@@ -124,11 +133,17 @@ export function frameView(view: StudyView, aspect: number, book: BookExtent): Fr
   // Leaning in: one page across a narrow frame, the text of both across a wide one.
   const wide = MathUtils.smoothstep(aspect, 0.9, 1.4);
   const half = MathUtils.lerp(w / 2, w * 0.84, wide);
-  const area = { minX: -half, maxX: half, minZ: -h * 0.4, maxZ: h * 0.1, y: pagesY };
+  const area = {
+    minX: -half,
+    maxX: half,
+    minZ: MathUtils.lerp(-h / 2, -h * 0.4, wide),
+    maxZ: MathUtils.lerp(h / 2, h * 0.1, wide),
+    y: pagesY,
+  };
   const framing = fitRect(area, { ...overhead, distance: h * 3 }, aspect, {
     width: 0.96,
-    height: 2,
+    height: MathUtils.lerp(0.93, 2, wide),
   });
-  framing.target.x = MathUtils.lerp(w / 2, 0, wide);
+  framing.target.x = MathUtils.lerp(side === 'left' ? -w / 2 : w / 2, 0, wide);
   return framing;
 }

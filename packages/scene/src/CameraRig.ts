@@ -1,5 +1,5 @@
 import { MathUtils, type PerspectiveCamera, Vector3 } from 'three';
-import { type BookExtent, eyeDirection, frameView, type StudyView } from './framing.ts';
+import { type BookExtent, eyeDirection, frameView, type PageSide, type StudyView } from './framing.ts';
 import { Spring } from './spring.ts';
 
 const DEG = Math.PI / 180;
@@ -52,6 +52,8 @@ const LIMITS: Record<StudyView, Limits> = {
  */
 export class CameraRig {
   view: StudyView = 'desk';
+  /** The page shown by the close view when the frame has room for only one. */
+  side: PageSide = 'right';
   /** Honours prefers-reduced-motion: no idle motion, and views change at once. */
   still = false;
   book: BookExtent = { pageWidth: 14, pageHeight: 21, thickness: 3 };
@@ -95,7 +97,7 @@ export class CameraRig {
 
   /** Recomputes the pose after the frame's shape or the book has changed. */
   reframe(immediate = false): void {
-    const framing = frameView(this.view, this.camera.aspect, this.book);
+    const framing = frameView(this.view, this.camera.aspect, this.book, this.side);
     this.pose.x.goal = framing.target.x;
     this.pose.y.goal = framing.target.y;
     this.pose.z.goal = framing.target.z;
@@ -155,7 +157,7 @@ export class CameraRig {
     const baseZ = this.pose.z.goal;
     x.goal = MathUtils.clamp(
       x.goal,
-      -pageWidth * room - Math.max(baseX, 0) * room,
+      -pageWidth * room - baseX * room,
       pageWidth * room - baseX * room,
     );
     z.goal = MathUtils.clamp(

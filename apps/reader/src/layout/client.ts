@@ -6,8 +6,14 @@ type Body<T extends Request['type']> = Omit<Extract<Request, { type: T }>, 'id' 
 
 /** Typesets and draws pages on another thread, so that neither ever costs a frame. */
 export class LayoutService {
-  readonly #worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'layout' });
-  readonly #waiting = new Map<number, { resolve(value: never): void; reject(reason: Error): void }>();
+  readonly #worker = new Worker(new URL('./worker.ts', import.meta.url), {
+    type: 'module',
+    name: 'layout',
+  });
+  readonly #waiting = new Map<
+    number,
+    { resolve(value: never): void; reject(reason: Error): void }
+  >();
   /** Requests made before the worker is listening; `undefined` once it is. */
   #early: Request[] | undefined = [];
   #lastId = 0;
@@ -45,7 +51,8 @@ export class LayoutService {
     return {
       pageCount,
       aspect,
-      rasterize: (pageIndex, widthPx) => this.#ask('rasterize', { pageIndex, widthPx: Math.round(widthPx) }),
+      rasterize: (pageIndex, widthPx) =>
+        this.#ask('rasterize', { pageIndex, widthPx: Math.round(widthPx) }),
     };
   }
 

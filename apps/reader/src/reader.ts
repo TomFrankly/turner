@@ -1,7 +1,9 @@
 import { BookInteraction, BookObject, spreadOfPage, type BookMotion } from '@octavo/book';
 import type { CoverArt, TocEntry } from '@octavo/core';
-import type { Mood, Study } from '@octavo/scene';
+import type { Mood, PageSide, Study } from '@octavo/scene';
+import { Vector3 } from 'three';
 import { bookDimensions } from './dimensions.ts';
+import { PageGestures } from './page-gestures.ts';
 import { listenForKeys, Presence, type Commands } from './input.ts';
 import type { LayoutService } from './layout/client.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
@@ -13,6 +15,8 @@ import { Controls } from './ui/controls.ts';
 import { element } from './ui/dom.ts';
 import { Hints } from './ui/hints.ts';
 
+/** Frames narrower than this, width over height, show one page at a time. */
+const SINGLE_PAGE_BELOW = 0.8;
 /** Longest step given to the simulation, s. Slower frames than this play in slow motion. */
 const MAX_STEP = 0.1;
 
@@ -34,13 +38,22 @@ export class Reader {
   readonly #controls: Controls;
   readonly #contents = new Contents((entry) => this.#choose(entry));
   readonly #presence: Presence;
-  readonly #spoken = element('div', { class: 'spoken', role: 'region', 'aria-live': 'polite', 'aria-label': 'Open pages' });
+  readonly #spoken = element('div', {
+    class: 'spoken',
+    role: 'region',
+    'aria-live': 'polite',
+    'aria-label': 'Open pages',
+  });
   readonly #stillness = matchMedia('(prefers-reduced-motion: reduce)');
   #interaction!: BookInteraction;
   #summary: LayoutSummary | undefined;
   #folios = new Folios([]);
   #mood: Mood = memory.recall<Mood>('mood') === 'evening' ? 'evening' : 'afternoon';
-  #view: 'reading' | 'close' = 'reading';
+  /** The view chosen by hand; otherwise it follows from the shape of the window. */
+  #chosenView: 'reading' | 'close' | undefined;
+  /** Page being read when only one fits. */
+  #side: PageSide = 'right';
+  #lastSpread = 0;
   #spokenSpread = -1;
   #pageCount = 0;
   /** Speed of the fastest sheet since the last frame, cm/s, and where it was. */
@@ -54,8 +67,8 @@ export class Reader {
     const { canvas, root, manifest, study } = options;
 
     const commands: Commands = {
-      next: () => this.book.next(),
-      previous: () => this.book.previous(),
+      next: () => this.#advance(1),
+      previous: () => this.#advance(-1),
       first: () => this.goToPage(0),
       // The last recto; its verso and the endpaper lie one turn further on.
       last: () => this.goToPage(this.#pageCount - 2),
@@ -72,7 +85,10 @@ export class Reader {
         this.#controls.setSound(this.#sounds.on);
       },
     };
-    this.#controls = new Controls({ ...commands, seek: (leavesTurned) => this.goToPage(2 * leavesTurned) });
+    this.#controls = new Controls({
+      ...commands,
+      seek: (leavesTurned) => this.goToPage(2 * leavesTurned),
+    });
     this.#controls.setSound(this.#sounds.on);
     this.#presence = new Presence(root, canvas, () => this.#interaction.active);
     listenForKeys(commands);
@@ -83,7 +99,16 @@ export class Reader {
       window.addEventListener(gesture, () => this.#sounds.unlock(), { capture: true });
     }
     window.addEventListener('hashchange', () => this.#followLink());
-    window.addEventListener('resize', () => study.resize());
+    window.addEventListener('resize', () => {
+      study.resize();
+      // Another shape may call for another view; the same view keeps the reader's own zoom.
+      if (study.view !== 'desk' && study.view !== this.#view) this.#lookAtBook();
+    });
+    new PageGestures(canvas, {
+      claims: (y) => this.#singlePage && this.book.state.phase === 'open' && this.#isOverBook(y),
+      turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
+      advance: (direction) => this.#advance(direction),
+    });
 
     study.setMood(this.#mood, { immediate: true });
     this.#pageCount = bookDimensions(manifest).leafCount * 2;
@@ -129,6 +154,58 @@ export class Reader {
 
   goToPage(pageIndex: number): void {
     this.book.goToPage(pageIndex);
+    this.#showSide(pageIndex % 2 === 1 ? 'left' : 'right');
+  }
+
+  get #view(): 'reading' | 'close' {
+    return this.#chosenView ?? (innerWidth / innerHeight < SINGLE_PAGE_BELOW ? 'close' : 'reading');
+  }
+
+  get #singlePage(): boolean {
+    return this.#view === 'close' && innerWidth / innerHeight < SINGLE_PAGE_BELOW;
+  }
+
+  /** The page that a place in the book is remembered and cited by. */
+  get #page(): number {
+    const { spread } = this.book.state;
+    const page = this.#singlePage && this.#side === 'left' ? 2 * spread - 1 : 2 * spread;
+    return Math.max(0, Math.min(page, this.#pageCount - 1));
+  }
+
+  /** Onward or back: to the facing page if only one is in view, otherwise to the next leaf. */
+  #advance(direction: 1 | -1): void {
+    const { phase, leftPage, rightPage } = this.book.state;
+    const facing: PageSide = direction > 0 ? 'right' : 'left';
+    const page = facing === 'right' ? rightPage : leftPage;
+    if (this.#singlePage && phase === 'open' && this.#side !== facing && page !== null) {
+      this.#showSide(facing);
+      this.#onSpread();
+    } else if (direction > 0) this.book.next();
+    else this.book.previous();
+  }
+
+  #showSide(side: PageSide): void {
+    const { leftPage, rightPage } = this.book.state;
+    this.#side = leftPage === null ? 'right' : rightPage === null ? 'left' : side;
+    this.#lookAtBook();
+  }
+
+  #lookAtBook(): void {
+    const reading = this.#phase === 'opening' || this.#phase === 'open';
+    this.#options.study.setView(reading ? this.#view : 'desk', { side: this.#side });
+  }
+
+  /** Whether a height on the screen, px, falls on the open pages. */
+  #isOverBook(y: number): boolean {
+    const { camera } = this.#options.study;
+    const { pageHeight, leafCount, leafThickness } = this.book.dimensions;
+    const [head, foot] = [-1, 1].map((end) => {
+      const edge = new Vector3(0, (leafCount * leafThickness) / 2, (end * pageHeight) / 2).project(
+        camera,
+      );
+      return ((1 - edge.y) / 2) * innerHeight;
+    });
+    return y > head! && y < foot!;
   }
 
   /** Advances the book and the room by `dt` seconds and draws them. */
@@ -168,11 +245,19 @@ export class Reader {
     this.#phase = 'closed';
 
     const dimensions = bookDimensions(manifest, this.#pageCount);
-    const rasterizer = layout.rasterizer(this.#pageCount, dimensions.pageHeight / dimensions.pageWidth);
+    const rasterizer = layout.rasterizer(
+      this.#pageCount,
+      dimensions.pageHeight / dimensions.pageWidth,
+    );
     this.book = new BookObject({ dimensions, rasterizer, cover, initialPage });
+    this.#lastSpread = this.book.state.spread;
+    this.#side = initialPage % 2 === 1 ? 'left' : 'right';
     this.book.addEventListener('statechange', () => this.#onState());
     this.book.addEventListener('spreadchange', () => {
       if (this.book.state.phase === 'open') this.#hints.learned('turn');
+      const { spread } = this.book.state;
+      this.#showSide(spread > this.#lastSpread ? 'left' : 'right');
+      this.#lastSpread = spread;
       this.#onSpread();
     });
     this.book.addEventListener('motion', ({ motion }) => this.#onMotion(motion));
@@ -209,15 +294,14 @@ export class Reader {
     const { phase } = this.book.state;
     if (phase === this.#phase) return;
     this.#phase = phase;
-    const { study } = this.#options;
-    const reading = phase === 'opening' || phase === 'open';
-    study.setView(reading ? this.#view : 'desk');
+    this.#lookAtBook();
 
     if (phase === 'opening') {
       this.#hints.learned('open');
     }
     if (phase === 'open') {
-      this.#hints.offer('turn', 'Drag a page to turn it', 900, 8000);
+      const how = this.#singlePage ? 'Swipe to turn the page' : 'Drag a page to turn it';
+      this.#hints.offer('turn', how, 900, 8000);
       this.#onSpread();
     }
     if (phase === 'closed') {
@@ -231,7 +315,7 @@ export class Reader {
     const { spread, phase } = this.book.state;
     this.#controls.setSpread(spread);
     if (!this.#summary) return;
-    const page = Math.min(2 * spread, this.#summary.pageCount - 1);
+    const page = this.#page;
     this.#contents.setCurrent(sectionAt(this.#summary.toc, page)?.sectionId);
     if (phase !== 'closed' && phase !== 'closing') this.#remember(page);
   }
@@ -241,11 +325,14 @@ export class Reader {
     const { pathname, search } = location;
     let hash = '';
     if (page !== null && this.#summary) {
-      memory.keepPlace(this.#options.manifest.id, { pageIndex: page, pageCount: this.#summary.pageCount });
+      memory.keepPlace(this.#options.manifest.id, {
+        pageIndex: page,
+        pageCount: this.#summary.pageCount,
+      });
       const folio = this.#folios.nameOf(page) ?? this.#folios.nameOf(page - 1);
       // Either page of the spread will do; leave a link as it was followed.
       const linked = this.#linkedPage();
-      if (linked === page || linked === page - 1) hash = location.hash;
+      if (linked === page || (!this.#singlePage && linked === page - 1)) hash = location.hash;
       else if (folio) hash = `#page=${folio}`;
     }
     if (hash !== location.hash) history.replaceState(history.state, '', pathname + search + hash);
@@ -259,7 +346,8 @@ export class Reader {
 
   #followLink(): void {
     const page = this.#linkedPage();
-    if (page !== undefined && spreadOfPage(page, this.#pageCount / 2) !== this.book.state.spread) this.goToPage(page);
+    if (page !== undefined && spreadOfPage(page, this.#pageCount / 2) !== this.book.state.spread)
+      this.goToPage(page);
   }
 
   #choose(entry: TocEntry): void {
@@ -276,14 +364,11 @@ export class Reader {
   }
 
   #changeView(): void {
-    const { study } = this.#options;
     if (this.#phase === 'open' || this.#phase === 'opening') {
-      this.#view = this.#view === 'reading' ? 'close' : 'reading';
-      study.setView(this.#view);
-    } else {
-      // Nothing to read; put the camera back where it began.
-      study.setView('desk');
+      this.#chosenView = this.#view === 'reading' ? 'close' : 'reading';
     }
+    // With the book shut there is nothing to read, and this puts the camera back where it began.
+    this.#lookAtBook();
   }
 
   #changeLight(): void {

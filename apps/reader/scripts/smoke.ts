@@ -16,7 +16,12 @@ interface Handle {
 }
 declare const window: { __turner?: Handle };
 
-const server = await preview({ root, configFile: join(root, 'vite.config.ts'), preview: { port: 0 }, logLevel: 'warn' });
+const server = await preview({
+  root,
+  configFile: join(root, 'vite.config.ts'),
+  preview: { port: 0 },
+  logLevel: 'warn',
+});
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });
@@ -43,10 +48,15 @@ try {
 
   await page.mouse.move(520, 280);
   await page.mouse.down();
-  for (let i = 1; i <= 12; i++) await page.mouse.move(520 - i * 32, 280 - 30 * Math.sin((i / 12) * Math.PI));
+  for (let i = 1; i <= 12; i++)
+    await page.mouse.move(520 - i * 32, 280 - 30 * Math.sin((i / 12) * Math.PI));
   await page.screenshot({ path: join(pictures, 'turning.png'), ...patience });
   await page.mouse.up();
-  await page.waitForFunction((from) => window.__turner!.state.settled && window.__turner!.state.spread === from + 1, before, patience);
+  await page.waitForFunction(
+    (from) => window.__turner!.state.settled && window.__turner!.state.spread === from + 1,
+    before,
+    patience,
+  );
   await page.screenshot({ path: join(pictures, 'turned.png'), ...patience });
 
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);

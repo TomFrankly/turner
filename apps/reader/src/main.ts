@@ -22,10 +22,14 @@ try {
       run: () => location.assign(location.pathname),
     });
   } else {
-    frontispiece.explain('The book could not be opened', error instanceof Error ? error.message : String(error), {
-      label: 'Try again',
-      run: () => location.reload(),
-    });
+    frontispiece.explain(
+      'The book could not be opened',
+      error instanceof Error ? error.message : String(error),
+      {
+        label: 'Try again',
+        run: () => location.reload(),
+      },
+    );
   }
 }
 
@@ -47,7 +51,11 @@ async function begin(): Promise<void> {
   frontispiece.progress(0.2);
 
   // All three start at once; the desk does not wait for the text.
-  const laidOut = layout.open({ bookId: manifest.id, bookUrl: manifest.book, style: manifest.style ?? {} });
+  const laidOut = layout.open({
+    bookId: manifest.id,
+    bookUrl: manifest.book,
+    style: manifest.style ?? {},
+  });
   laidOut.catch(() => {}); // Reported below, once the desk is up.
   const spec = await loadJacketSpec(manifest.cover);
   const jacket = composeJacket(fitToBoards(spec, manifest)); // Begins fetching before the study claims the main thread.
@@ -73,7 +81,8 @@ async function begin(): Promise<void> {
 
 /** Cuts a jacket to the size of the boards, its spine as wide as this many pages are thick. */
 function fitToBoards(spec: JacketSpec, manifest: BookManifest): JacketSpec {
-  const { pageWidth, pageHeight, leafCount, leafThickness, boardThickness, boardSquare } = bookDimensions(manifest);
+  const { pageWidth, pageHeight, leafCount, leafThickness, boardThickness, boardSquare } =
+    bookDimensions(manifest);
   return {
     ...spec,
     size: {
@@ -85,11 +94,11 @@ function fitToBoards(spec: JacketSpec, manifest: BookManifest): JacketSpec {
   };
 }
 
-/** Phones and tablets get the lighter pipeline; the study lowers resolution by itself where that is not enough. */
+/** A starting point; the study lowers its resolution by itself where this is still too much. */
 function chooseQuality(): 'low' | 'medium' | 'high' {
   const asked = new URLSearchParams(location.search).get('quality');
   if (asked === 'low' || asked === 'medium' || asked === 'high') return asked;
-  return matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
+  return matchMedia('(pointer: coarse)').matches ? 'low' : 'medium';
 }
 
 /**
@@ -99,10 +108,14 @@ function chooseQuality(): 'low' | 'medium' | 'high' {
 function watchForContextLoss(): void {
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
-    frontispiece.explain('One moment', 'The graphics hardware was called away. The book will be back where you left it.', {
-      label: 'Fetch it now',
-      run: () => location.reload(),
-    });
+    frontispiece.explain(
+      'One moment',
+      'The graphics hardware was called away. The book will be back where you left it.',
+      {
+        label: 'Fetch it now',
+        run: () => location.reload(),
+      },
+    );
   });
   canvas.addEventListener('webglcontextrestored', () => location.reload());
 }

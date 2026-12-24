@@ -32,7 +32,8 @@ export async function loadManifest(search: string, baseUrl: string): Promise<Boo
   const url = new URL(`library/${id}.json`, baseUrl);
   const response = await fetch(url);
   // Static hosts and development servers may answer a missing file with an HTML page and a 200.
-  if (!response.ok || !response.headers.get('content-type')?.includes('json')) throw new BookNotFoundError(id);
+  if (!response.ok || !response.headers.get('content-type')?.includes('json'))
+    throw new BookNotFoundError(id);
 
   const manifest = (await response.json()) as BookManifest;
   return {

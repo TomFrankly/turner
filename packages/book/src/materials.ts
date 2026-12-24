@@ -217,8 +217,9 @@ export class PaperMaterial extends MeshStandardMaterial {
           vec3 backInk = ink( backMap, vec2( 1.0 - vMapUv.x, vMapUv.y ) );
           vec3 nearSide = gl_FrontFacing ? frontInk : backInk;
           vec3 farSide = gl_FrontFacing ? backInk : frontInk;
-          leafThrough = nearSide * farSide * vec3( 1.0, 0.86, 0.66 ) * transmittance;
-          diffuseColor.rgb *= nearSide * mix( vec3( 1.0 ), farSide, 0.07 );`,
+          // Fibres scatter the light on its way, so print on the far side arrives faint.
+          leafThrough = nearSide * mix( ground, farSide, 0.55 ) * vec3( 1.0, 0.86, 0.66 ) * transmittance;
+          diffuseColor.rgb *= nearSide * mix( vec3( 1.0 ), farSide, 0.04 );`,
         )
         .replace(
           '#include <lights_physical_pars_fragment>',

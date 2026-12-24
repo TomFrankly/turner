@@ -23,7 +23,9 @@ self.addEventListener('message', ({ data }: MessageEvent<Request>) => {
     pending.push(data);
     void drawPending();
   } else {
-    void answer(data.id, () => (data.type === 'open' ? open(data.request) : read(data.pageIndices)));
+    void answer(data.id, () =>
+      data.type === 'open' ? open(data.request) : read(data.pageIndices),
+    );
   }
 });
 
@@ -31,7 +33,8 @@ self.postMessage({ id: LISTENING, ok: true, result: [] } satisfies Reply);
 
 async function open({ bookId, bookUrl, style }: OpenRequest): Promise<LayoutSummary> {
   const response = await fetch(bookUrl);
-  if (!response.ok) throw new Error(`The text of the book could not be loaded (${response.status}).`);
+  if (!response.ok)
+    throw new Error(`The text of the book could not be loaded (${response.status}).`);
   const source = await response.text();
 
   const key = fingerprint(source, JSON.stringify(style), __TYPESETTER_VERSION__);
@@ -70,12 +73,19 @@ async function drawPending(): Promise<void> {
   drawing = false;
 }
 
-async function answer(id: number, work: () => Promise<Results[keyof Results]> | Results[keyof Results]): Promise<void> {
+async function answer(
+  id: number,
+  work: () => Promise<Results[keyof Results]> | Results[keyof Results],
+): Promise<void> {
   try {
     const result = await work();
     const transfer = result instanceof ImageBitmap ? [result] : [];
     self.postMessage({ id, ok: true, result } satisfies Reply, transfer);
   } catch (error) {
-    self.postMessage({ id, ok: false, message: error instanceof Error ? error.message : String(error) } satisfies Reply);
+    self.postMessage({
+      id,
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    } satisfies Reply);
   }
 }

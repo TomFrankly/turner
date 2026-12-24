@@ -24,7 +24,8 @@ export class BookSounds {
   set on(on: boolean) {
     this.#on = on;
     if (on) this.unlock();
-    if (this.#context) this.#master?.gain.setTargetAtTime(on ? MASTER_GAIN : 0, this.#context.currentTime, 0.05);
+    if (this.#context)
+      this.#master?.gain.setTargetAtTime(on ? MASTER_GAIN : 0, this.#context.currentTime, 0.05);
   }
 
   /** Browsers only let sound begin in response to a gesture; call this from one. */
@@ -51,19 +52,64 @@ export class BookSounds {
 
   /** A leaf comes to rest. `force` from 0 to 1. */
   landPaper(force: number, side: number): void {
-    this.#burst({ type: 'lowpass', from: 950, to: 260, q: 0.4, peak: 0.12 + 0.3 * force, attack: 0.012, decay: 0.09, side });
-    this.#burst({ type: 'highpass', from: 3200, to: 5000, q: 0.3, peak: 0.05 * force, attack: 0.004, decay: 0.05, side });
+    this.#burst({
+      type: 'lowpass',
+      from: 950,
+      to: 260,
+      q: 0.4,
+      peak: 0.12 + 0.3 * force,
+      attack: 0.012,
+      decay: 0.09,
+      side,
+    });
+    this.#burst({
+      type: 'highpass',
+      from: 3200,
+      to: 5000,
+      q: 0.3,
+      peak: 0.05 * force,
+      attack: 0.004,
+      decay: 0.05,
+      side,
+    });
   }
 
   /** The cloth hinge brushing as a board begins to move. */
   moveCover(side: number): void {
-    this.#burst({ type: 'bandpass', from: 420, to: 1300, q: 0.6, peak: 0.16, attack: 0.18, decay: 0.3, side });
+    this.#burst({
+      type: 'bandpass',
+      from: 420,
+      to: 1300,
+      q: 0.6,
+      peak: 0.16,
+      attack: 0.18,
+      decay: 0.3,
+      side,
+    });
   }
 
   /** A board meets the desk, or the pages. */
   landCover(side: number): void {
-    this.#burst({ type: 'lowpass', from: 210, to: 70, q: 1.1, peak: 1.5, attack: 0.006, decay: 0.09, side });
-    this.#burst({ type: 'bandpass', from: 900, to: 500, q: 0.7, peak: 0.12, attack: 0.004, decay: 0.05, side });
+    this.#burst({
+      type: 'lowpass',
+      from: 210,
+      to: 70,
+      q: 1.1,
+      peak: 1.5,
+      attack: 0.006,
+      decay: 0.09,
+      side,
+    });
+    this.#burst({
+      type: 'bandpass',
+      from: 900,
+      to: 500,
+      q: 0.7,
+      peak: 0.12,
+      attack: 0.004,
+      decay: 0.05,
+      side,
+    });
   }
 
   #build(): void {
@@ -96,15 +142,23 @@ export class BookSounds {
     side: number;
   }): void {
     const context = this.#context;
-    if (!context || !this.#master || !this.#noise || !this.#on || context.state !== 'running') return;
+    if (!context || !this.#master || !this.#noise || !this.#on || context.state !== 'running')
+      return;
     const start = context.currentTime;
     const end = start + shape.attack + shape.decay * 6;
     const source = new AudioBufferSourceNode(context, { buffer: this.#noise });
-    const filter = new BiquadFilterNode(context, { type: shape.type, frequency: shape.from, Q: shape.q });
+    const filter = new BiquadFilterNode(context, {
+      type: shape.type,
+      frequency: shape.from,
+      Q: shape.q,
+    });
     filter.frequency.exponentialRampToValueAtTime(shape.to, start + shape.attack + shape.decay);
     const gain = new GainNode(context, { gain: 0 });
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(shape.peak * (0.85 + 0.3 * Math.random()), start + shape.attack);
+    gain.gain.linearRampToValueAtTime(
+      shape.peak * (0.85 + 0.3 * Math.random()),
+      start + shape.attack,
+    );
     gain.gain.setTargetAtTime(0, start + shape.attack, shape.decay);
     const pan = new StereoPannerNode(context, { pan: clampPan(shape.side) });
     source.connect(filter).connect(gain).connect(pan).connect(this.#master);

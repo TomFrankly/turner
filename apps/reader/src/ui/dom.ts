@@ -8,7 +8,8 @@ export function element<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
-    if (value !== undefined && value !== false) node.setAttribute(name, value === true ? '' : String(value));
+    if (value !== undefined && value !== false)
+      node.setAttribute(name, value === true ? '' : String(value));
   }
   node.append(...children);
   return node;

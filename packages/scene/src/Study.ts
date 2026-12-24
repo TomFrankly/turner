@@ -17,7 +17,7 @@ import { Air } from './Air.ts';
 import { CameraRig } from './CameraRig.ts';
 import { Desk } from './Desk.ts';
 import { Dust } from './Dust.ts';
-import type { BookExtent, StudyView } from './framing.ts';
+import type { BookExtent, PageSide, StudyView } from './framing.ts';
 import { Haze } from './Haze.ts';
 import { CANDLE } from './layout.ts';
 import { Pipeline } from './Pipeline.ts';
@@ -177,7 +177,9 @@ export class Study {
     return this.rig.view;
   }
 
-  setView(view: StudyView, options: { immediate?: boolean } = {}): void {
+  /** `side` picks the page that the close view shows in a frame too narrow for two. */
+  setView(view: StudyView, options: { immediate?: boolean; side?: PageSide } = {}): void {
+    if (options.side) this.rig.side = options.side;
     this.rig.setView(view, options.immediate ?? false);
     this.clarity.goal = view === 'desk' ? 0 : 1;
     if (options.immediate || this.rig.still) this.clarity.snap();

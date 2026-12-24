@@ -3,7 +3,12 @@ import { headingOf } from '../layout/folios.ts';
 import { element } from './dom.ts';
 
 export class Contents {
-  readonly element = element('nav', { class: 'contents', id: 'contents', 'aria-label': 'Contents', inert: true });
+  readonly element = element('nav', {
+    class: 'contents',
+    id: 'contents',
+    'aria-label': 'Contents',
+    inert: true,
+  });
   readonly #list = element('ol');
   readonly #buttons = new Map<string, HTMLButtonElement>();
   #returnFocus: HTMLElement | null = null;
@@ -18,7 +23,10 @@ export class Contents {
       ...entries.map((entry) => {
         const button = element(
           'button',
-          { type: 'button', 'aria-label': `${headingOf(entry)}${entry.folio ? `, page ${entry.folio}` : ''}` },
+          {
+            type: 'button',
+            'aria-label': `${headingOf(entry)}${entry.folio ? `, page ${entry.folio}` : ''}`,
+          },
           element('span', {}, entry.label),
           element('span', { class: 'folio' }, entry.folio ?? ''),
         );
@@ -45,8 +53,11 @@ export class Contents {
     this.element.toggleAttribute('data-open', open);
     this.element.inert = !open;
     if (open) {
-      this.#returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const target = this.element.querySelector<HTMLElement>('[aria-current]') ?? this.#list.querySelector('button');
+      this.#returnFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const target =
+        this.element.querySelector<HTMLElement>('[aria-current]') ??
+        this.#list.querySelector('button');
       target?.scrollIntoView({ block: 'center' });
       target?.focus({ preventScroll: true });
     } else {

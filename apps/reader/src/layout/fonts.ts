@@ -11,6 +11,7 @@ export const loadFont: FontLoader = async (file) => {
   const url = Object.entries(urls).find(([path]) => path.endsWith(`/${file}`))?.[1];
   if (!url) throw new Error(`No font called ${file} is bundled`);
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`The typeface ${file} could not be loaded (${response.status}).`);
+  if (!response.ok)
+    throw new Error(`The typeface ${file} could not be loaded (${response.status}).`);
   return response.arrayBuffer();
 };

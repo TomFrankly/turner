@@ -28,7 +28,10 @@ export class Frontispiece {
   explain(heading: string, message: string, action?: { label: string; run(): void }): void {
     delete this.element.dataset.gone;
     this.element.setAttribute('role', 'alert');
-    this.element.replaceChildren(element('h1', {}, heading), element('p', { class: 'message' }, message));
+    this.element.replaceChildren(
+      element('h1', {}, heading),
+      element('p', { class: 'message' }, message),
+    );
     if (action) {
       const button = element('button', { type: 'button' }, action.label);
       button.addEventListener('click', action.run);

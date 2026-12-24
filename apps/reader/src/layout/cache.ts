@@ -12,7 +12,10 @@ interface Entry {
  * Remembers the most recent layout of each book. Storage may be missing, full or forbidden (private
  * windows), and then the book is simply set again: no failure here ever reaches the caller.
  */
-export async function readCachedLayout(bookId: string, key: string): Promise<LaidOutBook | undefined> {
+export async function readCachedLayout(
+  bookId: string,
+  key: string,
+): Promise<LaidOutBook | undefined> {
   try {
     const entry = await transact<Entry | undefined>('readonly', (store) => store.get(bookId));
     return entry?.key === key ? entry.layout : undefined;
@@ -21,7 +24,11 @@ export async function readCachedLayout(bookId: string, key: string): Promise<Lai
   }
 }
 
-export async function writeCachedLayout(bookId: string, key: string, layout: LaidOutBook): Promise<void> {
+export async function writeCachedLayout(
+  bookId: string,
+  key: string,
+  layout: LaidOutBook,
+): Promise<void> {
   try {
     await transact('readwrite', (store) => store.put({ key, layout } satisfies Entry, bookId));
   } catch {
@@ -29,7 +36,10 @@ export async function writeCachedLayout(bookId: string, key: string, layout: Lai
   }
 }
 
-function transact<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest): Promise<T> {
+function transact<T>(
+  mode: IDBTransactionMode,
+  act: (store: IDBObjectStore) => IDBRequest,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open(DATABASE, 1);
     opening.onupgradeneeded = () => opening.result.createObjectStore(STORE);

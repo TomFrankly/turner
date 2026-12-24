@@ -51,6 +51,21 @@ describe('frameView', () => {
     });
   }
 
+  it('fits either page, whole, to a phone in the close view', () => {
+    for (const side of ['left', 'right'] as const) {
+      const { fov, target, pitch, yaw, distance } = frameView('close', ASPECTS.phone, book, side);
+      const camera = new PerspectiveCamera(fov, ASPECTS.phone);
+      camera.position.copy(target).addScaledVector(eyeDirection(pitch, yaw), distance);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      const box = project(camera, side === 'left' ? -14 : 0, side === 'left' ? 0 : 14, 1.8, 10.5);
+      expect(box.left).toBeGreaterThan(-1);
+      expect(box.right).toBeLessThan(1);
+      expect(box.right - box.left).toBeGreaterThan(1.85);
+      expect(box.top + box.bottom).toBeCloseTo(0, 1);
+    }
+  });
+
   it('shows a page all but rectangular when reading', () => {
     for (const aspect of Object.values(ASPECTS)) {
       const camera = cameraFor('reading', aspect);
