@@ -10,12 +10,13 @@
   },
   "scripts": {
     "build": "tsc",
+    "notes": "node scripts/bundle-notes.ts",
     "site": "vite build block",
-    "dev": "TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
-    "preview": "npm run site && custom-blocks-dev-shell --port 5323",
-    "typecheck": "tsc --noEmit && tsc -p block",
-    "test": "vitest run",
-    "deploy": "test ! -e .env && npm run site && ntn workers deploy --no-git"
+    "dev": "npm run notes && TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
+    "preview": "npm run notes && npm run site && custom-blocks-dev-shell --port 5323",
+    "typecheck": "npm run notes && tsc --noEmit && tsc -p block",
+    "test": "npm run notes && vitest run",
+    "deploy": "test ! -e .env && npm run notes && npm run site && ntn workers deploy --no-git"
   },
   "dependencies": {
     "@notionhq/client": "5.35.2",

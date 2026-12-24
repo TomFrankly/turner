@@ -2,11 +2,11 @@ import { Client, signWebhookPayload } from '@notionhq/client';
 import { Worker } from '@notionhq/workers';
 import type { Book as CoreBook } from '@turner/core';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import type { Book } from '../src/pages/book.ts';
 import { addPageBooks } from '../src/pages/index.ts';
 import { publishPage } from '../src/pages/publish.ts';
 import { readBlocks } from '../src/pages/read-blocks.ts';
-import { toInlines, toSections } from '../src/pages/to-book.ts';
+import { toBook, type Book } from '../src/pages/to-book.ts';
+import { bundleNotes, currentNotes } from '../scripts/bundle-notes.ts';
 import { block, notionApi, richText, row } from './notion-api.ts';
 
 type Api = Awaited<ReturnType<typeof notionApi>>;
@@ -24,11 +24,17 @@ afterEach(() => {
 async function sectionsOf(blocks: ReturnType<typeof block>[], pageSize?: number) {
   api = await notionApi({}, { pageSize });
   api.setBody('page', blocks);
-  return toSections(await readBlocks(client(), 'page'));
+  const book: unknown = toBook(await readBlocks(client(), 'page'));
+  return (book as CoreBook).sections;
 }
 
-it('writes books that the typesetter accepts', () => {
-  expectTypeOf<Book>().toExtend<CoreBook>();
+it('uses the converter as it is now', async () => {
+  // If this fails, run `npm run notes`.
+  expect((await bundleNotes()) === currentNotes()).toBe(true);
+});
+
+it('describes books as the typesetter does', () => {
+  expectTypeOf<CoreBook>().toExtend<Book>();
 });
 
 describe('reading a page', () => {
@@ -44,7 +50,7 @@ describe('reading a page', () => {
       block('paragraph', 'six'),
     ]);
     api.throttle(2);
-    expect(words(toSections(await readBlocks(client(), 'page')))).toBe(
+    expect(words(toBook(await readBlocks(client(), 'page')).sections)).toBe(
       'one|two|three|four|five|six',
     );
   });
@@ -68,25 +74,69 @@ describe('reading a page', () => {
       block('synced_block', { synced_from: null }, [block('paragraph', 'original')]),
       block('child_page', { title: 'Private page' }, [block('paragraph', 'inner')]),
     ]);
-    expect(words(sections)).toBe('See |a linked page|original');
+    expect(words(sections)).toBe('See a linked page|original');
     expect(api.requests).toHaveLength(2);
+  });
+
+  it('leaves out the titles of other pages from its own, and addresses that expire', async () => {
+    const mention = {
+      type: 'mention',
+      mention: { type: 'page', page: { id: 'x' } },
+      plain_text: 'Secret plan',
+      annotations: {},
+    };
+    const page = row('');
+    page.properties.Name.title = [richText('On '), mention];
+    api = await notionApi({ page });
+    api.setBody('page', [
+      block('image', {
+        type: 'file',
+        file: { url: 'https://files.example/a.png?signature=x' },
+        caption: [richText('Boats')],
+      }),
+      block('pdf', {
+        type: 'file',
+        file: { url: 'https://files.example/a.pdf?signature=x' },
+        caption: [],
+      }),
+    ]);
+    expect(await publishPage(client(), 'page', 'Book')).toBe('published');
+    const { body } = api.uploads.get('upload-1')!;
+    expect(JSON.parse(body).meta.title).toBe('On a linked page');
+    expect(body).toContain('Boats');
+    expect(body).not.toMatch(/Secret|signature/);
   });
 });
 
 describe('making chapters', () => {
   it('starts one at each of the largest headings in use', async () => {
+    const long = 'Two boats waited for the tide. '.repeat(60);
     const sections = await sectionsOf([
       block('paragraph', 'Before'),
       block('heading_2', 'First'),
       block('heading_3', 'Within'),
+      block('paragraph', long),
       block('heading_2', 'Second'),
+      block('paragraph', long),
     ]);
     expect(sections.map(({ title, blocks }) => [title, blocks.map(({ type }) => type)])).toEqual([
       [undefined, ['paragraph']],
-      ['First', ['heading']],
-      ['Second', []],
+      ['First', ['heading', 'paragraph']],
+      ['Second', ['paragraph']],
     ]);
     expect(sections[1]!.blocks[0]).toMatchObject({ level: 1 });
+  });
+
+  it('keeps a short page in one piece', async () => {
+    const sections = await sectionsOf([
+      block('heading_2', 'Attendees'),
+      block('paragraph', 'Two'),
+      block('heading_2', 'Actions'),
+      block('to_do', { rich_text: [richText('Fuel')], checked: false }),
+    ]);
+    expect(sections).toHaveLength(1);
+    expect(sections[0]!.title).toBeUndefined();
+    expect(words(sections)).toBe('Attendees|Two|Actions|Fuel');
   });
 
   it('gathers neighbouring items into lists, with what is nested in them', async () => {
@@ -127,13 +177,15 @@ describe('making chapters', () => {
     ]);
   });
 
-  it('sets quotes across changes of style, but leaves code alone', () => {
-    const runs = toInlines([
+  it('sets quotes across changes of style, but leaves code alone', async () => {
+    const text = [
       richText('She said "'),
       richText('no', { italic: true }),
       richText('" to Ann\'s\nplan '),
       richText('"x"', { code: true }),
-    ] as unknown as Parameters<typeof toInlines>[0]);
+    ];
+    const [section] = await sectionsOf([block('paragraph', { rich_text: text })]);
+    const runs = section!.blocks[0]!.type === 'paragraph' ? section!.blocks[0]!.inlines : [];
     expect(runs.map(({ text }) => text)).toEqual([
       'She said “',
       'no',

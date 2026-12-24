@@ -45,8 +45,11 @@ must be these.
 ## Deploy
 
 Notion builds a Worker from its own directory, where the packages of this repository are out of reach. `npm run deploy`
-therefore builds the block first and uploads the result, passing `--no-git` because that result is not committed. That
-option uploads what is in the directory, so keep no secrets there; the script stops if it finds a `.env`.
+therefore builds the block first, bundles `@turner/notes` into `src/generated/notes.ts`, and uploads both, passing
+`--no-git` because neither is committed. That option uploads what is in the directory, so keep no secrets there; the
+script stops if it finds a `.env`.
+
+`npm run notes` makes the bundle by itself. The other scripts run it first, and the tests fail if it is out of date.
 
 ```sh
 npm install --global ntn
@@ -79,7 +82,8 @@ command line, and webhooks answer before their work is done.
 So the text travels through the page:
 
 1. Notion tells the Worker's webhook, `pageChanged`, that a page was created or edited.
-2. The Worker reads the page's blocks with its token, a Worker secret, and turns them into a book.
+2. The Worker reads the page's blocks with its token, a Worker secret, and turns them into a book with
+   `@turner/notes`.
 3. It attaches the book to the page as a file, in the **Book** property.
 4. The block receives a temporary address for that file with the rest of the row, and fetches it.
 
@@ -121,7 +125,9 @@ viewer's own access to the page**, and the Worker answers no requests for text. 
 - The address of a file works for anyone who has it, for up to an hour.
 - The text is a copy. It lags behind the page by a minute or two, and earlier versions may stay in Notion's storage.
 - If a page is shared publicly or duplicated, its copy goes along. Text on the page that some readers may not see is
-  left out: blocks synced from elsewhere, child pages and databases, and the titles of mentioned pages.
+  left out: blocks synced from elsewhere, child pages and databases, the titles of mentioned pages, and the calendar
+  details of meetings. The Worker does not ask Notion for the contents of such blocks. This is the `ownContentOnly`
+  option of `@turner/notes`.
 - The Worker writes to the data source, though only to the **Book** property. Other files there are kept.
 
 The alternatives are worse or larger:
@@ -139,8 +145,11 @@ The alternatives are worse or larger:
 - Blocks are read 100 at a time, nested ones included, up to 20,000 a page. When Notion asks for a pause (it allows 180
   requests a minute on most plans), the client waits and tries again.
 - File addresses expire after an hour. The block asks for a new one when it needs it.
-- The largest heading in use starts a chapter. Lists, tables, code, equations, callouts and links are kept. Of pictures,
-  video and attachments only the captions are, because their addresses would expire inside the book.
+- The main headings start chapters if they divide the page into pieces of about a printed page or more. A shorter page,
+  such as a meeting brief, stays in one piece with its headings inside.
+- Lists, tables, code, equations, callouts and links are kept. Of images only the captions are, because their addresses
+  would expire inside the book. Video, bookmarks and attachments become a line with their caption, name or address.
+- Transcripts of meetings are left out; summaries and notes are kept.
 - Every book is hyphenated as English.
 
 ## Where the text comes from

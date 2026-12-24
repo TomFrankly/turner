@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { Client, PageObjectResponse } from '@notionhq/client';
-import type { Book } from './book.ts';
+import type { Client } from '@notionhq/client';
 import { readBlocks } from './read-blocks.ts';
-import { countWords, toSections } from './to-book.ts';
+import { countWords, isEmpty, toBook } from './to-book.ts';
 
 export type PublishResult =
   | 'published'
@@ -14,7 +13,7 @@ export type PublishResult =
   | 'ignored';
 
 /** Changing how pages become books means that every page must be published again. */
-const converter = 1;
+const converter = 2;
 
 /** `page-<fingerprint of the text>-<words>.json`. `block/src/rows.ts` reads the number of words from it. */
 const ours = /^page-[0-9a-f]{16}-\d+\.json$/;
@@ -33,7 +32,9 @@ export async function publishPage(
   const target = page.properties[property];
   if (page.parent.type !== 'data_source_id' || target?.type !== 'files') return 'ignored';
 
-  const sections = toSections(await readBlocks(notion, pageId));
+  const blocks = await readBlocks(notion, pageId);
+  const title = Object.values(page.properties).find((property) => property.type === 'title');
+  const book = toBook(blocks, title);
   const published = target.files.filter((file) => ours.test(file.name));
   const others = target.files.filter((file) => !ours.test(file.name));
   const write = (files: unknown[]) =>
@@ -41,19 +42,18 @@ export async function publishPage(
       Client['pages']['update']
     >[0]);
 
-  if (sections.length === 0) {
+  if (isEmpty(book)) {
     if (published.length) await write(others);
     return 'empty';
   }
   // The text, and not the page's last edited time, decides: attaching the file is itself an edit of the page.
   const fingerprint = createHash('sha256')
-    .update(`${converter}${JSON.stringify(sections)}`)
+    .update(`${converter}${JSON.stringify(book.sections)}`)
     .digest('hex')
     .slice(0, 16);
-  const name = `page-${fingerprint}-${countWords(sections)}.json`;
+  const name = `page-${fingerprint}-${countWords(blocks)}.json`;
   if (published.length === 1 && published[0]!.name === name) return 'unchanged';
 
-  const book: Book = { meta: { title: titleOf(page), author: '', language: 'en' }, sections };
   const type = 'application/json';
   const upload = await notion.fileUploads.create({
     mode: 'single_part',
@@ -66,9 +66,4 @@ export async function publishPage(
   });
   await write([...others, { type: 'file_upload', name, file_upload: { id: upload.id } }]);
   return 'published';
-}
-
-function titleOf(page: PageObjectResponse): string {
-  const title = Object.values(page.properties).find((property) => property.type === 'title');
-  return title?.title.map((item) => item.plain_text).join('') || 'Untitled';
 }

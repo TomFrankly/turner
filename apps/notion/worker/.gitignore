@@ -2,3 +2,4 @@
 site/
 workers.json
 workers.*.json
+src/generated/

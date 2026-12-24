@@ -1,0 +1,64 @@
+/**
+ * Puts `@turner/notes`, which turns pages into books, into one module inside the Worker's directory: Notion builds the
+ * Worker from there, without the repository's packages. The result is not committed. With `--check` nothing is written,
+ * and the script fails if the module differs from what the package would give now.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { build, type Rolldown } from 'vite';
+
+const directory = resolve(import.meta.dirname, '..');
+const target = resolve(directory, 'src/generated/notes.ts');
+const entry = 'virtual:notes';
+
+export async function bundleNotes(): Promise<string> {
+  const result = (await build({
+    configFile: false,
+    root: directory,
+    logLevel: 'warn',
+    // Whatever the module needs has to be in it.
+    ssr: { noExternal: true },
+    plugins: [
+      {
+        name: 'turner:notes-entry',
+        resolveId: (id) => (id === entry ? `\0${entry}` : undefined),
+        // The Markdown parser stays behind, since the Worker reads blocks.
+        load: (id) =>
+          id === `\0${entry}`
+            ? `export { estimateLength, isOwnContent, notionToBook } from '@turner/notes';`
+            : undefined,
+      },
+    ],
+    build: {
+      target: 'es2022',
+      write: false,
+      minify: false,
+      ssr: true,
+      rolldownOptions: { input: entry, output: { format: 'es' } },
+    },
+  })) as Rolldown.RolldownOutput;
+  const [chunk, ...others] = result.output;
+  if (others.length > 0 || chunk.imports.length > 0)
+    throw new Error(`Not self-contained: ${[...chunk.imports, ...others.map((o) => o.fileName)]}`);
+  // TypeScript, so that the Worker's own build picks it up; `to-book.ts` gives it its types.
+  return `// @ts-nocheck\n// Generated from packages/notes by scripts/bundle-notes.ts. Do not edit.\n${chunk.code}`;
+}
+
+export function currentNotes(): string {
+  try {
+    return readFileSync(target, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  const code = await bundleNotes();
+  if (!process.argv.includes('--check')) {
+    mkdirSync(dirname(target), { recursive: true });
+    if (code !== currentNotes()) writeFileSync(target, code);
+  } else if (code !== currentNotes()) {
+    console.error('src/generated/notes.ts is out of date. Run `npm run notes`.');
+    process.exitCode = 1;
+  }
+}
