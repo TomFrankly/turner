@@ -1,0 +1,64 @@
+body {
+  margin: 0;
+  background: #b9b4a8;
+  color: #26231c;
+  font:
+    15px/1.4 Georgia,
+    serif;
+}
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding: 20px 32px;
+}
+nav button {
+  border: 0;
+  border-bottom: 1px solid transparent;
+  padding: 2px 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+nav button[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.stage {
+  display: grid;
+  place-items: center;
+  height: 620px;
+  perspective: 1800px;
+  overflow: hidden;
+}
+.book {
+  position: relative;
+  width: var(--width);
+  height: var(--height);
+  transform-style: preserve-3d;
+  transform: rotateX(4deg) rotateY(var(--turn, 32deg));
+}
+.book canvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 100%;
+  backface-visibility: hidden;
+}
+.book .front {
+  transform: translateZ(calc(var(--spine) / 2));
+}
+.book .back {
+  transform: rotateY(180deg) translateZ(calc(var(--spine) / 2));
+}
+.book .spine {
+  transform: translateX(calc(var(--spine) / -2)) rotateY(-90deg);
+  filter: brightness(0.82);
+}
+.flat {
+  display: flex;
+  justify-content: center;
+  padding: 32px;
+}
+.flat canvas {
+  height: min(86vh, 900px);
+  box-shadow: 0 12px 40px #0004;
+}

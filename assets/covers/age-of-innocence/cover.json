@@ -1,0 +1,25 @@
+{
+  "title": "The Age of Innocence",
+  "author": "Edith Wharton",
+  "painting": {
+    "src": "painting.webp",
+    "focus": { "x": 0.48, "y": 0.21 },
+    "place": { "x": 0.45, "y": 0.325 },
+    "span": 0.78
+  },
+  "palette": {
+    "ground": "#e0ddd2",
+    "accent": "#b33a25",
+    "ink": "#26231c",
+    "paper": "#f0ebde",
+    "endpaper": "#c3cdcf"
+  },
+  "back": {
+    "epigraph": "“In reality they all lived in a kind of hieroglyphic world, where the real thing was never said or done or even thought, but only represented by a set of arbitrary signs.”",
+    "blurb": [
+      "New York, the 1870s. Newland Archer is about to marry May Welland, who is lovely, correct and exactly what everyone expects. Then her cousin, the Countess Ellen Olenska, comes home from Europe without her husband, and a small society that never raises its voice begins to close ranks.",
+      "Edith Wharton grew up in these drawing rooms. Half a century later she wrote their history as a love story in which almost nothing is said and everything is understood. In 1921 it made her the first woman to win the Pulitzer Prize for the Novel."
+    ],
+    "credit": "Cover: John Singer Sargent, Margaret Stuyvesant Rutherfurd White (Mrs. Henry White), 1883. National Gallery of Art, Washington."
+  }
+}
