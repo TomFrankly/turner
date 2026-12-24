@@ -15,10 +15,14 @@ import {
 /** Half the side of the volume that casts shadows, cm: an open book with a page standing up. */
 const REACH = 27;
 
+const DAYLIGHT = new Color(1, 0.94, 0.86);
+const WHITE = new Color(1, 1, 1);
+const tinted = new Color();
+
 /** A large soft window up and to the left, and what it reflects from a quiet, warm room. */
 export class ReadingLight extends Group {
   readonly environment: Texture;
-  readonly #key = new DirectionalLight(new Color(1, 0.94, 0.86), 1);
+  readonly #key = new DirectionalLight(DAYLIGHT, 1);
   readonly #release: () => void;
 
   constructor(renderer: WebGLRenderer) {
@@ -49,6 +53,10 @@ export class ReadingLight extends Group {
   /** From 0, dark, to 1. A white page facing the light at 1 shows as nine tenths of white. */
   set level(level: number) {
     this.#key.intensity = 2.0 * level;
+  }
+
+  tint(by: Color, share: number): void {
+    this.#key.color.copy(DAYLIGHT).multiply(tinted.lerpColors(WHITE, by, share));
   }
 
   dispose(): void {

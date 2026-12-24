@@ -39,6 +39,11 @@ export interface ReadingHost {
    * done in the air only.
    */
   standIn?: boolean;
+  /**
+   * In the air, the light that falls on the book while it is still away: its strength and tint, of which 1 and
+   * white are those of an afternoon indoors. Read in every step.
+   */
+  lightAway?: () => { level: number; color: Color };
 }
 
 /** Share of the way over which a book and its stand-in dissolve into each other. */

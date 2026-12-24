@@ -1,4 +1,10 @@
-export { openText, ReadingSession, type ReadingEvents, type ReadingOptions } from './session.ts';
+export {
+  openText,
+  ReadingSession,
+  type JourneyOptions,
+  type ReadingEvents,
+  type ReadingOptions,
+} from './session.ts';
 export { DISSOLVE, type ReadingHost, type ReadingStage, type Views } from './stage.ts';
 export {
   loadManifest,

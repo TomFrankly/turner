@@ -23,7 +23,17 @@ const BRISK = 90;
 const SWEEP_GAP = 0.09;
 const SETTLE_GAP = 0.05;
 
-const LEVEL = { rustle: 0.11, sweep: 0.55, settle: 0.6, brush: 0.3, board: 0.75, shut: 0.9 };
+const LEVEL = {
+  rustle: 0.11,
+  sweep: 0.55,
+  settle: 0.6,
+  brush: 0.3,
+  board: 0.75,
+  shut: 0.9,
+  slide: 0.34,
+  rest: 0.3,
+  land: 0.7,
+};
 
 /**
  * Paper and boards. A leaf under the hand rustles continuously, louder and brighter the faster it moves.
@@ -135,6 +145,13 @@ export class PaperSounds {
       const level = LEVEL[kind] * Math.min(1, 0.7 + speed / 40);
       this.#strike(kind, side, level, detune(0.94, 0.8), closing ? 7000 : 3500);
     }
+  }
+
+  /** A closed book is drawn along a shelf, or comes to rest: against a bookcase, or on a desk. */
+  handle(kind: 'slide' | 'rest' | 'land'): void {
+    if (kind === 'slide') this.#strike('brush', 0, LEVEL.slide, detune(0.68, 1), 3200);
+    else if (kind === 'rest') this.#strike('board', 0, LEVEL.rest, detune(0.8, 1), 900);
+    else this.#strike('board', 0, LEVEL.land, detune(0.88, 0.8), 2600);
   }
 
   /** Keeps a crowd of leaves from being as many times louder than one. */

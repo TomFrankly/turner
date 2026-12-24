@@ -16,8 +16,10 @@ export interface FlightOptions {
   direction?: 'arrive' | 'leave';
   /** Comes down on a surface rather than to rest in the air. */
   lands: boolean;
-  /** The reader's eye, toward which the book is drawn as it leaves its shelf. */
-  eye: Vector3;
+  /** The reader's eye, toward which the book is drawn as it leaves its shelf. Left out for one in the hand. */
+  eye?: Vector3;
+  /** Seconds spent at the place away before setting off from there. */
+  after?: number;
   /** How present a book is that is sent away again before it has quite come. Default 1. */
   presence?: number;
 }
@@ -33,9 +35,9 @@ export class Flight {
   readonly seconds: number;
   readonly #leaving: boolean;
   readonly #lands: boolean;
-  readonly #eye: Vector3;
+  readonly #eye: Vector3 | undefined;
   readonly #from: number;
-  #time = 0;
+  #time: number;
 
   constructor(away: ClosedBookPose, stage: ClosedBookPose, options: FlightOptions) {
     this.away = away;
@@ -44,6 +46,7 @@ export class Flight {
     this.#lands = options.lands;
     this.#eye = options.eye;
     this.#from = options.presence ?? 1;
+    this.#time = -(options.after ?? 0);
     const distance = away.position.distanceTo(stage.position);
     this.seconds = MathUtils.clamp(0.7 + 0.07 * Math.sqrt(distance), 0.8, 1.9);
   }
@@ -53,8 +56,17 @@ export class Flight {
     return this.seconds + (this.#lands && !this.#leaving ? DROP + REBOUND : 0);
   }
 
+  get leaving(): boolean {
+    return this.#leaving;
+  }
+
   get done(): boolean {
     return this.#time >= this.duration;
+  }
+
+  /** Seconds until the book has come to rest. */
+  get remaining(): number {
+    return this.duration - this.#time;
   }
 
   /** How far the stage is given over to the book, from 0 to 1. */
@@ -68,7 +80,7 @@ export class Flight {
   }
 
   get #progress(): number {
-    return Math.min(1, this.#time / this.seconds);
+    return MathUtils.clamp(this.#time / this.seconds, 0, 1);
   }
 
   /** Moves on. True when, in this step, the book has come down on the desk. */
@@ -94,10 +106,12 @@ export class Flight {
     const u = this.#leaving ? 1 - along : along;
 
     const distance = away.position.distanceTo(stage.position);
-    first.subVectors(this.#eye, away.position);
-    first.setLength(Math.min(0.32 * distance, first.length() * 0.6));
-    first.y += 0.06 * distance;
-    first.add(away.position);
+    first.copy(away.position);
+    if (this.#eye) {
+      last.subVectors(this.#eye, away.position);
+      first.add(last.setLength(Math.min(0.32 * distance, last.length() * 0.6)));
+      first.y += 0.06 * distance;
+    }
     last.copy(stage.position);
     // Down onto a desk; in the air, a little from below, as something lifted into view.
     last.y += this.#lands ? MathUtils.clamp(0.3 * distance, 6, 24) : -0.08 * distance;

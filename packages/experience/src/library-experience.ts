@@ -20,6 +20,7 @@ import {
   type ShelfChoices,
   type ShelfOption,
 } from './arrangement.ts';
+import { DeskRoom } from './desk-room.ts';
 import { LibraryStage } from './library-stage.ts';
 import { chooseQuality } from './quality.ts';
 import { ReadingInterface } from './reading-interface.ts';
@@ -29,11 +30,14 @@ import { Frontispiece } from './ui/frontispiece.ts';
 import { Hints } from './ui/hints.ts';
 import { ShelfInterface } from './ui/shelf-interface.ts';
 import { type StartAt, Visit } from './visit.ts';
+import { chooseWay, type Way, WAYS } from './way.ts';
 
 /** Longest step given to the simulation, s. Slower frames than this play in slow motion. */
 const MAX_STEP = 0.1;
 /** The type is usually set before the book has arrived. If not, the reader is told, ms. */
 const PATIENCE = 2500;
+/** The desk is fetched once the shelves have been in view for this long, ms, or sooner if a book is pointed at. */
+const LEISURE = 1500;
 const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
@@ -48,12 +52,24 @@ export interface LibraryExperienceOptions {
   loadImage?(book: ShelfBook, src: string): Promise<Blob | ImageBitmap>;
   /** Finished covers, for books that have them. The others are designed here. */
   artwork?: ArtworkSource;
+  /**
+   * Finds another address for a book's cover when the picture at `failed`, at first its `coverUrl`, could not be
+   * fetched: signed addresses expire. Asked once for each attempt.
+   */
+  coverUrl?(bookId: string, failed: string): Promise<string | undefined>;
   /** Shows the page that a book has elsewhere. By default its `url` is an ordinary link. */
   openPage?(book: ShelfBook): void;
   /** Follows a link in a text. By default it opens in another tab. */
   openLink?(href: string): void;
   /** `room` is a panelled library; `plain` a bookcase against a bare wall, with little to download. */
   setting?: ShelfSceneOptions['setting'];
+  /**
+   * How a book is read. `full`: it is carried to a desk in a study. `light`: it opens in the air before the
+   * shelves. `auto` decides by the device. With this option given the reader can choose the other way.
+   * The desk is fetched only for the full way; where it cannot be had, books open before the shelves. Default
+   * `light`, without a choice.
+   */
+  way?: Way | 'auto';
   /** How the shelves are until the reader chooses otherwise. */
   arrangement?: ArrangeOptions;
   mood?: Mood;
@@ -87,6 +103,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   readonly #abort = new AbortController();
   readonly #sounds: Sounds;
   #stage: LibraryStage | undefined;
+  #desk: DeskRoom | undefined;
+  #way: Way;
+  #leisure: ReturnType<typeof setTimeout> | undefined;
   #shelves: ShelfInterface | undefined;
   #layouts: LayoutService | undefined;
   #reading: ReadingInterface | undefined;
@@ -96,6 +115,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #books: readonly ShelfBook[];
   /** Changes that wait until no book is in hand. */
   #overdue = false;
+  /** What will be heard of the shelves, and when, s. */
+  #cues: { kind: 'slide' | 'rest'; after: number }[] = [];
   #choices: ShelfChoices;
   #type = readTypeChoices();
   #mood: Mood;
@@ -114,6 +135,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const { sort = 'author', group = 'none', display = 'spine' } = options.arrangement ?? {};
     this.#choices = readShelfChoices(memory.recall('shelves'), { sort, group, display });
     this.#mood = options.mood ?? (memory.recall('mood') === 'evening' ? 'evening' : 'afternoon');
+    this.#way = this.#recallWay();
     this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
     this.#frontispiece = new Frontispiece(options.title, options.title && '');
     host.classList.add('turner');
@@ -136,7 +158,18 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   get statistics() {
     if (!this.#stage) return undefined;
     const { memory, programs } = this.#stage.renderer.info;
-    return { ...memory, programs: programs?.length ?? 0, ...this.#stage.shelf.statistics };
+    return {
+      ...memory,
+      programs: programs?.length ?? 0,
+      /** Whether the desk is there to be read at. */
+      desk: this.#desk?.study !== undefined,
+      ...this.#stage.shelf.statistics,
+    };
+  }
+
+  /** The way in which the next book will be read. */
+  get way(): Way {
+    return this.#way;
   }
 
   /** Shows other books, or the same with other details. A book keeps its `id`. */
@@ -148,6 +181,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   setMood(mood: Mood): void {
     this.#mood = mood;
     this.#stage?.shelf.setMood(mood);
+    this.#desk?.setMood(mood);
     this.#shelves?.setMood(mood);
     this.#sounds.setMood(mood);
   }
@@ -182,19 +216,16 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   step(dt: number): void {
     const stage = this.#stage;
     if (!stage) return;
+    this.#hearShelves(dt);
     const visit = this.#visit;
-    if (!visit || visit.needsShelf) {
-      if (stage.adapt()) visit?.session?.resize();
-      stage.step(dt);
-    }
+    if (this.#desk?.warmUp()) stage.invalidate();
+    const atShelf = !visit || visit.needsShelf;
+    if ((atShelf || visit.atDesk) && stage.adapt()) this.#resized();
+    visit?.prepare(dt);
+    if (atShelf) stage.step(dt);
     if (visit && !visit.step(dt)) return;
-    // A step may have ended the visit, or begun the reading.
-    const session = this.#visit?.session;
-    if (!session || session.needsHost) stage.render(dt, session !== undefined);
-    if (session) {
-      session.render();
-      stage.invalidate();
-    }
+    if (visit) visit.draw(dt);
+    else stage.render(dt);
     this.#reading?.frame();
     this.#placeCaption(stage);
   }
@@ -203,6 +234,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#pause();
     this.#abort.abort();
     clearTimeout(this.#waiting);
+    clearTimeout(this.#leisure);
     this.#hints.withdraw();
     this.#reading?.dispose();
     this.#visit?.dispose();
@@ -210,6 +242,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#layouts?.dispose();
     this.#sounds.suspend();
     this.#shelves?.dispose();
+    this.#desk?.dispose();
+    this.#desk = undefined;
     this.#stage?.dispose();
     this.#stage = undefined;
     for (const part of [this.#canvas, this.#frontispiece, this.#hints, this.#note])
@@ -228,7 +262,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         );
       }
       frontispiece.progress(0.2);
-      const { setting, artwork, quality = chooseQuality() } = this.#options;
+      const options = this.#options;
+      const { setting, artwork, quality = chooseQuality() } = options;
       const stage = new LibraryStage({
         canvas: this.#canvas,
         books: this.#books,
@@ -237,6 +272,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         quality,
         ...(setting && { setting }),
         ...(artwork && { artwork }),
+        ...(options.coverUrl && {
+          renewCover: (id, failed) => options.coverUrl!(id, failed),
+        }),
         onSelect: (id) => this.open(id),
       });
       this.#stage = stage;
@@ -247,6 +285,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       await stage.shelf.ready;
       if (this.#abort.signal.aborted) return;
       frontispiece.dismiss();
+      this.#leisure = setTimeout(() => this.#prepareDesk(), LEISURE);
       const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
       if (this.#books.length) this.#hints.offer('take', `${press} a book to take it down`, 1800);
     } catch (error) {
@@ -271,10 +310,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       consider,
       choose: (book) => this.open(book.id),
       arrange: (option, by) => this.#arrange(option, by),
-      light: () => {
-        this.setMood(this.#mood === 'afternoon' ? 'evening' : 'afternoon');
-        memory.keep('mood', this.#mood);
-      },
+      way: this.#options.way && (() => this.#changeWay()),
+      light: () => this.#changeLight(),
       sound: () => {
         this.#sounds.mode = nextSoundMode(this.#sounds.mode);
         memory.keep('sound', this.#sounds.mode);
@@ -284,11 +321,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#shelves = shelves;
     shelves.setChoices(this.#choices);
     shelves.setMood(this.#mood);
+    shelves.setWay(this.#way);
     shelves.setSound(this.#sounds.mode);
     shelves.setBooks(this.#standing(stage));
     this.#host.append(this.#hints.element, this.#note.element);
     stage.shelf.addEventListener('hover', ({ book, anchor }) => {
       shelves.setCaption(book);
+      if (book) this.#prepareDesk();
       this.#anchor = book ? anchor.clone() : undefined;
     });
   }
@@ -298,7 +337,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const canvas = this.#canvas;
     const observer = new ResizeObserver(() => {
       stage.resize();
-      this.session?.resize();
+      this.#resized();
     });
     observer.observe(canvas);
     options.signal.addEventListener('abort', () => observer.disconnect());
@@ -397,8 +436,10 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#sounds.prepare();
     if (!this.#isInView(stage, book)) stage.browser.show(book.id);
     const { openLink } = this.#options;
+    this.#prepareDesk();
     const visit = new Visit({
       stage,
+      desk: this.#way === 'full' ? this.#desk : undefined,
       book,
       text: this.#textOf(book),
       type: this.#type,
@@ -406,6 +447,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       coverFor: (size) => this.#coverFor(book, size),
       ...(startAt && { startAt }),
       onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
+      hear: (kind, after) => this.#cues.push({ kind, after }),
       onSession: (session) => this.#receive(visit, session),
     });
     this.#visit = visit;
@@ -437,6 +479,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       sounds: this.#sounds,
       hints: this.#hints,
       leave: () => this.putBack(),
+      light: visit.atDesk ? () => this.#changeLight() : undefined,
       onType: (type) => (this.#type = type),
     });
     session.addEventListener('phase', () => this.#note.say(''));
@@ -498,6 +541,50 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.dispatchEvent({ type: 'return', book: visit.book });
   }
 
+  #hearShelves(dt: number): void {
+    for (const cue of this.#cues) if ((cue.after -= dt) <= 0) this.#sounds.handle(cue.kind);
+    this.#cues = this.#cues.filter(({ after }) => after > 0);
+  }
+
+  /** After the shelves have been given another size or resolution. */
+  #resized(): void {
+    this.#desk?.study?.resize();
+    this.session?.resize();
+  }
+
+  #changeLight(): void {
+    this.setMood(this.#mood === 'afternoon' ? 'evening' : 'afternoon');
+    memory.keep('mood', this.#mood);
+  }
+
+  #changeWay(): void {
+    this.#way = this.#way === 'full' ? 'light' : 'full';
+    memory.keep('way', this.#way);
+    this.#shelves!.setWay(this.#way);
+    this.#prepareDesk();
+  }
+
+  #recallWay(): Way {
+    const { way } = this.#options;
+    if (!way) return 'light';
+    const recalled = memory.recall('way');
+    const chosen = WAYS.steps.find(({ value }) => value === recalled)?.value;
+    return chosen ?? (way === 'auto' ? chooseWay(this.#host) : way);
+  }
+
+  /** Has the desk brought in, if this reader is going to need it. */
+  #prepareDesk(): void {
+    const stage = this.#stage;
+    if (this.#way !== 'full' || !stage) return;
+    this.#desk ??= new DeskRoom({
+      canvas: this.#canvas,
+      renderer: stage.renderer,
+      quality: this.#options.quality ?? chooseQuality(),
+      mood: this.#mood,
+    });
+    this.#desk.prepare();
+  }
+
   #canRead(book: ShelfBook): boolean {
     return this.#options.canRead?.(book) ?? book.text !== undefined;
   }
@@ -524,7 +611,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const size = { width, height, thickness: spine };
     const given = await this.#options.artwork?.artwork(book, size).catch(() => undefined);
     const complete = given?.front && given.spine && given.back && given.clothColor;
-    return complete ? (given as CoverArt) : { ...(await composeCover(book, { size })), ...given };
+    return complete
+      ? (given as CoverArt)
+      : { ...(await composeCover(book, { size, renew: this.#renewing(book) })), ...given };
+  }
+
+  #renewing({ id }: ShelfBook) {
+    const options = this.#options;
+    return options.coverUrl && ((failed: string) => options.coverUrl!(id, failed));
   }
 
   #arrangement() {

@@ -107,6 +107,20 @@ describe('Flight', () => {
   });
 });
 
+describe('a book in the hand', () => {
+  it('stays there, wherever the hand goes, until it is time', () => {
+    const hand = onShelf();
+    const flight = new Flight(hand, poseOf(book(), false, newPose()), { lands: true, after: 0.5 });
+    flight.step(0.4);
+    hand.position.x += 12;
+    close(flight.sample(newPose()), hand);
+    expect(flight.distance).toBe(0);
+    flight.step(0.4);
+    expect(flight.distance).toBeGreaterThan(0);
+    expect(flight.remaining).toBeCloseTo(flight.duration - 0.3);
+  });
+});
+
 describe('a book sent back before it has come', () => {
   it('gives the stage back from where it was, not from the full', () => {
     const flight = new Flight(onShelf(), poseOf(book(), false, newPose()), {

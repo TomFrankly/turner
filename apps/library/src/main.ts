@@ -9,11 +9,13 @@ const host = document.querySelector('main')!;
 const query = new URLSearchParams(location.search);
 const quality = (['low', 'medium', 'high'] as const).find((each) => each === query.get('quality'));
 const setting = (['room', 'plain'] as const).find((each) => each === query.get('setting'));
+const way = (['full', 'light', 'auto'] as const).find((each) => each === query.get('way'));
 
 const library = new LibraryExperience(host, {
   title: 'The Library',
   books: await jsonSource('books/library.json').load(),
   keys: window,
+  way: way ?? 'light',
   ...(quality && { quality }),
   ...(setting && { setting }),
   artwork: manifestArtwork(),

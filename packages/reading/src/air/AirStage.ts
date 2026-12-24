@@ -6,7 +6,7 @@ import {
   StudyControls,
   type StudyView,
 } from '@turner/scene/rig';
-import { Group, MathUtils, Matrix4, PerspectiveCamera, Scene } from 'three';
+import { Color, Group, MathUtils, Matrix4, PerspectiveCamera, Scene } from 'three';
 import {
   ContactShadow,
   DISSOLVE,
@@ -130,8 +130,10 @@ export class AirStage implements ReadingStage {
     this.anchor.rotation.x = float * NOD * Math.sin(t * 0.83 + 0.6);
     this.anchor.rotation.z = float * NOD * Math.sin(t * 0.61);
 
-    this.#light.level = MathUtils.lerp(0.45, 1, near);
-    this.#scene.environmentIntensity = MathUtils.lerp(0.6, 1, near);
+    const away = near < 1 ? this.#host.lightAway?.() : undefined;
+    this.#light.level = MathUtils.lerp(0.45 * (away?.level ?? 1), 1, near);
+    this.#scene.environmentIntensity = MathUtils.lerp(0.6 * (away?.level ?? 1), 1, near);
+    this.#light.tint(away?.color ?? DAY, 1 - near);
     // Behind the book, not under it: a hint that there is something back there to float before.
     this.#shadow.set(
       extent.pageWidth * (1 + openness),
@@ -168,4 +170,5 @@ export class AirStage implements ReadingStage {
   }
 }
 
+const DAY = new Color(1, 1, 1);
 const scratch = new Matrix4();

@@ -8,8 +8,9 @@ A collection of books, shown as a real bookcase, or as a room of them when there
 - **Light.** The book leaves the shelf and opens in the air in front of it. No desk is loaded. This suits small frames,
   slower machines and embedding in other pages.
 
-Closing the book returns it to its place on the shelf in both. `npm run dev:library` shows the light way; the full way
-is not built yet.
+Closing the book returns it to its place on the shelf in both. In `npm run dev:library` the reader chooses under
+“Shelves”, and `?way=full` or `?way=light` in the address decides for a reader who has not. The desk is fetched only for
+the full way, once the shelves are in view; until it has come, or if it cannot, books open the light way.
 
 ## Parts
 

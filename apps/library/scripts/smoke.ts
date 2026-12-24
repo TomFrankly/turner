@@ -1,6 +1,6 @@
 /**
  * Opens the built app in a real browser: finds a book by typing, takes it down, turns a page, puts it back,
- * and does so again. Run `npm run build` first. Without a GPU this takes a few minutes.
+ * and does so again, by the shelves and at the desk. Run `npm run build` first. Without a GPU this takes a few minutes.
  */
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -77,8 +77,21 @@ try {
   await onShelf();
   await shot('shelf-again');
 
+  // The other way: to the desk and back, once the desk has been fetched.
+  await page.goto(`${server.resolvedUrls!.local[0]!}?debug&quality=low&way=full`);
+  await page.waitForFunction(() => window.__turner?.statistics?.desk, null, patience);
+  await page.evaluate(() => window.__turner!.open('age-of-innocence'));
+  await atPhase('open');
+  if (!(await page.evaluate(() => window.__turner!.session!.stage.solid)))
+    throw new Error('The book did not go to the desk');
+  await shot('desk');
+  await page.keyboard.press('Escape');
+  await onShelf();
+
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
-  console.log(`Took down a book, read and returned it, twice. Pictures in ${pictures}`);
+  console.log(
+    `Took down a book, read and returned it, by the shelves and at the desk. Pictures in ${pictures}`,
+  );
 } finally {
   await browser.close();
   await server.close();

@@ -51,10 +51,13 @@ export class Sounds {
     const onContact = ({ contact }: { contact: PageContact }) =>
       this.settle(contact.position.x / session.book.dimensions.pageWidth, contact.strength);
     session.addEventListener('motion', onMotion);
+    const onLanded = () => this.handle('land');
     session.addEventListener('contact', onContact);
+    session.addEventListener('landed', onLanded);
     return () => {
       session.removeEventListener('motion', onMotion);
       session.removeEventListener('contact', onContact);
+      session.removeEventListener('landed', onLanded);
     };
   }
 
@@ -106,6 +109,11 @@ export class Sounds {
   /** A page has touched down: where, from -1 to 1, and how hard, from 0 to 1. */
   settle(side: number, force: number): void {
     if (this.#awake) this.#live!.paper.settle(side, force);
+  }
+
+  /** The closed book slides along a shelf, comes to rest there, or lands on a desk. */
+  handle(kind: 'slide' | 'rest' | 'land'): void {
+    if (this.#awake) this.#live!.paper.handle(kind);
   }
 
   /** Call once a frame, after what moved in it has been heard. */

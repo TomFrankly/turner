@@ -2,6 +2,7 @@ import type { ShelfBook } from '@turner/core';
 import type { SoundMode } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import { SHELF_OPTIONS, shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
+import { type Way, WAYS } from '../way.ts';
 import { Catalogue } from './catalogue.ts';
 import { button, SOUND_NAMES } from './controls.ts';
 import { element } from './dom.ts';
@@ -15,6 +16,8 @@ export interface ShelfHandlers {
   consider(book: ShelfBook | null): void;
   choose(book: ShelfBook): void;
   arrange(option: ShelfOption, by: 1 | -1): void;
+  /** Reads at the desk rather than by the shelves, or the reverse. Left out where there is no choice. */
+  way?: (() => void) | undefined;
   light(): void;
   sound(): void;
 }
@@ -26,6 +29,7 @@ export class ShelfInterface {
   readonly #caption = element('p', { class: 'caption', 'aria-hidden': 'true' });
   readonly #panel = new Panel('arrange', 'Shelves');
   readonly #rows: ScaleRow[];
+  readonly #way: ScaleRow | undefined;
   readonly #arrange = button('Shelves', 'How the books stand');
   readonly #light = button('Light', 'Time of day');
   readonly #sound = button('Sound', 'Sound');
@@ -41,6 +45,10 @@ export class ShelfInterface {
       (option) => new ScaleRow(option, (by) => handlers.arrange(option, by)),
     );
     this.#panel.element.append(...this.#rows.map((row) => row.element));
+    if (handlers.way) {
+      this.#way = new ScaleRow(WAYS, handlers.way);
+      this.#panel.element.append(this.#way.element);
+    }
     this.#arrange.setAttribute('aria-controls', 'arrange');
     this.#arrange.addEventListener('click', () => this.showPanel(!this.#panel.open));
     this.#light.addEventListener('click', handlers.light);
@@ -78,6 +86,10 @@ export class ShelfInterface {
 
   setChoices(choices: ShelfChoices): void {
     SHELF_OPTIONS.forEach((option, i) => this.#rows[i]!.show(shelfStep(choices, option)));
+  }
+
+  setWay(way: Way): void {
+    this.#way?.show(WAYS.steps.findIndex(({ value }) => value === way));
   }
 
   setMood(mood: Mood): void {

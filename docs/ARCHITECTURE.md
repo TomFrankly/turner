@@ -114,6 +114,7 @@ class ReadingSession extends THREE.EventDispatcher {  // layout, phase, place, m
   setType(type: TypeChoices): Promise<void>;    // the same words stay in view
   arriveFrom(pose: ClosedBookPose, options?: { camera?: CameraPose; open?: boolean }): Promise<boolean>;
   leaveTo(pose: ClosedBookPose, options?: { camera?: CameraPose }): Promise<boolean>;
+  // `hand: true` in either says that the pose is that of a hand before the camera, not a shelf.
   step(dt: number): boolean; readonly needsHost: boolean; render(): void;
   resize(): void; dispose(): void;
 }
@@ -172,7 +173,9 @@ const library = new LibraryExperience(element, {
   canRead: (book) => book.readable, // the others show only their covers
   loadImage: (book, src) => fetchImage(book.id, src),
   openPage: (book) => showPage(book.id),
+  coverUrl: (id, failed) => freshAddress(id), // when the picture at a `coverUrl` could not be fetched
   setting: 'plain', // or 'room'
+  way: 'auto', // or 'full', 'light'; left out, it is 'light' and the reader is not offered the choice
 });
 library.setBooks(books); // when they change; waits until no book is in hand
 library.setMood('evening');
@@ -184,6 +187,20 @@ The element needs a size of its own; styles and keys keep to it. There is one ca
 laid over the shelves. Nothing depends on the address of the page. The text begins to be set the moment a book is
 taken, and the cover opens when the book has arrived and its first pages have been drawn. `take`, `place` and `return`
 events let a host keep an address up to date, as `apps/library` does.
+
+**The full way** has two rooms, the library and the study, on one renderer. Drawing both in one scene would double the
+lights in every material, so they are joined by a turn of the reader's head instead (`Passage`):
+
+- One path for the eye runs from the view of the shelves to the view of the desk, in one space; the study is placed in
+  that space so that the sun falls the same way in both rooms. The book is held before the eye all the while.
+- In the fastest part of the turn the last picture of one room is kept, and turns on with the eye while the other
+  room comes in behind its edge. Everything but the book is smeared by the motion (`Crossing`), so that no edge shows
+  and only one room is drawn in a frame, but for the one in which the picture is kept.
+- The book in the hand is the shelf's before that and the session's after it. The two are in the same place, and dissolve
+  into each other. Then the book leaves the hand for the desk.
+- The way back is the same path in reverse. It can be turned back at any point; the room does not change for as long as
+  the book is away from the hand.
+- With reduced motion there is no turn: one view dissolves into the other.
 
 ## Conventions
 

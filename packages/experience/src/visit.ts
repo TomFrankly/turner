@@ -1,5 +1,6 @@
 import type { CoverArt, ShelfBook } from '@turner/core';
 import {
+  copyPose,
   DISSOLVE,
   type LayoutService,
   newPose,
@@ -10,20 +11,26 @@ import {
   type TypeChoices,
 } from '@turner/reading';
 import { toReader, type TakenBook } from '@turner/shelf';
-import { Quaternion, Vector3 } from 'three';
+import { Color, Quaternion, Vector3 } from 'three';
+import type { DeskRoom } from './desk-room.ts';
 import type { LibraryStage } from './library-stage.ts';
+import { Passage } from './passage.ts';
 
 /** Finds the page to open at, once the printed numbers are known. */
 export type StartAt = NonNullable<ReadingOptions['startAt']>;
 
 export interface VisitOptions {
   stage: LibraryStage;
+  /** Where to read, if not in the air before the shelves. */
+  desk?: DeskRoom | undefined;
   book: ShelfBook;
   text: ReadingText;
   type: TypeChoices;
   layouts: LayoutService;
   /** Artwork for boards of another size, for type of another size. */
   coverFor: NonNullable<ReadingOptions['coverFor']>;
+  /** The book slides along its shelf, or comes to rest there, so many seconds from now. */
+  hear(kind: 'slide' | 'rest', after: number): void;
   /** The book is in the reader's hands from here on, though still on its way. */
   onSession(session: ReadingSession): void;
   startAt?: StartAt;
@@ -32,11 +39,22 @@ export interface VisitOptions {
 
 /** A book is out of the bookcase when all of it is this far in front, cm. */
 const CLEAR = 1;
+/** Seconds after which the reader begins to turn to the desk, with the book not yet quite in the hand. */
+const TURN_AT = 0.72;
+/** How long the book is held up at most for a desk that is still being brought in, s. */
+const WAIT = 2.4;
+/** What falls on a book just off the shelf, as the reader's own light has to begin. */
+const LIGHT = {
+  afternoon: { level: 1, color: new Color(1, 1, 1) },
+  evening: { level: 0.6, color: new Color(1, 0.74, 0.5) },
+};
+/** How long before the book is back from the air the shelf begins to take it, s. */
+const HAND_OVER = 0.45;
 
 /**
- * One book's time off the shelf. The shelf takes it out and begins to turn it; once it is clear of its
- * neighbours a real book takes over, in the same place and at the same speed, and is carried to the
- * reader. The way back is the same, and every part of it can be broken off at any moment.
+ * One book's time off the shelf. The shelf takes it out and begins to turn it. Then a real book takes over
+ * in the same place: in the air as soon as it is clear of its neighbours, or, on the way to a desk, while the
+ * reader turns there. The way back is the same, and every part of it can be broken off at any moment.
  */
 export class Visit {
   readonly book: ShelfBook;
@@ -49,9 +67,13 @@ export class Visit {
   readonly #layout: ReturnType<typeof openText>;
   /** Where the shelf has the book, or would have it. */
   readonly #place = newPose();
+  /** The same in the space of the room that the book is read in. */
+  readonly #there = newPose();
   readonly #out = new Vector3();
   readonly #front: number;
   #cover: Awaited<ReturnType<TakenBook['artwork']>> | undefined;
+  #passage: Passage | undefined;
+  #time = 0;
   #finish!: () => void;
   #held = false;
   #released = false;
@@ -73,6 +95,7 @@ export class Visit {
     // Everything at once: the text is set while the book is on its way.
     this.#layout = openText(options.layouts, options.text, options.type);
     this.#taken = stage.browser.take(book.id);
+    options.hear('slide', 0.3);
     void this.#taken.settled.then(() => (this.#held = true));
     Object.assign(this.#place.size, this.#taken.size);
     this.#taken.artwork().then(
@@ -91,25 +114,46 @@ export class Visit {
 
   /** Whether the shelves can be seen. */
   get needsShelf(): boolean {
-    return this.session?.needsHost ?? true;
+    return this.#passage?.needsShelf ?? this.session?.needsHost ?? true;
+  }
+
+  /** Whether the study is where the reader is, or is going to be. */
+  get atDesk(): boolean {
+    return this.#passage !== undefined;
+  }
+
+  /** Call before the shelf is moved. */
+  prepare(dt: number): void {
+    this.#passage?.advance(dt, this.session!.remaining);
   }
 
   /** Call after the shelf has moved. False if the last picture should stay up. */
   step(dt: number): boolean {
-    this.#follow();
-    if (!this.session) {
-      if (this.#leaving || !this.#cover || !this.#isClear()) return true;
-      this.#begin(this.#cover);
+    this.#time += dt;
+    if (!this.session && !this.#leaving && this.#cover) {
+      const where = this.#whereNow();
+      if (where) this.#begin(this.#cover, where);
     }
     const { session } = this;
-    const presentable = session!.step(dt);
-    const apart = session!.distance > DISSOLVE;
-    if (!this.#leaving && apart && !this.#released) {
-      this.#released = true;
-      this.#taken.release();
-    }
-    if (this.#leaving && !apart) this.#giveBack();
+    this.#passage?.look();
+    this.#follow();
+    if (!session) return true;
+    const presentable = session.step(dt);
+    if (this.#passage) this.#stepAtDesk(this.#passage);
+    else this.#stepInAir(session);
     return presentable;
+  }
+
+  /** Draws the book and whatever is behind it. */
+  draw(dt: number): void {
+    const { stage } = this.#options;
+    const { session } = this;
+    if (session && this.#passage) this.#passage.draw(dt, session, this.#place);
+    else {
+      if (this.needsShelf) stage.render(dt, session !== undefined);
+      session?.render();
+    }
+    if (session) stage.invalidate();
   }
 
   /** Shuts the book and returns it to its place. */
@@ -123,9 +167,12 @@ export class Visit {
       this.#finish();
       return;
     }
-    void session.leaveTo(this.#place).then((there) => {
-      if (!there) return;
+    const passage = this.#passage;
+    passage?.goBack();
+    void session.leaveTo(this.#there, { hand: passage !== undefined }).then((there) => {
+      if (!there || passage) return;
       this.#giveBack();
+      this.#options.stage.shelf.show(this.book.id, true);
       this.#end();
     });
   }
@@ -137,8 +184,39 @@ export class Visit {
     else this.#layout.close();
   }
 
-  #begin(cover: CoverArt): void {
-    const { stage, layouts, coverFor, text, type, startAt, onLink, onSession } = this.#options;
+  /** Where to begin reading, if now is the time. */
+  #whereNow(): 'desk' | 'air' | undefined {
+    const { desk } = this.#options;
+    const wanted = desk && !desk.failed && (desk.study || this.#time < WAIT);
+    if (!wanted) return this.#isClear() ? 'air' : undefined;
+    return desk.study && this.#time >= TURN_AT ? 'desk' : undefined;
+  }
+
+  #stepInAir(session: ReadingSession): void {
+    const apart = session.distance > DISSOLVE;
+    const { shelf } = this.#options.stage;
+    if (!this.#leaving) {
+      if (apart && !this.#released) {
+        this.#released = true;
+        this.#taken.release();
+      }
+    } else if ((session.remaining ?? Infinity) < HAND_OVER || !apart) {
+      // On its way in before it is quite there, so that it need not stop in between.
+      this.#giveBack();
+      shelf.show(this.book.id, !apart);
+    }
+  }
+
+  #stepAtDesk(passage: Passage): void {
+    if (!this.#leaving || !passage.atShelf) return;
+    this.#giveBack();
+    if (passage.returned) this.#end();
+  }
+
+  #begin(cover: CoverArt, where: 'desk' | 'air'): void {
+    const { stage, desk, layouts, coverFor, text, type, startAt, onLink, onSession } =
+      this.#options;
+    const study = where === 'desk' ? desk!.study! : undefined;
     const session = new ReadingSession({
       text,
       type,
@@ -146,31 +224,48 @@ export class Visit {
       coverFor,
       layouts,
       layout: this.#layout,
-      stage: 'air',
+      stage: where,
       host: {
         renderer: stage.renderer,
-        camera: stage.camera,
         element: stage.canvas,
-        standIn: true,
+        ...(study
+          ? { camera: study.camera, anchor: study.bookAnchor, views: study }
+          : { camera: stage.camera, standIn: true, lightAway: () => LIGHT[stage.shelf.mood] }),
       },
       ...(startAt ? { startAt } : {}),
       ...(onLink ? { onLink } : {}),
     });
     this.session = session;
+    const passage = study && new Passage(stage, study, this.book.id, this.#taken.size);
+    this.#passage = passage;
     onSession(session);
-    void session.arriveFrom(this.#place, { open: true });
+    if (passage) {
+      session.addEventListener('motion', ({ motion }) => {
+        if (motion.phase === 'move') passage.study.disturbAir(motion.position, motion.velocity);
+      });
+      this.#follow();
+      void session.arriveFrom(this.#there, { open: true, hand: true, after: passage.untilDesk });
+    } else {
+      this.#follow();
+      void session.arriveFrom(this.#there, { open: true });
+    }
   }
 
   #giveBack(): void {
     if (this.#returned) return;
     this.#returned = true;
-    void this.#options.stage.browser.putBack();
+    const { stage, hear } = this.#options;
+    void stage.browser.putBack();
+    hear('slide', 0.5);
+    hear('rest', 1.12);
     this.#follow();
   }
 
   #end(): void {
     this.session?.dispose();
     this.session = undefined;
+    this.#passage?.dispose();
+    this.#passage = undefined;
     this.#finish();
   }
 
@@ -183,6 +278,8 @@ export class Visit {
       position.copy(this.#taken.position);
       quaternion.copy(this.#taken.quaternion);
     }
+    copyPose(this.#place, this.#there);
+    this.#passage?.toDesk(this.#there);
   }
 
   /** Whether all of the book is in front of the bookcase, where nothing can hide it. */

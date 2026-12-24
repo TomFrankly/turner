@@ -55,6 +55,8 @@ const NEAR = 2;
 const SECOND_THOUGHTS = 250;
 /** A cover this near to shut no longer keeps the book from being carried off. */
 const NEARLY_SHUT = 0.04;
+/** How long before it has quite arrived a book in the air may begin to open, s. */
+const OVERLAP = 0.22;
 
 export interface ReadingOptions {
   text: ReadingText;
@@ -101,6 +103,13 @@ export interface ReadingEvents {
   hold: { active: boolean };
   /** A book put down on a desk has touched it, at this place in the world. */
   landed: { position: Vector3Like };
+}
+
+export interface JourneyOptions {
+  /** Seconds that the book stays at the place away, which it follows, before it sets off. */
+  after?: number;
+  /** The place away is the reader's hand before the camera, and not a shelf to be drawn from. */
+  hand?: boolean;
 }
 
 interface Volume {
@@ -252,6 +261,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Share of a flight that lies between the book and its place away: 0 there, 1 here. */
   get distance(): number {
     return this.#journey?.flight.distance ?? 1;
+  }
+
+  /** Seconds until the present flight is over; none if there is no flight, or a book has yet to be shut for it. */
+  get remaining(): number | undefined {
+    return this.#departure ? undefined : this.#journey?.flight.remaining;
   }
 
   /** There is nothing in the book to read, so it stays shut. */
@@ -407,10 +421,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    */
   arriveFrom(
     pose: ClosedBookPose,
-    options: { camera?: CameraPose; open?: boolean } = {},
+    options: { camera?: CameraPose; open?: boolean } & JourneyOptions = {},
   ): Promise<boolean> {
     if (options.open) this.openWhenReady();
-    const arrival = this.#travel(pose, 'arrive');
+    const arrival = this.#travel(pose, 'arrive', options);
     this.stage.arrive(this.#journey!.flight.seconds, options.camera);
     this.step(0);
     return arrival;
@@ -421,7 +435,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    * disposed of. With `camera`, a desk's camera goes to that pose meanwhile. As in `arriveFrom`, the place
    * may move.
    */
-  async leaveTo(pose: ClosedBookPose, options: { camera?: CameraPose } = {}): Promise<boolean> {
+  async leaveTo(
+    pose: ClosedBookPose,
+    options: { camera?: CameraPose } & Pick<JourneyOptions, 'hand'> = {},
+  ): Promise<boolean> {
     this.#onArrival = undefined;
     this.#eager = false;
     this.#restyling++;
@@ -433,7 +450,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       });
       if (!shut || this.#disposed) return false;
     }
-    const departure = this.#travel(pose, 'leave');
+    const departure = this.#travel(pose, 'leave', options);
     this.stage.leave(this.#journey!.flight.seconds, options.camera);
     return departure;
   }
@@ -481,7 +498,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       });
     }
 
-    if (this.#eager && this.#summary && this.#isHere && this.book.legible) {
+    if (this.#eager && this.#summary && this.#canOpen && this.book.legible) {
       this.#eager = false;
       if (this.#phase === 'closed') this.book.open();
     }
@@ -656,6 +673,13 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     resolve();
   }
 
+  /** Before a reader's eyes a cover can begin to rise while the last of the way is still being covered. */
+  get #canOpen(): boolean {
+    const flight = this.#journey?.flight;
+    const nearly = flight && !flight.leaving && !this.stage.solid && flight.remaining < OVERLAP;
+    return this.#isHere || nearly === true;
+  }
+
   /** On the stage with its front to the reader. */
   get #isHere(): boolean {
     return !this.travelling && this.#turned.value === 0 && this.#turned.goal === 0;
@@ -804,7 +828,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.dispatchEvent({ type: 'place', page });
   }
 
-  #travel(pose: ClosedBookPose, direction: 'arrive' | 'leave'): Promise<boolean> {
+  #travel(
+    pose: ClosedBookPose,
+    direction: 'arrive' | 'leave',
+    { after = 0, hand = false }: JourneyOptions,
+  ): Promise<boolean> {
+    const setOut = this.distance > 0;
     const presence = direction === 'leave' ? (this.#journey?.flight.presence ?? 1) : 1;
     this.#journey?.finished(false);
     const { stage } = this;
@@ -817,9 +846,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const flight = new Flight(this.#away, copyPose(this.#rest, newPose()), {
       direction,
       lands: stage.solid,
-      eye,
+      ...(!hand && { eye }),
+      after,
       presence,
     });
+    // Called back before it had gone anywhere, it is there already.
+    if (direction === 'leave' && !setOut) flight.finish();
     return new Promise((finished) => {
       this.#journey = { flight, away: pose, finished };
     });
