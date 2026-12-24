@@ -113,7 +113,8 @@ export class Reader {
   }
 
   start(): void {
-    this.#hints.offer('open', 'Click the cover to open', 1800);
+    const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+    this.#hints.offer('open', `${press} the cover to open`, 1800);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.#pause();
@@ -242,7 +243,10 @@ export class Reader {
     if (page !== null && this.#summary) {
       memory.keepPlace(this.#options.manifest.id, { pageIndex: page, pageCount: this.#summary.pageCount });
       const folio = this.#folios.nameOf(page) ?? this.#folios.nameOf(page - 1);
-      if (folio) hash = `#page=${folio}`;
+      // Either page of the spread will do; leave a link as it was followed.
+      const linked = this.#linkedPage();
+      if (linked === page || linked === page - 1) hash = location.hash;
+      else if (folio) hash = `#page=${folio}`;
     }
     if (hash !== location.hash) history.replaceState(history.state, '', pathname + search + hash);
   }

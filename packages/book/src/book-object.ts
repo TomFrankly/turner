@@ -351,7 +351,7 @@ export class BookObject extends Group<BookEventMap> {
     const leaf = this.leafOf(flight) ?? this.takeOff(flight, from, riffling ? 'coarse' : 'fine');
     if (!leaf) return;
     leaf.sheet.turnTo(flight.side, {
-      duration: riffling ? 0.36 : 0.55,
+      duration: riffling ? 0.36 : 0.74,
       v: 0.8 + 0.12 * this.random(),
       lift: riffling ? 0.9 + 0.2 * this.random() : 1,
     });

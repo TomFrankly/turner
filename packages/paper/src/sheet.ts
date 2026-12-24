@@ -82,15 +82,18 @@ export class PaperSheet {
     z: 0,
   };
 
+  private static warm = false;
   private heading: Side = 'right';
   private _progress = 0;
   private progressRate = 0;
 
   /**
    * Runs the simulation unseen for a moment (0.2 to 0.3 s), so that the engine has compiled it before
-   * the first page is turned. Call it while loading.
+   * the first page is turned. Call it while loading; further calls return at once.
    */
   static warmUp(): void {
+    if (PaperSheet.warm) return;
+    PaperSheet.warm = true;
     for (const [columns, rows] of [
       [21, 29],
       [13, 17],
