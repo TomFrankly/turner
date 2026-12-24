@@ -1,0 +1,15 @@
+{
+  "name": "@octavo/typeset",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "harfbuzzjs": "^1.6.4",
+    "hyphen": "^1.14.1",
+    "tex-linebreak": "^0.9.0"
+  }
+}
