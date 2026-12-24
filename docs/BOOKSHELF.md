@@ -1,0 +1,59 @@
+# The bookshelf
+
+A collection of books, shown as a real bookcase, or as a room of them when there are many. Take a book down and read it.
+
+## Two ways to read
+
+- **Full.** The camera and the book travel from the shelf to the desk; the book lies down and opens there.
+- **Light.** The book leaves the shelf and opens in the air in front of it. No desk is loaded. This suits small frames,
+  slower machines and embedding in other pages.
+
+Closing the book returns it to its place on the shelf in both.
+
+## Parts
+
+```
+source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶ shelf ──take──▶ reader
+```
+
+| Package           | Responsibility                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@turner/library` | Sources (JSON, SQLite, Notion rows), derived book sizes, sorting, grouping, arrangement. No DOM, no three.js |
+| `@turner/shelf`   | Three.js: bookcases, books, browsing and taking a book down                                                  |
+| `apps/reader`     | Opens a book, on the desk or in the air                                                                      |
+| `apps/library`    | The shelf and the reader together                                                                            |
+| `apps/notion`     | The library as a Notion custom block                                                                         |
+
+The types that join them are in `packages/core/src/library.ts`.
+
+## Entry points
+
+```ts
+// @turner/library
+deriveSize(book: ShelfBook): BookSize;               // deterministic: the same book is always the same size
+arrange(books: ShelfBook[], options?: ArrangeOptions): LibraryArrangement;
+jsonSource(url: string): LibrarySource;
+fromRows(rows: Iterable<Row>, mapping: ColumnMapping): ShelfBook[];   // SQLite, CSV or Notion rows
+
+// @turner/shelf
+class ShelfScene {
+  constructor(options: { arrangement: LibraryArrangement; books: ShelfBook[]; artwork: ArtworkSource });
+  readonly object: THREE.Group;
+  setArrangement(arrangement, books): void;           // books slide to their new places
+  pick(raycaster): string | null;  hover(bookId | null): void;
+  /** Lifts a book out and hands over its world pose, so that a real `BookObject` can take its place. */
+  take(bookId): TakenBook;  putBack(bookId): Promise<void>;
+  update(dt): boolean;  dispose(): void;
+}
+class ShelfBrowser {}                                 // camera and input: pan along the wall, step to a bookcase, focus a book
+```
+
+## In a Notion custom block
+
+Each row of a data source is a book. Custom blocks run in a sandboxed frame with constraints that shape the design:
+
+- Web Workers are blocked, so typesetting and page drawing must also run on the main thread, in slices short enough to keep
+  animation smooth.
+- Scripts must ship with the block. Requests go only to the block's own origin and to origins the workspace approves.
+- A query returns at most 999 rows, without a cursor.
+- An inline block can be small. The light way of reading is the default there.
