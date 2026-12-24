@@ -1,4 +1,5 @@
 import type { CoverArt } from '@turner/core';
+import type { CoverDesign } from './design.ts';
 
 /** Everything needed to design a jacket. Only `title` and `author` are required. */
 export interface JacketSpec {
@@ -14,6 +15,10 @@ export interface JacketSpec {
   size?: Partial<JacketSize>;
   /** Output resolution. The default of 96 gives a front 2131 px high. */
   pixelsPerCm?: number;
+  /** A complete design, as made by `designCover`. It takes the place of the layout described above. */
+  design?: CoverDesign;
+  /** What to print instead if the design's picture cannot be loaded. */
+  fallback?: CoverDesign;
 }
 
 export interface JacketPainting {
@@ -67,4 +72,6 @@ export interface JacketArt extends CoverArt {
   back: JacketCanvas;
   spine: JacketCanvas;
   palette: JacketPalette;
+  /** The design that was printed, for jackets that have one. */
+  design?: CoverDesign;
 }

@@ -20,6 +20,10 @@ export interface ShelfBook {
   coverUrl?: string;
   /** CSS colour for the cloth and spine. */
   color?: string;
+  /** The owner's emblem for the book, which a designed cover can stamp on the cloth. */
+  icon?: BookIcon;
+  /** The day the book is about or was written, as an ISO 8601 date. Of use for notes; `year` is that of publication. */
+  date?: string;
   /** Known trim size. Any dimension left out is derived. */
   size?: Partial<BookSize>;
   /** `cover` stands the book face out. Without a value the library's own setting applies. */
@@ -29,6 +33,8 @@ export interface ShelfBook {
   /** The book's page in its source, such as a database row. */
   url?: string;
 }
+
+export type BookIcon = { emoji: string } | { url: string };
 
 export type BookText = { kind: 'manifest'; url: string } | { kind: 'gutenberg'; id: string };
 

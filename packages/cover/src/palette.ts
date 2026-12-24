@@ -53,7 +53,7 @@ function paletteFromTones(light: Lch, dark: Lch, accent: Lch): JacketPalette {
  * lies along the hue of the average colour, which keeps old varnish from making every accent brown;
  * the fourth power lets a small vivid passage beat a large dull one.
  */
-function accentOf(colors: Lch[]): Lch {
+export function accentOf(colors: Lch[]): Lch {
   const cast = average(colors);
   const bins = Array.from({ length: HUE_BINS }, () => ({ weight: 0, x: 0, y: 0, l: 0 }));
   for (const { l, c, h } of colors) {
@@ -85,7 +85,7 @@ function darkenUntilLegible(color: Lch, ground: Lch): Lch {
   return result;
 }
 
-function average(colors: Lch[]): Lch {
+export function average(colors: Lch[]): Lch {
   let l = 0;
   let a = 0;
   let b = 0;

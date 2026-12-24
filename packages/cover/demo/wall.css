@@ -1,0 +1,41 @@
+body {
+  margin: 0;
+  padding: 32px;
+  background: #a89f90;
+  font:
+    14px/1.4 Georgia,
+    serif;
+}
+main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+#spines {
+  gap: 24px 1px;
+  margin-bottom: 40px;
+}
+#covers {
+  gap: 24px;
+}
+canvas {
+  display: block;
+}
+#covers canvas {
+  box-shadow: 0 3px 10px #0005;
+  cursor: zoom-in;
+}
+dialog {
+  gap: 1px;
+  padding: 24px;
+  border: 0;
+  background: #a89f90;
+  max-width: none;
+  max-height: none;
+}
+dialog[open] {
+  display: flex;
+}
+dialog canvas {
+  height: calc(100vh - 80px);
+}

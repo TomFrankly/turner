@@ -1,8 +1,14 @@
+import type { ShelfBook } from '@turner/core';
 import { contrast, luminance, parseHex } from './color.ts';
+import { designCover, fontsOf, type CoverDesign, type DesignOptions } from './design.ts';
 import { loadFonts, type JacketFont } from './fonts.ts';
+import { loadBookImages, loadCoverImage, type LoadOptions } from './image.ts';
 import { fitTitle, opticalLeading, wrapEvenly, type Measure, type TitleFit } from './lines.ts';
 import { paletteFromPixels, paletteFromTitle } from './palette.ts';
+import { paintSteps, type PaintOptions, type PanelName } from './paint.ts';
 import { drawMark, drawPattern } from './pattern.ts';
+import { inSlices } from './steps.ts';
+import { weave } from './weave.ts';
 import type {
   JacketArt,
   JacketCanvas,
@@ -29,11 +35,38 @@ export async function loadJacketSpec(url: string): Promise<JacketSpec> {
   return spec;
 }
 
+export interface CoverOptions extends DesignOptions, LoadOptions {
+  pixelsPerCm?: number;
+}
+
+/**
+ * Designs and draws the cover of any book. Pictures that cannot be had, for whatever reason, are done without.
+ * The work is cut into slices short enough to run beside an animation, in a window or a worker.
+ */
+export async function composeCover(
+  book: ShelfBook,
+  options: CoverOptions = {},
+): Promise<JacketArt> {
+  const { pixelsPerCm, signal, maxSize } = options;
+  const images = await loadBookImages(book, {
+    ...(signal && { signal }),
+    ...(maxSize && { maxSize }),
+  });
+  const spec = designCover(book, images.art, options);
+  try {
+    return await printDesign(spec, spec.design!, images, pixelsPerCm);
+  } finally {
+    images.art?.bitmap.close();
+    images.icon?.bitmap.close();
+  }
+}
+
 /** Designs a jacket and draws its front, spine and back. */
 export async function composeJacket(spec: JacketSpec): Promise<JacketArt> {
+  if (spec.design) return composeDesign(spec, spec.design);
   const [painting] = await Promise.all([
     spec.painting ? loadImage(spec.painting.src) : undefined,
-    loadFonts(),
+    loadFonts(['Jacket Display', 'Jacket Subhead', 'Jacket Text', 'Jacket Text Italic']),
   ]);
   const derived = painting
     ? paletteFromPixels(thumbnail(painting))
@@ -54,6 +87,55 @@ export async function composeJacket(spec: JacketSpec): Promise<JacketArt> {
   };
   painting?.close();
   return art;
+}
+
+async function composeDesign(spec: JacketSpec, design: CoverDesign): Promise<JacketArt> {
+  const [art, icon] = await Promise.all([
+    design.art && loadCoverImage(design.art.src),
+    'url' in design.emblem ? loadCoverImage(design.emblem.url, { maxSize: 256 }) : undefined,
+  ]);
+  const printable = design.art && !art ? (spec.fallback ?? design) : design;
+  try {
+    return await printDesign(spec, printable, { art, icon });
+  } finally {
+    art?.bitmap.close();
+    icon?.bitmap.close();
+  }
+}
+
+/** Gives a front of about 2130 px high. */
+const PIXELS_PER_CM = 96;
+
+async function printDesign(
+  { size: given, pixelsPerCm }: JacketSpec,
+  design: CoverDesign,
+  images: PaintOptions,
+  scale = pixelsPerCm ?? PIXELS_PER_CM,
+): Promise<JacketArt> {
+  // A typeface that does not load is replaced by one that the system has.
+  await loadFonts(fontsOf(design)).catch(() => undefined);
+  const { width, height, spine } = { ...DEFAULT_SIZE, ...given };
+  const size = { width, height, thickness: spine };
+  const draw = async (name: PanelName) => {
+    const canvas = new OffscreenCanvas(
+      Math.max(1, Math.round((name === 'spine' ? spine : width) * scale)),
+      Math.round(height * scale),
+    );
+    const area = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+    const ctx = contextOf(canvas);
+    await inSlices(paintSteps(name, ctx, area, design, size, images));
+    weave(ctx, name, design, scale);
+    return canvas;
+  };
+  return {
+    front: await draw('front'),
+    spine: await draw('spine'),
+    back: await draw('back'),
+    palette: design.palette,
+    clothColor: design.palette.accent,
+    endpaperColor: design.palette.endpaper,
+    design,
+  };
 }
 
 function drawFront(
