@@ -18,12 +18,23 @@ export const SUBSTEPS = 8;
 const H = TICK / SUBSTEPS;
 const GRAVITY = 981;
 
-/** Hand force limit in dyn; 5·10⁴ is about 50 grams-force. Beyond it the page slips behind the hand. */
-const HAND_FORCE = 5e4;
+/** Hand force limit in dyn; 10³ is about one gram-force and a page weighs three. Beyond it the page slips behind the hand. */
+const HAND_FORCE = 8e3;
 /** Compliance of the fingertips, cm/dyn. */
-const HAND_COMPLIANCE = 2e-6;
-const HAND_RADIUS = 1.5;
-const MAX_HAND_POINTS = 96;
+const HAND_COMPLIANCE = 1e-5;
+const HAND_RADIUS = 2.2;
+/**
+ * Next to the spine a bound leaf is limp from use: bending stiffness starts at this fraction and
+ * reaches that of flat paper at GUTTER_REACH cm.
+ */
+const GUTTER_LIMPNESS = 0.12;
+const GUTTER_REACH = 2.5;
+/** Tolerance around the edges of the page stacks, cm; see `ground`. */
+const INSET = 0.02;
+const OVERHANG = 0.3;
+/** Fore-edges reach differently far, depending on the bend each leaf makes at the gutter. */
+const FANNING = 0.7;
+const MAX_HAND_POINTS = 128;
 
 /**
  * In-plane compliances, cm/dyn. Real paper is some thousand times stiffer still; these keep strain
@@ -38,8 +49,8 @@ interface BendingLine {
   size: number;
   /** Interior mass over h², g/s². The ends of the line that are free carry half of it. */
   inertia: number;
-  /** Energy ½·stiffness·|x₀ − 2x₁ + x₂|² per triple. */
-  stiffness: number;
+  /** Energy ½·stiffness·|x₀ − 2x₁ + x₂ − rest|² of each triple. */
+  stiffness: Float64Array;
   l1: Float64Array;
   l2: Float64Array;
   /** Reciprocals of the diagonal D. */
@@ -53,7 +64,7 @@ interface BendingLine {
 function factorBendingLine(
   size: number,
   inertia: number,
-  stiffness: number,
+  stiffness: Float64Array,
   clamp?: number,
 ): BendingLine {
   const d0 = new Float64Array(size).fill(inertia);
@@ -63,13 +74,15 @@ function factorBendingLine(
   if (clamp === undefined) d0[0]! /= 2;
   else d0[0]! += clamp;
   const coefficients = [1, -2, 1];
-  for (let first = clamp === undefined ? 0 : -1; first + 2 < size; first++) {
+  const start = clamp === undefined ? 0 : -1;
+  for (let first = start; first + 2 < size; first++) {
+    const k = stiffness[first - start]!;
     for (let a = 0; a < 3; a++) {
       for (let b = 0; b <= a; b++) {
         const row = first + a;
         if (first + b < 0) continue;
         const band = a === b ? d0 : a - b === 1 ? d1 : d2;
-        band[row]! += stiffness * coefficients[a]! * coefficients[b]!;
+        band[row]! += k * coefficients[a]! * coefficients[b]!;
       }
     }
   }
@@ -122,6 +135,16 @@ export class SheetSolver {
   private readonly across: BendingLine;
   private readonly along: BendingLine;
   private readonly hinge: number;
+  /**
+   * How the leaf lies on the right and on the left: first strip, then second differences, per column.
+   */
+  private readonly restX: Float64Array[];
+  private readonly restY: Float64Array[];
+  /** Force that this rest shape puts on each column of a row. */
+  private readonly loadX: Float64Array;
+  private readonly loadY: Float64Array;
+  private readonly drapeX: Float64Array;
+  private readonly drapeY: Float64Array;
 
   /** Scratch for the direct solves along one grid line. */
   private readonly lineX: Float64Array;
@@ -136,7 +159,11 @@ export class SheetSolver {
   private readonly slopeX: Float64Array;
   private readonly slopeZ: Float64Array;
   private readonly near: Uint8Array;
-  private substepIndex = 0;
+  /**
+   * Strips between neighbouring rows, taken in pairs from the head and the foot inwards. A mirrored
+   * order treats both ends alike; an unchanging one lets a held sheet come to a true standstill.
+   */
+  private readonly stripOrder: Int32Array;
 
   readonly columns: number;
   readonly rows: number;
@@ -187,6 +214,9 @@ export class SheetSolver {
     this.slopeX = array();
     this.slopeZ = array();
     this.near = new Uint8Array(n);
+    this.stripOrder = Int32Array.from({ length: rows - 1 }, (_, q) =>
+      q % 2 === 0 ? q / 2 : rows - 2 - (q - 1) / 2,
+    );
     const longest = Math.max(columns, rows);
     const scratch = () => new Float64Array(longest);
     this.lineX = scratch();
@@ -198,16 +228,25 @@ export class SheetSolver {
     this.lineUpper = scratch();
     this.lineLambda = scratch();
 
+    this.restX = [scratch(), scratch()];
+    this.restY = [scratch(), scratch()];
+    this.loadX = scratch();
+    this.loadY = scratch();
+    this.drapeX = scratch();
+    this.drapeY = scratch();
+
     const { dx, dz } = this;
     const mass = material.density * dx * dz;
     this.hinge = (material.gutter * dz) / (dx * dx);
-    this.across = factorBendingLine(
-      columns - 1,
-      mass / (H * H),
-      (material.bendAcross * dz) / dx ** 3,
-      this.hinge,
-    );
-    this.along = factorBendingLine(rows, mass / (H * H), (material.bendAlong * dx) / dz ** 3);
+    const stiffAcross = new Float64Array(columns - 2);
+    for (let c = 1; c < columns - 1; c++) {
+      const t = Math.min((c * dx) / GUTTER_REACH, 1);
+      const limp = GUTTER_LIMPNESS + (1 - GUTTER_LIMPNESS) * t * t * (3 - 2 * t);
+      stiffAcross[c - 1] = (limp * material.bendAcross * dz) / dx ** 3;
+    }
+    const stiffAlong = new Float64Array(rows - 2).fill((material.bendAlong * dx) / dz ** 3);
+    this.across = factorBendingLine(columns - 1, mass / (H * H), stiffAcross, this.hinge);
+    this.along = factorBendingLine(rows, mass / (H * H), stiffAlong);
     for (let r = 0; r < rows; r++) {
       for (let c = 1; c < columns; c++) {
         const share = (c === columns - 1 ? 0.5 : 1) * (r === 0 || r === rows - 1 ? 0.5 : 1);
@@ -216,10 +255,90 @@ export class SheetSolver {
     }
   }
 
-  /** Height of the solid below (x, z), without the contact offset. */
+  /**
+   * Height of the solid below (x, z), without the contact offset.
+   *
+   * The edges of a leaf at rest coincide with the edges of the stack beneath it, where the height is
+   * a cliff. A little way outside, they count as lying on it.
+   */
   ground(x: number, z: number): number {
-    const h = this.support.heightAt(x, z);
+    const halfHeight = this.height / 2;
+    if (z > halfHeight - INSET && z < halfHeight + OVERHANG) z = halfHeight - INSET;
+    else if (z < INSET - halfHeight && z > -OVERHANG - halfHeight) z = INSET - halfHeight;
+    let h = this.support.heightAt(x, z);
+    if (!(h > this.deskHeight)) {
+      h = this.support.heightAt(x > this.spineX ? x - FANNING : x + FANNING, z);
+    }
     return h > this.deskHeight ? h : this.deskHeight;
+  }
+
+  /**
+   * Shape taken by a line of paper from the spine lying on the support on one side: `outX`, `outY`
+   * receive a point per column. Each strip goes in the lowest direction that keeps it off the ground.
+   */
+  drape(direction: 1 | -1, z: number, outX: Float64Array, outY: Float64Array): void {
+    const { columns, dx, contactOffset } = this;
+    let x = this.spineX;
+    let y = this.spineY;
+    for (let c = 0; c < columns; c++) {
+      outX[c] = x;
+      outY[c] = y;
+      let low = -1;
+      let high = Math.PI / 2;
+      for (let k = 0; k < 12; k++) {
+        const middle = (low + high) / 2;
+        const nextX = x + direction * Math.cos(middle) * dx;
+        if (y + Math.sin(middle) * dx > this.ground(nextX, z) + contactOffset) high = middle;
+        else low = middle;
+      }
+      x += direction * Math.cos(high) * dx;
+      y += Math.sin(high) * dx;
+    }
+  }
+
+  /** Looks up again how the leaf would lie on either side; see `setTurned`. */
+  learnSupport(): void {
+    const { columns, drapeX, drapeY } = this;
+    for (let side = 0; side < 2; side++) {
+      this.drape(side === 0 ? 1 : -1, 0, drapeX, drapeY);
+      const outX = this.restX[side]!;
+      const outY = this.restY[side]!;
+      outX[0] = drapeX[1]! - drapeX[0]!;
+      outY[0] = drapeY[1]! - drapeY[0]!;
+      for (let c = 1; c < columns - 1; c++) {
+        outX[c] = drapeX[c - 1]! - 2 * drapeX[c]! + drapeX[c + 1]!;
+        outY[c] = drapeY[c - 1]! - 2 * drapeY[c]! + drapeY[c + 1]!;
+      }
+    }
+  }
+
+  /**
+   * A bound leaf has long taken the shape of the stacks it lies on, above all in the gutter, so its
+   * bending is measured from that shape: on the right as it lies there, on the left as it lies
+   * there, and in between a blend by `turned` (0 right, 1 left), which is nearly straight midway.
+   */
+  setTurned(turned: number): void {
+    const t = Math.min(Math.max((turned - 0.06) / 0.88, 0), 1);
+    const left = t * t * (3 - 2 * t);
+    const { loadX, loadY, across, restX, restY } = this;
+    loadX.fill(0);
+    loadY.fill(0);
+    const blend = (rest: Float64Array[], c: number) =>
+      rest[0]![c]! * (1 - left) + rest[1]![c]! * left;
+    loadX[1] = this.hinge * blend(restX, 0);
+    loadY[1] = this.hinge * blend(restY, 0);
+    for (let c = 1; c < this.columns - 1; c++) {
+      const bx = across.stiffness[c - 1]! * blend(restX, c);
+      const by = across.stiffness[c - 1]! * blend(restY, c);
+      if (c > 1) {
+        loadX[c - 1] = loadX[c - 1]! + bx;
+        loadY[c - 1] = loadY[c - 1]! + by;
+      }
+      loadX[c] = loadX[c]! - 2 * bx;
+      loadY[c] = loadY[c]! - 2 * by;
+      loadX[c + 1] = loadX[c + 1]! + bx;
+      loadY[c + 1] = loadY[c + 1]! + by;
+    }
   }
 
   hold(u: number, v: number): void {
@@ -323,8 +442,8 @@ export class SheetSolver {
       const speed = Math.abs(vx[i]!) + Math.abs(vy[i]!) + Math.abs(vz[i]!);
       if (gap < 1 + speed * TICK * 1.5) {
         near[i] = 1;
-        slopeX[i] = (this.ground(xi + e, zi) - this.ground(xi - e, zi)) / (2 * e);
-        slopeZ[i] = (this.ground(xi, zi + e) - this.ground(xi, zi - e)) / (2 * e);
+        slopeX[i] = gentler(this.ground(xi + e, zi) - h, h - this.ground(xi - e, zi)) / e;
+        slopeZ[i] = gentler(this.ground(xi, zi + e) - h, h - this.ground(xi, zi - e)) / e;
       } else {
         near[i] = 0;
       }
@@ -391,10 +510,11 @@ export class SheetSolver {
   }
 
   solve(): void {
-    this.substepIndex++;
+    // External pushes come first, so that the stiff solves that follow spread them over the sheet.
+    this.solveHand();
     this.solveBending();
     this.solveTwist();
-    this.solveHand();
+    this.solveContacts();
     this.solveMembrane();
     this.solveTethers();
     this.solveContacts();
@@ -443,44 +563,64 @@ export class SheetSolver {
    * factorisation, computed at construction, solves them all exactly however stiff the paper is.
    */
   private solveBending(): void {
-    const { columns, rows, dx, x, y, z, across, along, hinge } = this;
-    const inertia = across.inertia;
-    for (let r = 0; r < rows; r++) {
-      const spine = r * columns;
-      // Known positions move to the right-hand side: the bound edge, and the glued hinge, which
-      // wants the leaf to leave the spine upright but is weak enough for the leaf to lean over.
-      const pull = across.stiffness;
-      this.solveRow(x, spine, inertia, hinge * x[spine]!, pull * x[spine]!);
-      this.solveRow(y, spine, inertia, hinge * (y[spine]! + dx), pull * y[spine]!);
-      this.solveRow(z, spine, inertia, hinge * z[spine]!, pull * z[spine]!);
-    }
-    this.solveColumns(x, along);
-    this.solveColumns(y, along);
-    this.solveColumns(z, along);
+    for (let r = 0; r < this.rows; r++) this.solveRow(r * this.columns);
+    this.solveColumns(this.x, this.along);
+    this.solveColumns(this.y, this.along);
+    this.solveColumns(this.z, this.along);
   }
 
-  private solveRow(
-    q: Float64Array,
-    spine: number,
-    inertia: number,
-    hinge: number,
-    pull: number,
-  ): void {
-    const { l1, l2, pivot, size } = this.across;
-    // The outermost point carries half the mass of the others.
-    q[spine + 1] = inertia * q[spine + 1]! + hinge + 2 * pull;
-    q[spine + 2] = inertia * q[spine + 2]! - pull - l1[1]! * q[spine + 1]!;
-    for (let k = 2; k < size; k++) {
-      const i = spine + 1 + k;
+  /** Solved relative to the bound edge at `o`, which bending forces cannot see. */
+  private solveRow(o: number): void {
+    const { x, y, z, loadX, loadY } = this;
+    const { l1, l2, pivot, size, inertia } = this.across;
+    const ox = x[o]!;
+    const oy = y[o]!;
+    const oz = z[o]!;
+    let x1 = 0;
+    let y1 = 0;
+    let z1 = 0;
+    let x2 = 0;
+    let y2 = 0;
+    let z2 = 0;
+    for (let k = 0; k < size; k++) {
+      const i = o + 1 + k;
+      // The outermost point carries half the mass of the others.
       const m = k === size - 1 ? inertia / 2 : inertia;
-      q[i] = m * q[i]! - l1[k]! * q[i - 1]! - l2[k]! * q[i - 2]!;
+      const a = l1[k]!;
+      const b = l2[k]!;
+      const qx = m * (x[i]! - ox) + loadX[k + 1]! - a * x1 - b * x2;
+      const qy = m * (y[i]! - oy) + loadY[k + 1]! - a * y1 - b * y2;
+      const qz = m * (z[i]! - oz) - a * z1 - b * z2;
+      x[i] = qx;
+      y[i] = qy;
+      z[i] = qz;
+      x2 = x1;
+      y2 = y1;
+      z2 = z1;
+      x1 = qx;
+      y1 = qy;
+      z1 = qz;
     }
-    const last = spine + size;
-    q[last] = q[last]! * pivot[size - 1]!;
-    q[last - 1] = q[last - 1]! * pivot[size - 2]! - l1[size - 1]! * q[last]!;
-    for (let k = size - 3; k >= 0; k--) {
-      const i = spine + 1 + k;
-      q[i] = q[i]! * pivot[k]! - l1[k + 1]! * q[i + 1]! - l2[k + 2]! * q[i + 2]!;
+    x1 = y1 = z1 = x2 = y2 = z2 = 0;
+    let a = 0;
+    let b = 0;
+    for (let k = size - 1; k >= 0; k--) {
+      const i = o + 1 + k;
+      const d = pivot[k]!;
+      const qx = x[i]! * d - a * x1 - b * x2;
+      const qy = y[i]! * d - a * y1 - b * y2;
+      const qz = z[i]! * d - a * z1 - b * z2;
+      x[i] = qx + ox;
+      y[i] = qy + oy;
+      z[i] = qz + oz;
+      x2 = x1;
+      y2 = y1;
+      z2 = z1;
+      x1 = qx;
+      y1 = qy;
+      z1 = qz;
+      a = l1[k]!;
+      b = k < size - 1 ? l2[k + 1]! : 0;
     }
   }
 
@@ -511,11 +651,10 @@ export class SheetSolver {
 
   /** The mixed term of the plate energy, 2D|x_uv|²: resistance to twisting a cell. */
   private solveTwist(): void {
-    const { columns, rows, dx, dz, material, x, y, z, w } = this;
-    const forward = (this.substepIndex & 1) === 0;
+    const { columns, rows, dx, dz, material, x, y, z, w, stripOrder } = this;
     const alpha = (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * H * H);
     for (let q = 0; q < rows - 1; q++) {
-      const row = (forward ? q : rows - 2 - q) * columns;
+      const row = stripOrder[q]! * columns;
       for (let c = 0; c < columns - 1; c++) {
         const i = row + c;
         const j = i + 1;
@@ -546,11 +685,10 @@ export class SheetSolver {
   }
 
   private solveMembrane(): void {
-    const { columns, rows, dx, dz } = this;
-    const forward = (this.substepIndex & 1) === 0;
-    if (forward)
-      for (let r = 0; r < rows - 1; r++) this.shearStrip(r * columns, 1, columns, columns - 1);
-    else for (let c = columns - 2; c >= 0; c--) this.shearStrip(c, columns, 1, rows - 1);
+    const { columns, rows, dx, dz, stripOrder } = this;
+    for (let q = 0; q < rows - 1; q++) {
+      this.shearStrip(stripOrder[q]! * columns, 1, columns, columns - 1);
+    }
     for (let c = 1; c < columns; c++) this.stretchLine(c, columns, rows - 1, dz);
     for (let r = 0; r < rows; r++) this.stretchLine(r * columns, 1, columns - 1, dx);
   }
@@ -756,4 +894,9 @@ export class SheetSolver {
       pz[i] = pz[i]! + rebound * nz;
     }
   }
+}
+
+/** One-sided difference that ignores cliffs, such as the edge of a page stack. */
+function gentler(a: number, b: number): number {
+  return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
 }

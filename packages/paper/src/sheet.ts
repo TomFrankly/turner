@@ -13,21 +13,25 @@ export const PAPER_100GSM: Readonly<PaperMaterial> = {
   bendAcross: 4500,
   bendAlong: 9000,
   gutter: 40,
-  friction: 0.35,
+  friction: 0.15,
   damping: 40,
   airDrag: 1,
 };
 
 /** Longest frame that is simulated in full; anything longer is a hitch and is cut short, seconds. */
 const MAX_FRAME = 0.05;
-/** How quickly the fingertips follow the pointer: time constant (s) and top speed (cm/s). */
-const HAND_LAG = 0.022;
+/** How the fingertips follow the pointer: natural frequency (1/s; the lag is 2/ω) and top speed (cm/s). */
+const HAND_RESPONSE = 75;
 const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
+const TAUTNESS = 2.2;
 /** A sheet slower than this (cm/s) for this long (s) is at rest. */
 const REST_SPEED = 0.6;
 const REST_TIME = 0.15;
+/** Once it lies flat, the last tremors are cut off sooner: allowed speed (cm/s) after a time (s). */
+const LANDED_SPEED = 8;
+const LANDED_TIME = 0.35;
 
 /**
  * One leaf of a bound book, dragged by a hand and falling through air onto a support.
@@ -50,6 +54,7 @@ export class PaperSheet {
   private accumulator = 0;
   private resting = true;
   private quietTime = 0;
+  private landedTime = 0;
   private stale = true;
   private readonly restHeights = new Float64Array(12);
 
@@ -57,6 +62,7 @@ export class PaperSheet {
   private holdU = 1;
   private holdV = 0.5;
   private readonly goal = new Float64Array(3);
+  private readonly handVelocity = new Float64Array(3);
   private readonly turn = {
     active: false,
     time: 0,
@@ -139,6 +145,18 @@ export class PaperSheet {
     this.wake();
   }
 
+  /**
+   * A natural height for the hand above (x, z) while it carries the held point across: an arch over
+   * the spine. A pointer gives two coordinates; this supplies the third.
+   */
+  comfortableHeight(x: number, z: number): number {
+    const { solver } = this;
+    const reach = this.holdU * this.width;
+    const across = Math.min(Math.abs(x - solver.spineX) / reach, 1);
+    const arch = 0.72 * reach * Math.sqrt(1 - across * across);
+    return Math.max(solver.spineY + arch, solver.ground(x, z) + solver.contactOffset);
+  }
+
   /** Turns the leaf as a reader would, lifting it by the outer corner and letting it fall. */
   turnTo(side: Side, options: TurnOptions = {}): void {
     if (this.heading === side && !this.held && !this.turn.active) return;
@@ -213,28 +231,17 @@ export class PaperSheet {
     solver.vy.fill(0);
     solver.vz.fill(0);
     for (let r = 0; r < rows; r++) {
+      const o = r * columns;
       const z = r * solver.dz - this.height / 2;
-      let x = solver.spineX;
-      let y = solver.spineY;
-      for (let c = 0; c < columns; c++) {
-        const i = r * columns + c;
-        solver.x[i] = x;
-        solver.y[i] = y;
-        solver.z[i] = z;
-        // The lowest direction in which the next strip of paper clears the ground.
-        let low = -1.2;
-        let high = Math.PI / 2;
-        for (let k = 0; k < 24; k++) {
-          const middle = (low + high) / 2;
-          const nextX = x + direction * Math.cos(middle) * solver.dx;
-          const nextY = y + Math.sin(middle) * solver.dx;
-          if (nextY > solver.ground(nextX, z) + solver.contactOffset) high = middle;
-          else low = middle;
-        }
-        x += direction * Math.cos(high) * solver.dx;
-        y += Math.sin(high) * solver.dx;
-      }
+      solver.drape(
+        direction,
+        z,
+        solver.x.subarray(o, o + columns),
+        solver.y.subarray(o, o + columns),
+      );
+      solver.z.fill(z, o, o + columns);
     }
+    solver.learnSupport();
     this.heading = side;
     this._progress = side === 'right' ? 0 : 1;
     this.progressRate = 0;
@@ -249,6 +256,7 @@ export class PaperSheet {
   step(dt: number): void {
     if (this.resting && this.groundMoved()) this.wake();
     if (this.resting) return;
+    this.solver.learnSupport();
     this.accumulator += Math.min(Math.max(dt, 0), MAX_FRAME);
     while (this.accumulator >= TICK) {
       this.accumulator -= TICK;
@@ -266,6 +274,7 @@ export class PaperSheet {
   /** @internal */
   beginTick(): void {
     this.rememberTick();
+    this.solver.setTurned(this._progress);
     this.moveHand();
     if (!this.grabbed) this.guideFall();
     this.solver.beginTick();
@@ -279,15 +288,18 @@ export class PaperSheet {
     this.updateHeading();
     this.stale = true;
 
-    if (this.grabbed || this.maxSpeed() > REST_SPEED) this.quietTime = 0;
-    else this.quietTime += TICK;
-    if (this.quietTime > REST_TIME) this.fallAsleep();
+    const speed = this.grabbed ? Infinity : this.maxSpeed();
+    this.quietTime = speed < REST_SPEED ? this.quietTime + TICK : 0;
+    const landed = speed < LANDED_SPEED && Math.min(this._progress, 1 - this._progress) < 0.02;
+    this.landedTime = landed ? this.landedTime + TICK : 0;
+    if (this.quietTime > REST_TIME || this.landedTime > LANDED_TIME) this.fallAsleep();
   }
 
   /** @internal */
   wake(): void {
     this.resting = false;
     this.quietTime = 0;
+    this.landedTime = 0;
   }
 
   /** @internal Blends the last two ticks, so that motion is smooth at any frame rate. */
@@ -326,6 +338,7 @@ export class PaperSheet {
     this.holdV = Math.min(Math.max(v, 0), 1);
     const { solver, goal } = this;
     solver.hold(this.holdU, this.holdV);
+    this.handVelocity.fill(0);
     goal[0] = solver.handX;
     goal[1] = solver.handY;
     goal[2] = solver.handZ;
@@ -334,7 +347,7 @@ export class PaperSheet {
 
   private setGoal(x: number, y: number, z: number): void {
     const { solver, goal } = this;
-    const reach = this.holdU * this.width * 0.985;
+    const reach = this.holdU * this.width * 0.98;
     const anchorZ = (this.holdV - 0.5) * this.height;
 
     // Paper dragged back over itself rises in a loop instead of creasing.
@@ -354,8 +367,9 @@ export class PaperSheet {
       dz /= distance;
       // The bound edge is a whole line of anchors. A hold that slides along z is limited by the far
       // end of the spine, at distance `far` from the anchor: |t·d|² + 2·t·|dz|·far ≤ reach².
+      // At that limit the page would hang from one point of the spine; TAUTNESS keeps well clear.
       const far = this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1);
-      const b = Math.abs(dz) * far;
+      const b = Math.abs(dz) * far * TAUTNESS;
       const limit = Math.sqrt(b * b + reach * reach) - b;
       const t = Math.min(distance, limit);
       goal[0] = solver.spineX + dx * t;
@@ -385,15 +399,30 @@ export class PaperSheet {
       }
     }
     if (!this.grabbed) return;
-    const ex = goal[0]! - solver.handX;
-    const ey = goal[1]! - solver.handY;
-    const ez = goal[2]! - solver.handZ;
-    const distance = Math.hypot(ex, ey, ez);
-    if (distance < 1e-9) return;
-    const follow = Math.min(1 - Math.exp(-TICK / HAND_LAG), (HAND_SPEED * TICK) / distance);
-    solver.handX += ex * follow;
-    solver.handY += ey * follow;
-    solver.handZ += ez * follow;
+    // A critically damped spring draws the fingertips to the goal, so they never start with a jerk.
+    const { handVelocity } = this;
+    const ax = goal[0]! - solver.handX;
+    const ay = goal[1]! - solver.handY;
+    const az = goal[2]! - solver.handZ;
+    const k = HAND_RESPONSE * TICK;
+    const damp = 1 / (1 + 2 * k + k * k);
+    const pull = k * HAND_RESPONSE * damp;
+    let vx = handVelocity[0]! * damp + ax * pull;
+    let vy = handVelocity[1]! * damp + ay * pull;
+    let vz = handVelocity[2]! * damp + az * pull;
+    const speed = Math.hypot(vx, vy, vz);
+    if (speed > HAND_SPEED) {
+      const s = HAND_SPEED / speed;
+      vx *= s;
+      vy *= s;
+      vz *= s;
+    }
+    handVelocity[0] = vx;
+    handVelocity[1] = vy;
+    handVelocity[2] = vz;
+    solver.handX += vx * TICK;
+    solver.handY += vy * TICK;
+    solver.handZ += vz * TICK;
   }
 
   /** A slight push about the spine, so that a page let go upright does not dither. */
