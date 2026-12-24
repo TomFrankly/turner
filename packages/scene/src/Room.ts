@@ -96,8 +96,8 @@ export class Room extends Group {
           vec3 n = normalize(vNormalIn);
           vec3 p = vWorld;
           float mottle = noise(p.xy * 0.05 + p.zz * 0.05) * 0.6 + noise(p.xy * 0.17 + p.zy * 0.11) * 0.4;
-          vec3 plaster = vec3(0.30, 0.31, 0.25) * (0.9 + 0.2 * mottle);
-          vec3 panel = vec3(0.15, 0.165, 0.125);
+          vec3 plaster = vec3(0.29, 0.31, 0.275) * (0.9 + 0.2 * mottle);
+          vec3 panel = vec3(0.145, 0.168, 0.15);
           vec3 albedo = plaster;
           float relief = 1.0;
           vec3 emitted = vec3(0.0);

@@ -40,7 +40,7 @@ export class Haze extends Mesh<BufferGeometry, ShaderMaterial> {
         eye: { value: new Vector3() },
         fromClip: { value: new Matrix4() },
         /** Scattering per cm. */
-        density: { value: 0.00011 },
+        density: { value: 0.00007 },
         desk: {
           value: new Vector4(
             -DESK.width / 2,

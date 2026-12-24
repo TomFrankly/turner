@@ -32,6 +32,7 @@ export type Mood = 'afternoon' | 'evening';
 
 export interface StudyOptions {
   canvas: HTMLCanvasElement;
+  /** 'medium' by default, which suits a laptop. */
   quality?: Quality;
   /** Lower the resolution when frames run long. On by default. */
   adaptive?: boolean;
@@ -46,9 +47,11 @@ export interface StudyOptions {
  */
 const LEVELS = {
   afternoon: {
-    sun: 3.9,
-    sunColor: new Color(1, 0.89, 0.73),
-    sky: new Color(3.5, 3.8, 3.95),
+    sun: 4.7,
+    readingSun: 4.05,
+    sunColor: new Color(1, 0.87, 0.68),
+    readingSunColor: new Color(1, 0.915, 0.79),
+    sky: new Color(3.75, 3.75, 3.95),
     ambient: new Color(0.2, 0.18, 0.15),
     environment: 1,
     bounce: 0.35,
@@ -60,12 +63,15 @@ const LEVELS = {
     sunColor: new Color(0.5, 0.66, 1),
     sky: new Color(0.1, 0.15, 0.27),
     ambient: new Color(0.03, 0.022, 0.018),
-    environment: 0.1,
-    bounce: 0.32,
-    candle: 11000,
+    environment: 0.13,
+    bounce: 0.5,
+    candle: 11500,
     vignette: 0.6,
   },
 };
+
+/** Adaptive resolution stops here: below it, body text in the reading view breaks up. */
+const MIN_PIXEL_RATIO = 0.8;
 
 /** Tint of light scattered by dust: the low sun looks more golden in the air than on paper. */
 const AIRLIGHT = new Color(1, 0.84, 0.6);
@@ -88,7 +94,11 @@ export class Study {
   private readonly props = new Props();
   private readonly sun: Sun;
   private readonly candle: SpotLight;
-  private readonly bounce = new HemisphereLight(new Color(1, 0.93, 0.84), new Color(0.75, 0.42, 0.22), 0);
+  private readonly bounce = new HemisphereLight(
+    new Color(1, 0.93, 0.84),
+    new Color(0.75, 0.42, 0.22),
+    0,
+  );
   private readonly dust: Dust;
   private readonly haze: Haze;
   private readonly pipeline: Pipeline;
@@ -101,10 +111,10 @@ export class Study {
   private readonly clarity = new Spring(0);
   private time = 0;
   private lastFrame = 0;
-  private maxPixelRatio: number;
+  private readonly maxPixelRatio: number;
 
   constructor(options: StudyOptions) {
-    const quality = QUALITY[options.quality ?? 'high'];
+    const quality = QUALITY[options.quality ?? 'medium'];
     this.canvas = options.canvas;
     this.maxPixelRatio = quality.maxPixelRatio;
 
@@ -148,13 +158,19 @@ export class Study {
 
     this.pipeline = new Pipeline(renderer, this.scene, this.camera, quality);
     this.resolution =
-      options.adaptive === false ? null : new AdaptiveResolution(1, 0.5, 1);
+      options.adaptive === false
+        ? null
+        : new AdaptiveResolution(1, Math.min(1, MIN_PIXEL_RATIO / this.fullPixelRatio), 1);
 
     this.reducedMotion.addEventListener('change', this.onMotionPreference);
     this.onMotionPreference();
     this.resize();
     this.setView('desk', { immediate: true });
     this.ready = Promise.all([this.desk.load(renderer), this.props.load()]).then(() => undefined);
+  }
+
+  private get fullPixelRatio(): number {
+    return Math.min(window.devicePixelRatio, this.maxPixelRatio);
   }
 
   get view(): StudyView {
@@ -188,10 +204,12 @@ export class Study {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
     const scale = this.resolution?.ratio ?? 1;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.maxPixelRatio) * scale);
+    this.renderer.setPixelRatio(this.fullPixelRatio * scale);
     this.renderer.setSize(width, height, false);
     this.pipeline.setSize(width, height);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    if (aspect === this.camera.aspect) return;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.rig.reframe(true);
   }
@@ -245,8 +263,9 @@ export class Study {
     const mix = (from: number, to: number) => MathUtils.lerp(from, to, dusk);
 
     const sun = this.sun.light;
-    sun.color.lerpColors(a.sunColor, b.sunColor, dusk);
-    sun.intensity = mix(a.sun, b.sun);
+    // The desk may be golden; paper should look like paper.
+    sun.color.lerpColors(a.sunColor, a.readingSunColor, clarity).lerp(b.sunColor, dusk);
+    sun.intensity = mix(MathUtils.lerp(a.sun, a.readingSun, clarity), b.sun);
     this.room.uniforms.sky.value.lerpColors(a.sky, b.sky, dusk);
     this.room.uniforms.ambient.value.lerpColors(a.ambient, b.ambient, dusk);
     this.scene.environmentIntensity = mix(a.environment, b.environment) * (1 + 0.35 * clarity);
@@ -263,18 +282,30 @@ export class Study {
     flame.visible = lit > 0;
     flame.material.uniforms.level!.value = lit * (0.96 + 0.5 * (flicker - 1));
     flame.material.uniforms.sway!.value = 0.35 * Math.sin(t * 1.7) + 0.2 * Math.sin(t * 4.3);
-    this.room.uniforms.candle.value.set(CANDLE.x, CANDLE.wickY + 1.5, CANDLE.z, this.candle.intensity);
+    this.room.uniforms.candle.value.set(
+      CANDLE.x,
+      CANDLE.wickY + 2,
+      CANDLE.z,
+      this.candle.intensity,
+    );
 
+    // Seen from overhead the motes are lit from the side and scatter less toward the eye; the extra
+    // light keeps them visible over the desk, and against a white page they vanish regardless.
     const dust = this.dust.material.uniforms;
-    dust.sunColor!.value.copy(sun.color).multiply(AIRLIGHT).multiplyScalar(sun.intensity * MathUtils.lerp(1, 0.45, clarity));
+    dust
+      .sunColor!.value.copy(sun.color)
+      .multiply(AIRLIGHT)
+      .multiplyScalar(sun.intensity * MathUtils.lerp(1, 1.7, clarity));
+    // Stopped down for reading: small sharp specks, no pale discs drifting across the text.
+    dust.aperture!.value = MathUtils.lerp(0.22, 0.07, clarity);
     dust.candle!.value.set(
       CANDLE.x,
-      CANDLE.wickY + 1.5,
+      CANDLE.wickY + 2,
       CANDLE.z,
       this.candle.intensity * MathUtils.lerp(0.3, 0.14, clarity),
     );
-    this.haze.material.uniforms.sunColor!.value
-      .copy(sun.color)
+    this.haze.material.uniforms
+      .sunColor!.value.copy(sun.color)
       .multiply(AIRLIGHT)
       .multiplyScalar(sun.intensity * MathUtils.lerp(1, 0.3, clarity));
     if (this.pipeline) this.pipeline.vignette = mix(a.vignette, b.vignette) * (1 - 0.6 * clarity);
@@ -288,15 +319,15 @@ export class Study {
 
 /** Always in the scene, dark by day: adding or removing a light would recompile every material. */
 function createCandleLight(): SpotLight {
-  const light = new SpotLight(new Color(1, 0.62, 0.3), 0, 0, 1.25, 0.6, 2);
-  light.position.set(CANDLE.x, CANDLE.wickY + 1.5, CANDLE.z);
+  const light = new SpotLight(new Color(1, 0.67, 0.38), 0, 0, 0.98, 0.7, 2);
+  light.position.set(CANDLE.x, CANDLE.wickY + 2, CANDLE.z);
   light.target.position.set(0, 0, 0);
   light.castShadow = true;
   light.shadow.mapSize.set(2048, 2048);
-  light.shadow.camera.near = 6;
+  light.shadow.camera.near = 10;
   light.shadow.camera.far = 160;
-  light.shadow.bias = -0.0004;
-  light.shadow.normalBias = 0.05;
-  light.shadow.radius = 4;
+  light.shadow.bias = -0.0014;
+  light.shadow.normalBias = 0.02;
+  light.shadow.radius = 3;
   return light;
 }

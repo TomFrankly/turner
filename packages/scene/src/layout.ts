@@ -52,5 +52,5 @@ export const WINDOW = (() => {
   } as const;
 })();
 
-/** Tip of the wick when the candle stands on the desk. */
-export const CANDLE = { x: 37, z: -27, wickY: 34.6 } as const;
+/** Where the candlestick stands, how much the 35 cm model is reduced, and the foot of its flame. */
+export const CANDLE = { x: 36, z: -27, scale: 0.87, wickY: 28.8 } as const;

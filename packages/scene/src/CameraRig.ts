@@ -20,9 +20,30 @@ interface Limits {
 }
 
 const LIMITS: Record<StudyView, Limits> = {
-  desk: { yaw: 38 * DEG, minPitch: 9 * DEG, maxPitch: 78 * DEG, minZoom: 0.55, maxZoom: 1.25, liveliness: 1 },
-  reading: { yaw: 24 * DEG, minPitch: 40 * DEG, maxPitch: 86 * DEG, minZoom: 0.4, maxZoom: 1.3, liveliness: 0.22 },
-  close: { yaw: 24 * DEG, minPitch: 40 * DEG, maxPitch: 86 * DEG, minZoom: 0.55, maxZoom: 1.9, liveliness: 0.12 },
+  desk: {
+    yaw: 38 * DEG,
+    minPitch: 9 * DEG,
+    maxPitch: 78 * DEG,
+    minZoom: 0.55,
+    maxZoom: 1.25,
+    liveliness: 1,
+  },
+  reading: {
+    yaw: 24 * DEG,
+    minPitch: 28 * DEG,
+    maxPitch: 89 * DEG,
+    minZoom: 0.4,
+    maxZoom: 1.3,
+    liveliness: 0.06,
+  },
+  close: {
+    yaw: 24 * DEG,
+    minPitch: 28 * DEG,
+    maxPitch: 89 * DEG,
+    minZoom: 0.55,
+    maxZoom: 1.9,
+    liveliness: 0.03,
+  },
 };
 
 /**
@@ -127,12 +148,21 @@ export class CameraRig {
   /** Keeps the middle of the frame on the book; zoomed out, there is nowhere to pan to. */
   private confinePan(): void {
     const { pageWidth, pageHeight } = this.book;
-    const room = this.view === 'close' ? 1 : MathUtils.clamp(1.12 - this.offset.zoom.goal, 0, 1) * 1.4;
+    const room =
+      this.view === 'close' ? 1 : MathUtils.clamp(1.12 - this.offset.zoom.goal, 0, 1) * 1.4;
     const { x, z } = this.offset;
     const baseX = this.pose.x.goal;
     const baseZ = this.pose.z.goal;
-    x.goal = MathUtils.clamp(x.goal, -pageWidth * room - Math.max(baseX, 0) * room, pageWidth * room - baseX * room);
-    z.goal = MathUtils.clamp(z.goal, (-pageHeight / 2 - baseZ) * room, (pageHeight / 2 - baseZ) * room);
+    x.goal = MathUtils.clamp(
+      x.goal,
+      -pageWidth * room - Math.max(baseX, 0) * room,
+      pageWidth * room - baseX * room,
+    );
+    z.goal = MathUtils.clamp(
+      z.goal,
+      (-pageHeight / 2 - baseZ) * room,
+      (pageHeight / 2 - baseZ) * room,
+    );
   }
 
   update(dt: number): void {
@@ -150,11 +180,7 @@ export class CameraRig {
 
     const pitch = pose.pitch.value + offset.pitch.value + py * 1.1 * DEG;
     const yaw = pose.yaw.value + offset.yaw.value + px * 2.2 * DEG;
-    this.target.set(
-      pose.x.value + offset.x.value,
-      pose.y.value,
-      pose.z.value + offset.z.value,
-    );
+    this.target.set(pose.x.value + offset.x.value, pose.y.value, pose.z.value + offset.z.value);
     eyeDirection(pitch, yaw, this.direction);
     camera.position.copy(this.target).addScaledVector(this.direction, this.focusDistance);
     camera.position.x += sway;

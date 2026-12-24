@@ -5,7 +5,8 @@ const TURN = 1.5;
 
 /**
  * Pointer and wheel input for the camera. In the desk view a drag looks about; over an open book it
- * slides the page, and a drag with the right button or Shift looks about. Two fingers zoom.
+ * slides the page, and a drag with the right button or Shift looks about. Two fingers zoom, and tilt
+ * the view when they move up or down together.
  *
  * Set `enabled` to false while something else owns the pointer, such as a page being turned; a drag
  * in progress is dropped at its next movement, whichever listener ran first.
@@ -59,7 +60,7 @@ export class StudyControls {
       last.x = event.clientX;
       last.y = event.clientY;
       this.rig.zoom(before / Math.max(this.spread(), 1));
-      if (this.rig.view !== 'desk') this.rig.pan(-dx / 2, -dy / 2);
+      this.rig.orbit((-dx * TURN) / 2, (dy * TURN) / 2);
       return;
     }
     last.x = event.clientX;

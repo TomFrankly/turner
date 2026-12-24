@@ -40,7 +40,14 @@ export class Sun {
   private readonly painterCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   constructor(options: { shadowMapHeight: number; patternSize: number }) {
-    const light = new SpotLight(new Color(1, 0.86, 0.66), 1, 0, Math.asin(BEAM_RADIUS / DISTANCE), 0, 0);
+    const light = new SpotLight(
+      new Color(1, 0.86, 0.66),
+      1,
+      0,
+      Math.asin(BEAM_RADIUS / DISTANCE),
+      0,
+      0,
+    );
     light.target.position.set(4, 0, 4);
     light.position.copy(light.target.position).addScaledVector(SUN_DIRECTION, -DISTANCE);
     light.castShadow = true;
@@ -51,11 +58,13 @@ export class Sun {
     shadow.aspect = 2;
     shadow.camera.near = DISTANCE - 150;
     shadow.camera.far = DISTANCE + 150;
-    // Depth is nearly linear over this short range, so the bias is about 0.09 cm. A page lies at 57
-    // degrees to the light, where a filter two texels wide spans that much depth.
-    shadow.bias = -0.0003;
-    shadow.normalBias = 0.09;
-    shadow.radius = options.shadowMapHeight / 2048;
+    // Depth is nearly linear over this short range, so the bias amounts to 0.2 cm: what the filter
+    // spans when a page lies at 57 degrees to the light. There is almost no normal bias, because a
+    // sheet of paper is lit from either side of a single surface and it would push one side the
+    // wrong way.
+    shadow.bias = -0.0007;
+    shadow.normalBias = 0.01;
+    shadow.radius = 1.6 * (options.shadowMapHeight / 4096);
     this.light = light;
     this.matrix = shadow.matrix;
 
@@ -148,8 +157,8 @@ export class Sun {
     this.light.target.updateMatrixWorld();
     this.light.shadow.updateMatrices(this.light);
     const camera = this.light.shadow.camera;
-    this.painter.material.uniforms.fromClip!.value
-      .copy(camera.matrixWorld)
+    this.painter.material.uniforms
+      .fromClip!.value.copy(camera.matrixWorld)
       .multiply(camera.projectionMatrixInverse);
   }
 

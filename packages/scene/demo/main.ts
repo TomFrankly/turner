@@ -1,6 +1,5 @@
 import { Vector3 } from 'three';
-import { type Mood, Study, type StudyView } from '../src/index.ts';
-import type { Quality } from '../src/quality.ts';
+import { type Mood, type Quality, Study, type StudyView } from '../src/index.ts';
 import { createStandInBook } from './standInBook.ts';
 
 /** Try ?view=reading&mood=evening&quality=low. */
@@ -8,7 +7,7 @@ const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas')!;
 const study = new Study({
   canvas,
-  quality: (query.get('quality') as Quality | null) ?? 'high',
+  quality: (query.get('quality') as Quality | null) ?? undefined,
   adaptive: !query.has('fixed'),
 });
 const book = createStandInBook();

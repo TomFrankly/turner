@@ -8,14 +8,7 @@ import {
   ToneMappingMode,
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
-import {
-  type Camera,
-  Color,
-  HalfFloatType,
-  type Scene,
-  Uniform,
-  type WebGLRenderer,
-} from 'three';
+import { type Camera, Color, HalfFloatType, type Scene, Uniform, type WebGLRenderer } from 'three';
 import type { QualitySettings } from './quality.ts';
 
 /** Vignette and a trace of film grain, applied to display-referred colour. */
@@ -88,8 +81,9 @@ export class Pipeline {
 
     this.bloom = new BloomEffect({
       mipmapBlur: true,
-      luminanceThreshold: 1.05,
-      luminanceSmoothing: 0.4,
+      // Above the brightest page, so that ink is never veiled.
+      luminanceThreshold: 1.35,
+      luminanceSmoothing: 0.3,
       intensity: 0.55,
       radius: 0.78,
     });

@@ -33,7 +33,7 @@ export class Desk extends Mesh<RoundedBoxGeometry, MeshPhysicalMaterial> {
       new MeshPhysicalMaterial({
         color: new Color(0.62, 0.55, 0.45),
         roughness: 1.3,
-        specularIntensity: 0.4,
+        specularIntensity: 0.3,
         clearcoat: 0.12,
         clearcoatRoughness: 0.3,
       }),

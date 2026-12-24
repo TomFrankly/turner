@@ -36,7 +36,12 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
   private readonly positions: Float32Array;
   private readonly scratch = new Float32Array(3);
 
-  constructor(count: number, sunPattern: Texture, sunMatrix: Matrix4, random: () => number = Math.random) {
+  constructor(
+    count: number,
+    sunPattern: Texture,
+    sunMatrix: Matrix4,
+    random: () => number = Math.random,
+  ) {
     const positions = new Float32Array(count * 3);
     const traits = new Float32Array(count * 4);
     const nearCount = Math.round(count * NEAR_SHARE);
@@ -69,6 +74,8 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
         eye: { value: new Vector3() },
         time: { value: 0 },
         focus: { value: 60 },
+        /** Aperture radius of the notional lens, cm. */
+        aperture: { value: 0.22 },
         /** Drawing-buffer pixels per unit of tan(angle). */
         focalPixels: { value: 1000 },
       },
@@ -87,8 +94,7 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
         varying vec3 vColor;
         varying float vSoftness;
 
-        // Aperture radius of the notional lens, cm.
-        const float APERTURE = 0.22;
+        uniform float aperture;
 
         // Henyey-Greenstein, normalised to 1 at right angles: dust scatters mostly forward, which is
         // why it glows when seen against the light.
@@ -114,7 +120,7 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
           float tumble = abs(sin(traits.y + time * traits.z));
           light *= 0.12 + traits.w * traits.w * (0.8 * tumble + 3.2 * pow(tumble, 10.0));
 
-          float coc = APERTURE * abs(depth - focus) / focus;
+          float coc = aperture * abs(depth - focus) / focus;
           float radius = traits.x + coc;
           float pixels = max(radius * focalPixels / depth, 0.75);
           float area = pixels * depth / focalPixels;

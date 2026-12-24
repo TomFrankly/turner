@@ -24,11 +24,7 @@ export interface Framing {
 
 /** Unit vector from the target to the eye. */
 export function eyeDirection(pitch: number, yaw: number, out = new Vector3()): Vector3 {
-  return out.set(
-    Math.cos(pitch) * Math.sin(yaw),
-    Math.sin(pitch),
-    Math.cos(pitch) * Math.cos(yaw),
-  );
+  return out.set(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
 }
 
 interface Rect {
@@ -40,33 +36,28 @@ interface Rect {
 }
 
 /**
- * Finds the nearest pose from which `rect` fills no more than the given fraction of the frame's
- * width and height, centred in the frame. Perspective makes the near edge larger than the far one,
- * so both centring and distance are solved by iteration.
+ * Centres `rect` in the frame and makes it fill no more than the given fraction of the width and
+ * height, by moving the eye at a fixed field of view or by choosing the field of view at a fixed
+ * distance. Perspective makes the near edge larger than the far one, so this is solved by iteration.
  */
 function fitRect(
   rect: Rect,
-  pose: { pitch: number; yaw: number; fov: number },
+  pose: { pitch: number; yaw: number } & ({ fov: number } | { distance: number }),
   aspect: number,
   fill: { width: number; height: number },
 ): Framing {
-  const tanY = Math.tan(MathUtils.degToRad(pose.fov) / 2);
-  const tanX = tanY * aspect;
+  let tanY = Math.tan(MathUtils.degToRad('fov' in pose ? pose.fov : 30) / 2);
+  let distance = 'distance' in pose ? pose.distance : 60;
   const toEye = eyeDirection(pose.pitch, pose.yaw);
   const right = new Vector3(Math.cos(pose.yaw), 0, -Math.sin(pose.yaw));
   const up = new Vector3().crossVectors(toEye, right);
-  const target = new Vector3(
-    (rect.minX + rect.maxX) / 2,
-    rect.y,
-    (rect.minZ + rect.maxZ) / 2,
-  );
+  const target = new Vector3((rect.minX + rect.maxX) / 2, rect.y, (rect.minZ + rect.maxZ) / 2);
   const corners = [
     new Vector3(rect.minX, rect.y, rect.minZ),
     new Vector3(rect.maxX, rect.y, rect.minZ),
     new Vector3(rect.minX, rect.y, rect.maxZ),
     new Vector3(rect.maxX, rect.y, rect.maxZ),
   ];
-  let distance = 60;
   const offset = new Vector3();
   for (let pass = 0; pass < 24; pass++) {
     let minU = Infinity;
@@ -76,18 +67,21 @@ function fitRect(
     for (const corner of corners) {
       offset.subVectors(corner, target);
       const depth = distance - offset.dot(toEye);
-      const u = offset.dot(right) / (depth * tanX);
+      const u = offset.dot(right) / (depth * tanY * aspect);
       const v = offset.dot(up) / (depth * tanY);
       minU = Math.min(minU, u);
       maxU = Math.max(maxU, u);
       minV = Math.min(minV, v);
       maxV = Math.max(maxV, v);
     }
-    target.x += ((minU + maxU) / 2) * distance * tanX * Math.cos(pose.yaw);
+    target.x += ((minU + maxU) / 2) * distance * tanY * aspect * Math.cos(pose.yaw);
     target.z -= (((minV + maxV) / 2) * distance * tanY) / Math.sin(pose.pitch);
-    distance *= Math.max((maxU - minU) / 2 / fill.width, (maxV - minV) / 2 / fill.height);
+    const scale = Math.max((maxU - minU) / 2 / fill.width, (maxV - minV) / 2 / fill.height);
+    if ('fov' in pose) distance *= scale;
+    else tanY *= scale;
   }
-  return { ...pose, target, distance };
+  const { pitch, yaw } = pose;
+  return { target, pitch, yaw, distance, fov: MathUtils.radToDeg(2 * Math.atan(tanY)) };
 }
 
 /** The pose for a view, given the frame's width / height. */
@@ -103,7 +97,7 @@ export function frameView(view: StudyView, aspect: number, book: BookExtent): Fr
     const framing = fitRect(
       cover,
       {
-        pitch: MathUtils.degToRad(MathUtils.lerp(23, 32, portrait)),
+        pitch: MathUtils.degToRad(MathUtils.lerp(28, 38, portrait)),
         yaw: MathUtils.degToRad(MathUtils.lerp(17, 7, portrait)),
         fov: MathUtils.lerp(42, 50, portrait),
       },
@@ -112,31 +106,29 @@ export function frameView(view: StudyView, aspect: number, book: BookExtent): Fr
     );
     // Look past the book, so that it rests low in the frame with the lit room above it.
     const lift = framing.distance * Math.tan(MathUtils.degToRad(framing.fov / 2));
-    framing.target.y += lift * MathUtils.lerp(0.56, 0.36, portrait);
+    framing.target.y += lift * MathUtils.lerp(0.7, 0.4, portrait);
     framing.target.x -= lift * MathUtils.lerp(0.2, 0, portrait);
     return framing;
   }
 
+  // Text is easiest to read square on. From nearly overhead, and from well back with a narrow field
+  // of view, a page is within 4% of rectangular whatever the shape of the frame; the remaining tilt
+  // and the swell of the leaves are enough to keep it an object.
+  const overhead = { pitch: MathUtils.degToRad(83), yaw: 0, distance: h * 3.4 };
+
   if (view === 'reading') {
     const spread = { minX: -w, maxX: w, minZ: -h / 2, maxZ: h / 2, y: pagesY };
-    return fitRect(
-      spread,
-      { pitch: MathUtils.degToRad(66), yaw: 0, fov: 34 },
-      aspect,
-      { width: 0.94, height: 0.88 },
-    );
+    return fitRect(spread, overhead, aspect, { width: 0.915, height: 0.93 });
   }
 
-  // Leaning in: one page across a narrow frame, the whole text block's width across a wide one.
+  // Leaning in: one page across a narrow frame, the text of both across a wide one.
   const wide = MathUtils.smoothstep(aspect, 0.9, 1.4);
-  const half = MathUtils.lerp(w / 2, w, wide);
-  const area = { minX: -half, maxX: half, minZ: -h * 0.32, maxZ: h * 0.18, y: pagesY };
-  const framing = fitRect(
-    area,
-    { pitch: MathUtils.degToRad(68), yaw: 0, fov: 34 },
-    aspect,
-    { width: 0.96, height: 2 },
-  );
+  const half = MathUtils.lerp(w / 2, w * 0.84, wide);
+  const area = { minX: -half, maxX: half, minZ: -h * 0.4, maxZ: h * 0.1, y: pagesY };
+  const framing = fitRect(area, { ...overhead, distance: h * 3 }, aspect, {
+    width: 0.96,
+    height: 2,
+  });
   framing.target.x = MathUtils.lerp(w / 2, 0, wide);
   return framing;
 }

@@ -41,7 +41,9 @@ export class Props extends Group {
       return holder;
     };
 
-    take('candlestick').position.set(CANDLE.x, 0, CANDLE.z);
+    const candlestick = take('candlestick');
+    candlestick.position.set(CANDLE.x, 0, CANDLE.z);
+    candlestick.scale.multiplyScalar(CANDLE.scale);
 
     const saucer = take('saucer');
     saucer.position.set(-35, 0.1, -17);
