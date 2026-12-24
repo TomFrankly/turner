@@ -87,7 +87,7 @@ export class PaperSheet {
   private progressRate = 0;
 
   /**
-   * Runs the simulation unseen for a moment (about 0.1 s), so that the engine has compiled it before
+   * Runs the simulation unseen for a moment (0.2 to 0.3 s), so that the engine has compiled it before
    * the first page is turned. Call it while loading.
    */
   static warmUp(): void {
