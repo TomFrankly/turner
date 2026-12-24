@@ -159,6 +159,10 @@ export class SheetSolver {
   private readonly slopeX: Float64Array;
   private readonly slopeZ: Float64Array;
   private readonly near: Uint8Array;
+  /** Where the support was last sampled under each point. */
+  private readonly seenX: Float64Array;
+  private readonly seenY: Float64Array;
+  private readonly seenZ: Float64Array;
   /**
    * Strips between neighbouring rows, taken in pairs from the head and the foot inwards. A mirrored
    * order treats both ends alike; an unchanging one lets a held sheet come to a true standstill.
@@ -213,6 +217,9 @@ export class SheetSolver {
     this.pz = array();
     this.slopeX = array();
     this.slopeZ = array();
+    this.seenX = array();
+    this.seenY = array();
+    this.seenZ = array();
     this.near = new Uint8Array(n);
     this.stripOrder = Int32Array.from({ length: rows - 1 }, (_, q) =>
       q % 2 === 0 ? q / 2 : rows - 2 - (q - 1) / 2,
@@ -430,6 +437,7 @@ export class SheetSolver {
    */
   private senseSupport(): void {
     const { count, x, y, z, vx, vy, vz, nx, ny, nz, near, slopeX, slopeZ, w, material } = this;
+    const { seenX, seenY, seenZ } = this;
     const drag = ((0.5 * 1.2e-3 * 1.6) / material.density) * material.airDrag;
     const cushion = 0.16 / material.density;
     const e = 0.05;
@@ -438,6 +446,9 @@ export class SheetSolver {
       const xi = x[i]!;
       const zi = z[i]!;
       const h = this.ground(xi, zi);
+      seenX[i] = xi;
+      seenY[i] = h;
+      seenZ[i] = zi;
       const gap = y[i]! - h;
       const speed = Math.abs(vx[i]!) + Math.abs(vy[i]!) + Math.abs(vz[i]!);
       if (gap < 1 + speed * TICK * 1.5) {
@@ -514,10 +525,10 @@ export class SheetSolver {
     this.solveHand();
     this.solveBending();
     this.solveTwist();
-    this.solveContacts();
+    this.solveContacts(false);
     this.solveMembrane();
     this.solveTethers();
-    this.solveContacts();
+    this.solveContacts(true);
   }
 
   updateVelocities(): void {
@@ -687,7 +698,7 @@ export class SheetSolver {
   private solveMembrane(): void {
     const { columns, rows, dx, dz, stripOrder } = this;
     for (let q = 0; q < rows - 1; q++) {
-      this.shearStrip(stripOrder[q]! * columns, 1, columns, columns - 1);
+      this.shearStrip(stripOrder[q]! * columns);
     }
     for (let c = 1; c < columns; c++) this.stretchLine(c, columns, rows - 1, dz);
     for (let r = 0; r < rows; r++) this.stretchLine(r * columns, 1, columns - 1, dx);
@@ -702,48 +713,68 @@ export class SheetSolver {
   private stretchLine(start: number, stride: number, edges: number, rest: number): void {
     const { x, y, z, w, lineX, lineY, lineZ, lineUpper, lineLambda } = this;
     const alpha = EDGE_COMPLIANCE / (H * H);
-    let pivotBefore = 0;
+    let xi = x[start]!;
+    let yi = y[start]!;
+    let zi = z[start]!;
+    let wi = w[start]!;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    let pivot = 0;
     let lambda = 0;
-    for (let e = 0, i = start; e < edges; e++, i += stride) {
-      const j = i + stride;
-      let ex = x[j]! - x[i]!;
-      let ey = y[j]! - y[i]!;
-      let ez = z[j]! - z[i]!;
-      const length = Math.sqrt(ex * ex + ey * ey + ez * ez);
-      ex /= length;
-      ey /= length;
-      ez /= length;
-      let coupling = 0;
-      let upper = 0;
-      if (e > 0) {
-        coupling = -w[i]! * (lineX[e - 1]! * ex + lineY[e - 1]! * ey + lineZ[e - 1]! * ez);
-        upper = lineUpper[e - 1] = coupling * pivotBefore;
-      }
-      const pivot = 1 / (w[i]! + w[j]! + alpha - coupling * upper);
-      lambda = (length - rest - coupling * lambda) * pivot;
-      lineLambda[e] = lambda;
-      lineX[e] = ex;
-      lineY[e] = ey;
-      lineZ[e] = ez;
-      pivotBefore = pivot;
-    }
-    let next = 0;
-    for (let e = edges - 1; e >= 0; e--) {
-      next = e === edges - 1 ? lineLambda[e]! : lineLambda[e]! - lineUpper[e]! * next;
-      const j = start + (e + 1) * stride;
-      const k = j - stride;
-      const px = next * lineX[e]!;
-      const py = next * lineY[e]!;
-      const pz = next * lineZ[e]!;
+    for (let e = 0, j = start + stride; e < edges; e++, j += stride) {
+      const xj = x[j]!;
+      const yj = y[j]!;
+      const zj = z[j]!;
       const wj = w[j]!;
-      const wk = w[k]!;
-      x[j] = x[j]! - wj * px;
-      y[j] = y[j]! - wj * py;
-      z[j] = z[j]! - wj * pz;
-      x[k] = x[k]! + wk * px;
-      y[k] = y[k]! + wk * py;
-      z[k] = z[k]! + wk * pz;
+      let ex = xj - xi;
+      let ey = yj - yi;
+      let ez = zj - zi;
+      const length = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      const inverse = 1 / length;
+      ex *= inverse;
+      ey *= inverse;
+      ez *= inverse;
+      const coupling = -wi * (nx * ex + ny * ey + nz * ez);
+      const upper = coupling * pivot;
+      pivot = 1 / (wi + wj + alpha - coupling * upper);
+      lambda = (length - rest - coupling * lambda) * pivot;
+      // Belongs to the previous edge; stored one place later.
+      lineUpper[e] = upper;
+      lineLambda[e] = lambda;
+      lineX[e] = nx = ex;
+      lineY[e] = ny = ey;
+      lineZ[e] = nz = ez;
+      xi = xj;
+      yi = yj;
+      zi = zj;
+      wi = wj;
     }
+    // Backwards, moving each point by the difference of the pulls of its two edges.
+    let next = 0;
+    let upper = 0;
+    let fx = 0;
+    let fy = 0;
+    let fz = 0;
+    let j = start + edges * stride;
+    for (let e = edges - 1; e >= 0; e--, j -= stride) {
+      next = lineLambda[e]! - upper * next;
+      upper = lineUpper[e]!;
+      const gx = next * lineX[e]!;
+      const gy = next * lineY[e]!;
+      const gz = next * lineZ[e]!;
+      const wj = w[j]!;
+      x[j] = x[j]! + wj * (fx - gx);
+      y[j] = y[j]! + wj * (fy - gy);
+      z[j] = z[j]! + wj * (fz - gz);
+      fx = gx;
+      fy = gy;
+      fz = gz;
+    }
+    const w0 = w[start]!;
+    x[start] = x[start]! + w0 * fx;
+    y[start] = y[start]! + w0 * fy;
+    z[start] = z[start]! + w0 * fz;
   }
 
   /**
@@ -751,82 +782,108 @@ export class SheetSolver {
    * Fixing each diagonal separately would, with the edges, make every cell a rigid plane that could
    * only fold along grid lines.
    *
-   * Cells run along `stride`; `side` leads to the strip's other rail. With a = unit(p_l − p_i) and
-   * b = unit(p_k − p_j) the gradients are −a at i, +a at l, +b at j, −b at k.
+   * A cell has corners i, j on the upper row and k, l below. With a = unit(p_l − p_i) and
+   * b = unit(p_k − p_j), the gradients are −a at i, +a at l, +b at j, −b at k.
    */
-  private shearStrip(start: number, stride: number, side: number, cells: number): void {
-    const { x, y, z, w, lineX, lineY, lineZ, lineBX, lineBY, lineBZ, lineUpper, lineLambda } = this;
+  private shearStrip(start: number): void {
+    const { columns, x, y, z, w, lineX, lineY, lineZ, lineBX, lineBY, lineBZ } = this;
+    const { lineUpper, lineLambda } = this;
     const alpha = SHEAR_COMPLIANCE / (H * H);
-    let pivotBefore = 0;
+    const cells = columns - 1;
+    let i = start;
+    let k = start + columns;
+    let xi = x[i]!;
+    let yi = y[i]!;
+    let zi = z[i]!;
+    let wi = w[i]!;
+    let xk = x[k]!;
+    let yk = y[k]!;
+    let zk = z[k]!;
+    let wk = w[k]!;
+    let ax = 0;
+    let ay = 0;
+    let az = 0;
+    let bx = 0;
+    let by = 0;
+    let bz = 0;
+    let pivot = 0;
     let lambda = 0;
-    for (let e = 0, i = start; e < cells; e++, i += stride) {
-      const j = i + stride;
-      const k = i + side;
-      const l = k + stride;
-      let ax = x[l]! - x[i]!;
-      let ay = y[l]! - y[i]!;
-      let az = z[l]! - z[i]!;
-      let bx = x[k]! - x[j]!;
-      let by = y[k]! - y[j]!;
-      let bz = z[k]! - z[j]!;
-      const a = Math.sqrt(ax * ax + ay * ay + az * az);
-      const b = Math.sqrt(bx * bx + by * by + bz * bz);
-      ax /= a;
-      ay /= a;
-      az /= a;
-      bx /= b;
-      by /= b;
-      bz /= b;
-      // The previous cell shares i (its j: gradient +b₋₁) and k (its l: gradient +a₋₁).
-      let coupling = 0;
-      if (e > 0) {
-        coupling =
-          -w[i]! * (lineBX[e - 1]! * ax + lineBY[e - 1]! * ay + lineBZ[e - 1]! * az) -
-          w[k]! * (lineX[e - 1]! * bx + lineY[e - 1]! * by + lineZ[e - 1]! * bz);
-        lineUpper[e - 1] = coupling * pivotBefore;
-      }
-      const upper = e > 0 ? lineUpper[e - 1]! : 0;
-      const pivot = 1 / (w[i]! + w[j]! + w[k]! + w[l]! + alpha - coupling * upper);
+    for (let e = 0; e < cells; e++) {
+      const xj = x[++i]!;
+      const yj = y[i]!;
+      const zj = z[i]!;
+      const wj = w[i]!;
+      const xl = x[++k]!;
+      const yl = y[k]!;
+      const zl = z[k]!;
+      const wl = w[k]!;
+      let cx = xl - xi;
+      let cy = yl - yi;
+      let cz = zl - zi;
+      let dx = xk - xj;
+      let dy = yk - yj;
+      let dz = zk - zj;
+      const a = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      const b = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const ia = 1 / a;
+      const ib = 1 / b;
+      cx *= ia;
+      cy *= ia;
+      cz *= ia;
+      dx *= ib;
+      dy *= ib;
+      dz *= ib;
+      // The previous cell's j and l, with gradients +b and +a there, are this one's i and k.
+      const coupling = -wi * (bx * cx + by * cy + bz * cz) - wk * (ax * dx + ay * dy + az * dz);
+      const upper = coupling * pivot;
+      pivot = 1 / (wi + wj + wk + wl + alpha - coupling * upper);
       lambda = (a - b - coupling * lambda) * pivot;
+      lineUpper[e] = upper;
       lineLambda[e] = lambda;
-      lineX[e] = ax;
-      lineY[e] = ay;
-      lineZ[e] = az;
-      lineBX[e] = bx;
-      lineBY[e] = by;
-      lineBZ[e] = bz;
-      pivotBefore = pivot;
+      lineX[e] = ax = cx;
+      lineY[e] = ay = cy;
+      lineZ[e] = az = cz;
+      lineBX[e] = bx = dx;
+      lineBY[e] = by = dy;
+      lineBZ[e] = bz = dz;
+      xi = xj;
+      yi = yj;
+      zi = zj;
+      wi = wj;
+      xk = xl;
+      yk = yl;
+      zk = zl;
+      wk = wl;
     }
     let next = 0;
-    for (let e = cells - 1; e >= 0; e--) {
-      next = e === cells - 1 ? lineLambda[e]! : lineLambda[e]! - lineUpper[e]! * next;
-      const i = start + e * stride;
-      const j = i + stride;
-      const k = i + side;
-      const l = k + stride;
-      const ax = next * lineX[e]!;
-      const ay = next * lineY[e]!;
-      const az = next * lineZ[e]!;
-      const bx = next * lineBX[e]!;
-      const by = next * lineBY[e]!;
-      const bz = next * lineBZ[e]!;
-      const wi = w[i]!;
-      const wj = w[j]!;
-      const wk = w[k]!;
-      const wl = w[l]!;
-      x[i] = x[i]! + wi * ax;
-      y[i] = y[i]! + wi * ay;
-      z[i] = z[i]! + wi * az;
-      x[l] = x[l]! - wl * ax;
-      y[l] = y[l]! - wl * ay;
-      z[l] = z[l]! - wl * az;
-      x[j] = x[j]! - wj * bx;
-      y[j] = y[j]! - wj * by;
-      z[j] = z[j]! - wj * bz;
-      x[k] = x[k]! + wk * bx;
-      y[k] = y[k]! + wk * by;
-      z[k] = z[k]! + wk * bz;
+    let upper = 0;
+    // Pulls of the cell to the right on its i and k.
+    ax = ay = az = bx = by = bz = 0;
+    for (let e = cells - 1; e >= 0; e--, i--, k--) {
+      next = lineLambda[e]! - upper * next;
+      upper = lineUpper[e]!;
+      const cx = next * lineX[e]!;
+      const cy = next * lineY[e]!;
+      const cz = next * lineZ[e]!;
+      const dx = next * lineBX[e]!;
+      const dy = next * lineBY[e]!;
+      const dz = next * lineBZ[e]!;
+      const wj = w[i]!;
+      x[i] = x[i]! + wj * (ax - dx);
+      y[i] = y[i]! + wj * (ay - dy);
+      z[i] = z[i]! + wj * (az - dz);
+      const wl = w[k]!;
+      x[k] = x[k]! + wl * (bx - cx);
+      y[k] = y[k]! + wl * (by - cy);
+      z[k] = z[k]! + wl * (bz - cz);
+      ax = cx;
+      ay = cy;
+      az = cz;
+      bx = dx;
+      by = dy;
+      bz = dz;
     }
+    // What remains acts on the first column, which the binding holds.
   }
 
   /**
@@ -856,19 +913,35 @@ export class SheetSolver {
     }
   }
 
-  private solveContacts(): void {
-    const { count, x, y, z, px, py, pz, near, slopeX, slopeZ, contactOffset } = this;
+  /**
+   * Runs before the membrane, so that inextensibility has the last word about the footing it was
+   * given, and once more after it, so that nothing is left below ground. The first pass extrapolates
+   * the ground seen by the last one (`exact`), which spares half of the support's evaluations.
+   */
+  private solveContacts(exact: boolean): void {
+    const { count, columns, x, y, z, px, py, pz, near, slopeX, slopeZ, contactOffset } = this;
+    const { seenX, seenY, seenZ } = this;
     const friction = this.material.friction;
     for (let i = 0; i < count; i++) {
       if (near[i] === 0) continue;
-      const depth = this.ground(x[i]!, z[i]!) + contactOffset - y[i]!;
-      if (depth <= 0) continue;
       const sx = slopeX[i]!;
       const sz = slopeZ[i]!;
+      let ground: number;
+      if (exact) {
+        seenX[i] = x[i]!;
+        seenZ[i] = z[i]!;
+        ground = seenY[i] = this.ground(x[i]!, z[i]!);
+      } else {
+        ground = seenY[i]! + sx * (x[i]! - seenX[i]!) + sz * (z[i]! - seenZ[i]!);
+      }
+      const depth = ground + contactOffset - y[i]!;
+      if (depth <= 0) continue;
       const ny = 1 / Math.sqrt(1 + sx * sx + sz * sz);
       const nx = -sx * ny;
       const nz = -sz * ny;
-      const push = depth * ny;
+      // Inside the gutter the ground is nearly a wall, and the first strip cannot dodge it; easing it
+      // out over a few substeps keeps it from chattering.
+      const push = (i % columns === 1 ? 0.3 : 1) * depth * ny;
       let xi = x[i]! + push * nx;
       let yi = y[i]! + push * ny;
       let zi = z[i]! + push * nz;
