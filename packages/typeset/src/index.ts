@@ -26,7 +26,7 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
 }
 
 export { createPageRasterizer, defaultInk, PagePainter } from './raster.ts';
-export type { PageInk, PageRasterizerOptions } from './raster.ts';
+export type { Context2D, PageInk, PageRasterizerOptions } from './raster.ts';
 export { finish, type Steps } from './steps.ts';
 export { defaultStyle, resolveStyle } from './style.ts';
 export type { BookStyle, FaceSpec, RunningHead, StyleOverrides, TypeFamily } from './style.ts';

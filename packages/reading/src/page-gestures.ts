@@ -1,0 +1,98 @@
+export interface PageGestureHandlers {
+  /** Whether a press at this height, px, is one for these gestures. */
+  claims(y: number): boolean;
+  /** Whether going this way from the page in view turns a leaf, rather than looks at the facing page. */
+  turnsLeaf(direction: 1 | -1): boolean;
+  advance(direction: 1 | -1): void;
+}
+
+/** Movement that tells a drag from a tap, px. */
+const SLOP = 7;
+/**
+ * A drag this long, as a share of the screen, turns the leaf. The spine is at the edge of the screen, so
+ * unlike with both pages in view the leaf cannot be carried across it.
+ */
+const ENOUGH = 0.15;
+
+/**
+ * Taps and swipes for a screen that shows one page of the two. A press is held back until its direction
+ * is known: a swipe toward the facing page moves the view there, while a drag that would turn the leaf is
+ * handed on to the book, from where it began, so that the paper is still taken by hand.
+ */
+export class PageGestures {
+  #press: PointerEvent | undefined;
+  /** A leaf being dragged: where from, which way, and how far it got, px. */
+  #drag: { pointerId: number; from: number; direction: 1 | -1; furthest: number } | undefined;
+  #handingOn = false;
+
+  constructor(
+    private readonly canvas: HTMLElement,
+    private readonly handlers: PageGestureHandlers,
+  ) {
+    // Capturing on the window comes before any listener on the canvas.
+    window.addEventListener('pointerdown', this.#onDown, { capture: true });
+    window.addEventListener('pointermove', this.#onMove, { capture: true });
+    window.addEventListener('pointerup', this.#onUp, { capture: true });
+    window.addEventListener('pointercancel', () => (this.#press = this.#drag = undefined), {
+      capture: true,
+    });
+  }
+
+  readonly #onDown = (event: PointerEvent): void => {
+    if (this.#handingOn) return;
+    // A second finger makes it a pinch, which belongs to the camera.
+    if (this.#press) return this.#handOn();
+    if (event.target !== this.canvas || !event.isPrimary || event.button !== 0) return;
+    if (!this.handlers.claims(event.clientY)) return;
+    this.#press = event;
+    event.stopImmediatePropagation();
+  };
+
+  readonly #onMove = (event: PointerEvent): void => {
+    const drag = this.#drag;
+    if (drag?.pointerId === event.pointerId) {
+      drag.furthest = Math.max(drag.furthest, (drag.from - event.clientX) * drag.direction);
+    }
+    const press = this.#press;
+    if (!press || event.pointerId !== press.pointerId) return;
+    event.stopImmediatePropagation();
+    const dx = event.clientX - press.clientX;
+    if (Math.hypot(dx, event.clientY - press.clientY) < SLOP) return;
+    const direction = dx < 0 ? 1 : -1;
+    if (this.handlers.turnsLeaf(direction)) {
+      this.#drag = { pointerId: press.pointerId, from: press.clientX, direction, furthest: 0 };
+      this.#handOn();
+    } else {
+      this.#press = undefined;
+      this.handlers.advance(direction);
+    }
+  };
+
+  readonly #onUp = (event: PointerEvent): void => {
+    const drag = this.#drag;
+    if (drag?.pointerId === event.pointerId) {
+      this.#drag = undefined;
+      const distance = (drag.from - event.clientX) * drag.direction;
+      if (distance > innerWidth * ENOUGH && distance > drag.furthest * 0.7) {
+        // Once the book has let go of the leaf, and if it did not go over by itself.
+        setTimeout(
+          () => this.handlers.turnsLeaf(drag.direction) && this.handlers.advance(drag.direction),
+        );
+      }
+      return;
+    }
+    const press = this.#press;
+    if (!press || event.pointerId !== press.pointerId) return;
+    this.#press = undefined;
+    event.stopImmediatePropagation();
+    this.handlers.advance(press.clientX > innerWidth / 2 ? 1 : -1);
+  };
+
+  #handOn(): void {
+    const press = this.#press!;
+    this.#press = undefined;
+    this.#handingOn = true;
+    this.canvas.dispatchEvent(new PointerEvent('pointerdown', press));
+    this.#handingOn = false;
+  }
+}
