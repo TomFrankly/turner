@@ -1,0 +1,7 @@
+{
+  "id": "frankenstein",
+  "title": "Frankenstein",
+  "author": "Mary Shelley",
+  "book": "../books/frankenstein/book.json",
+  "pages": 252
+}

@@ -1,0 +1,7 @@
+{
+  "id": "alices-adventures-in-wonderland",
+  "title": "Alice’s Adventures in Wonderland",
+  "author": "Lewis Carroll",
+  "book": "../books/alices-adventures-in-wonderland/book.json",
+  "pages": 106
+}

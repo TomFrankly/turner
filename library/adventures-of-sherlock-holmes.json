@@ -1,0 +1,7 @@
+{
+  "id": "adventures-of-sherlock-holmes",
+  "title": "The Adventures of Sherlock Holmes",
+  "author": "Arthur Conan Doyle",
+  "book": "../books/adventures-of-sherlock-holmes/book.json",
+  "pages": 342
+}

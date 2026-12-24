@@ -6,11 +6,12 @@
       "author": "Jane Austen",
       "year": 1813,
       "language": "en",
-      "wordCount": 122000,
+      "pageCount": 448,
+      "wordCount": 126178,
       "category": "Fiction",
       "text": {
-        "kind": "gutenberg",
-        "id": "1342"
+        "kind": "manifest",
+        "url": "../library/pride-and-prejudice.json"
       },
       "url": "https://www.gutenberg.org/ebooks/1342"
     },
@@ -245,7 +246,7 @@
       "year": 1920,
       "language": "en",
       "pageCount": 362,
-      "wordCount": 101284,
+      "wordCount": 102064,
       "category": "Fiction",
       "text": {
         "kind": "manifest",
@@ -447,10 +448,6 @@
       "language": "en",
       "wordCount": 22000,
       "category": "Fiction",
-      "text": {
-        "kind": "gutenberg",
-        "id": "5200"
-      },
       "url": "https://www.gutenberg.org/ebooks/5200"
     },
     {
@@ -459,11 +456,12 @@
       "author": "Mary Shelley",
       "year": 1818,
       "language": "en",
-      "wordCount": 75000,
+      "pageCount": 252,
+      "wordCount": 75030,
       "category": "Gothic",
       "text": {
-        "kind": "gutenberg",
-        "id": "84"
+        "kind": "manifest",
+        "url": "../library/frankenstein.json"
       },
       "url": "https://www.gutenberg.org/ebooks/84"
     },
@@ -627,11 +625,12 @@
       "author": "H. G. Wells",
       "year": 1895,
       "language": "en",
-      "wordCount": 32000,
+      "pageCount": 116,
+      "wordCount": 32482,
       "category": "Science fiction",
       "text": {
-        "kind": "gutenberg",
-        "id": "35"
+        "kind": "manifest",
+        "url": "../library/time-machine.json"
       },
       "url": "https://www.gutenberg.org/ebooks/35"
     },
@@ -669,11 +668,12 @@
       "author": "Arthur Conan Doyle",
       "year": 1892,
       "language": "en",
-      "wordCount": 105000,
+      "pageCount": 342,
+      "wordCount": 104536,
       "category": "Mystery",
       "text": {
-        "kind": "gutenberg",
-        "id": "1661"
+        "kind": "manifest",
+        "url": "../library/adventures-of-sherlock-holmes.json"
       },
       "url": "https://www.gutenberg.org/ebooks/1661"
     },
@@ -711,11 +711,12 @@
       "author": "Lewis Carroll",
       "year": 1865,
       "language": "en",
-      "wordCount": 26500,
+      "pageCount": 106,
+      "wordCount": 26549,
       "category": "Children",
       "text": {
-        "kind": "gutenberg",
-        "id": "11"
+        "kind": "manifest",
+        "url": "../library/alices-adventures-in-wonderland.json"
       },
       "url": "https://www.gutenberg.org/ebooks/11"
     },
@@ -809,11 +810,12 @@
       "author": "William Shakespeare",
       "year": 1609,
       "language": "en",
-      "wordCount": 17500,
+      "pageCount": 166,
+      "wordCount": 17517,
       "category": "Poetry",
       "text": {
-        "kind": "gutenberg",
-        "id": "1041"
+        "kind": "manifest",
+        "url": "../library/shakespeares-sonnets.json"
       },
       "url": "https://www.gutenberg.org/ebooks/1041"
     },
@@ -832,16 +834,32 @@
       "url": "https://www.gutenberg.org/ebooks/1727"
     },
     {
+      "id": "importance-of-being-earnest",
+      "title": "The Importance of Being Earnest",
+      "author": "Oscar Wilde",
+      "year": 1895,
+      "language": "en",
+      "pageCount": 90,
+      "wordCount": 20636,
+      "category": "Drama",
+      "text": {
+        "kind": "manifest",
+        "url": "../library/importance-of-being-earnest.json"
+      },
+      "url": "https://www.gutenberg.org/ebooks/844"
+    },
+    {
       "id": "meditations",
       "title": "Meditations",
       "author": "Marcus Aurelius",
       "year": 180,
       "language": "en",
-      "wordCount": 47000,
+      "pageCount": 198,
+      "wordCount": 62707,
       "category": "Philosophy",
       "text": {
-        "kind": "gutenberg",
-        "id": "2680"
+        "kind": "manifest",
+        "url": "../library/meditations.json"
       },
       "url": "https://www.gutenberg.org/ebooks/2680"
     },

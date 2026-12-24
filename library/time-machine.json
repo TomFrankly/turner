@@ -1,0 +1,7 @@
+{
+  "id": "time-machine",
+  "title": "The Time Machine",
+  "author": "H. G. Wells",
+  "book": "../books/time-machine/book.json",
+  "pages": 116
+}

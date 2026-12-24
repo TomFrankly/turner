@@ -1,0 +1,7 @@
+{
+  "id": "meditations",
+  "title": "Meditations",
+  "author": "Marcus Aurelius",
+  "book": "../books/meditations/book.json",
+  "pages": 198
+}

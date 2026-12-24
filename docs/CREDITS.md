@@ -6,9 +6,20 @@ sit beside its assets: [cover](../packages/cover/CREDITS.md), [scene](../package
 
 ## Texts
 
-| File                                 | Work                                         | Source                                                             | Licence                            |
-| ------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------- |
-| `books/age-of-innocence/source.html` | Edith Wharton, _The Age of Innocence_ (1920) | [Project Gutenberg, no. 541](https://www.gutenberg.org/ebooks/541) | Public domain in the United States |
+| File                                                | Work                                                                                | Source                                                               | Licence                            |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------- |
+| `books/adventures-of-sherlock-holmes/source.html`   | Arthur Conan Doyle, _The Adventures of Sherlock Holmes_ (1892)                      | [Project Gutenberg, no. 1661](https://www.gutenberg.org/ebooks/1661) | Public domain in the United States |
+| `books/age-of-innocence/source.html`                | Edith Wharton, _The Age of Innocence_ (1920)                                        | [Project Gutenberg, no. 541](https://www.gutenberg.org/ebooks/541)   | Public domain in the United States |
+| `books/alices-adventures-in-wonderland/source.html` | Lewis Carroll, _Alice’s Adventures in Wonderland_ (1865)                            | [Project Gutenberg, no. 11](https://www.gutenberg.org/ebooks/11)     | Public domain in the United States |
+| `books/frankenstein/source.html`                    | Mary Shelley, _Frankenstein; or, The Modern Prometheus_ (1818)                      | [Project Gutenberg, no. 84](https://www.gutenberg.org/ebooks/84)     | Public domain in the United States |
+| `books/importance-of-being-earnest/source.html`     | Oscar Wilde, _The Importance of Being Earnest_ (1895)                               | [Project Gutenberg, no. 844](https://www.gutenberg.org/ebooks/844)   | Public domain in the United States |
+| `books/meditations/source.html`                     | Marcus Aurelius, _Meditations_ (c. 180), translated by Meric Casaubon (1634)        | [Project Gutenberg, no. 2680](https://www.gutenberg.org/ebooks/2680) | Public domain in the United States |
+| `books/pride-and-prejudice/source.html`             | Jane Austen, _Pride and Prejudice_ (1813), with George Saintsbury’s preface of 1894 | [Project Gutenberg, no. 1342](https://www.gutenberg.org/ebooks/1342) | Public domain in the United States |
+| `books/shakespeares-sonnets/source.html`            | William Shakespeare, _Shakespeare’s Sonnets_ (1609)                                 | [Project Gutenberg, no. 1041](https://www.gutenberg.org/ebooks/1041) | Public domain in the United States |
+| `books/time-machine/source.html`                    | H. G. Wells, _The Time Machine_ (1895)                                              | [Project Gutenberg, no. 35](https://www.gutenberg.org/ebooks/35)     | Public domain in the United States |
+
+Each `source.html` is the file as published there. The `book.json` made from it holds the work alone, without the site's
+licence, name or additions; the _Meditations_ leaves out the edition's notes and glossary as well.
 
 ## Paintings
 

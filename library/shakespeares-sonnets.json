@@ -1,0 +1,7 @@
+{
+  "id": "shakespeares-sonnets",
+  "title": "Shakespeare’s Sonnets",
+  "author": "William Shakespeare",
+  "book": "../books/shakespeares-sonnets/book.json",
+  "pages": 166
+}

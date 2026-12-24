@@ -1,0 +1,7 @@
+{
+  "id": "pride-and-prejudice",
+  "title": "Pride and Prejudice",
+  "author": "Jane Austen",
+  "book": "../books/pride-and-prejudice/book.json",
+  "pages": 448
+}
