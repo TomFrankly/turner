@@ -18,6 +18,9 @@ const MOST = 200;
 /** Share of the rush that is left once the block is down and only loose leaves follow. */
 const TRAILING = 0.14;
 
+/** A jump whose end was not heard, as when the sound was off for a moment, is over this long after landing, s. */
+const OVERDUE = 3;
+
 /** From 0, for two leaves, to 1 for a couple of hundred. */
 export const bulk = (leaves: number) =>
   Math.min(1, Math.log(Math.max(2, leaves) / 2) / Math.log(MOST / 2));
@@ -97,6 +100,7 @@ export class Rush {
   /** Call once a frame, with where the leaves are, from -1 to 1. */
   frame(clips: Clips<'book'> | undefined, side: number): void {
     const now = this.context.currentTime;
+    if (this.#jump && now - this.#jump.start > this.#jump.landing + OVERDUE) this.end();
     const jump = this.#jump;
     if (!jump) {
       this.#loudness = 0;
