@@ -13,14 +13,18 @@ export class Hints {
     this.#learned = new Set(readList(storageKey));
   }
 
-  /** Shows `text` after a pause, unless the reader has already shown they know `skill`. */
-  offer(skill: string, text: string, afterMs: number): void {
+  /**
+   * Shows `text` after a pause, unless the reader has already shown they know `skill`. With `forMs` it
+   * leaves by itself.
+   */
+  offer(skill: string, text: string, afterMs: number, forMs?: number): void {
     if (this.#learned.has(skill) || this.#current === skill) return;
     this.withdraw();
     this.#current = skill;
     this.#timer = window.setTimeout(() => {
       this.element.textContent = text;
       this.element.dataset.shown = '';
+      if (forMs) this.#timer = window.setTimeout(() => this.withdraw(), forMs);
     }, afterMs);
   }
 

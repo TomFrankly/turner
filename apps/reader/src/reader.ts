@@ -57,7 +57,8 @@ export class Reader {
       next: () => this.book.next(),
       previous: () => this.book.previous(),
       first: () => this.goToPage(0),
-      last: () => this.goToPage((this.#summary?.pageCount ?? 1) - 1),
+      // The last recto; its verso and the endpaper lie one turn further on.
+      last: () => this.goToPage(this.#pageCount - 2),
       leave: () => {
         if (this.#contents.open) this.#showContents(false);
         else this.book.close();
@@ -180,7 +181,9 @@ export class Reader {
       pageHeight: dimensions.pageHeight,
       thickness: dimensions.leafCount * dimensions.leafThickness + 2 * dimensions.boardThickness,
     });
-    this.#interaction = new BookInteraction(this.book, study.camera, canvas);
+    this.#interaction = new BookInteraction(this.book, study.camera, canvas, {
+      onActiveChange: (active) => active && this.#hints.withdraw(),
+    });
   }
 
   /** What moves is heard, and stirs the dust. */
@@ -213,7 +216,7 @@ export class Reader {
       this.#hints.learned('open');
     }
     if (phase === 'open') {
-      this.#hints.offer('turn', 'Drag a page to turn it', 900);
+      this.#hints.offer('turn', 'Drag a page to turn it', 900, 8000);
       this.#onSpread();
     }
     if (phase === 'closed') {
