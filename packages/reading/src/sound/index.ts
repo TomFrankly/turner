@@ -44,8 +44,8 @@ export class Sounds {
         phase,
         speed: velocity.length(),
         side: position.x / dimensions.pageWidth,
-        inward: position.x * velocity.x < 0,
         closing: state.phase === 'closing',
+        jumping: false,
       });
     };
     const onContact = ({ contact }: { contact: PageContact }) =>

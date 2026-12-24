@@ -85,20 +85,21 @@ From [Poly Haven](https://polyhaven.com), released under
 ## Sounds
 
 All from [Freesound](https://freesound.org), released under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), in `packages/reading/assets/sound/`. They are cut, filtered
-and levelled from Freesound's high-quality previews by `packages/reading/scripts/cut-sounds.ts`. The rustle of a page
-under the hand and the air of the room are synthesised.
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), in `packages/reading/assets/sound/`. They are cut, cleaned
+and levelled from Freesound's high-quality previews by `packages/reading/scripts/cut-sounds.ts`. The air of the room is
+synthesised.
 
-| File                                          | Source                                                                                                          | Author       |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------ |
-| `book.mp3`: page turns, two closings          | [Page turns and book close/open](https://freesound.org/people/exterminat/sounds/164806/)                        | exterminat   |
-| `book.mp3`: covers brushed, set down and shut | [book handling](https://freesound.org/people/launemax/sounds/250017/)                                           | launemax     |
-| `book.mp3`: a board set down on wood          | [Putting a Large Book Down](https://freesound.org/people/rylandbrooks/sounds/387929/)                           | rylandbrooks |
-| `clock.mp3`                                   | [small clock in room](https://freesound.org/people/Yuval/sounds/211192/)                                        | Yuval        |
-| `garden.mp3`                                  | [Ambience, garden, afternoon, summer, Foggy, Ordrup.wav](https://freesound.org/people/Matmorfus/sounds/204711/) | Matmorfus    |
-| `carriage.mp3`                                | [old horse drawn carriage drives past](https://freesound.org/people/Garuda1982/sounds/631829/)                  | Garuda1982   |
-| `hearth.mp3`                                  | [Fireplace burning](https://freesound.org/people/giddster/sounds/414482/)                                       | giddster     |
-| `embers.mp3`                                  | [Fire in the stove](https://freesound.org/people/mcmikai/sounds/532191/)                                        | mcmikai      |
+| File                                         | Source                                                                                                          | Author       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------ |
+| `book.mp3`: page turns, two closings         | [Page turns and book close/open](https://freesound.org/people/exterminat/sounds/164806/)                        | exterminat   |
+| `book.mp3`: moving pages                     | [Turning pages.wav](https://freesound.org/people/bdunis4/sounds/271459/)                                        | bdunis4      |
+| `book.mp3`: pages; covers brushed, set, shut | [book handling](https://freesound.org/people/launemax/sounds/250017/)                                           | launemax     |
+| `book.mp3`: a board set down on wood         | [Putting a Large Book Down](https://freesound.org/people/rylandbrooks/sounds/387929/)                           | rylandbrooks |
+| `clock.mp3`                                  | [small clock in room](https://freesound.org/people/Yuval/sounds/211192/)                                        | Yuval        |
+| `garden.mp3`                                 | [Ambience, garden, afternoon, summer, Foggy, Ordrup.wav](https://freesound.org/people/Matmorfus/sounds/204711/) | Matmorfus    |
+| `carriage.mp3`                               | [old horse drawn carriage drives past](https://freesound.org/people/Garuda1982/sounds/631829/)                  | Garuda1982   |
+| `hearth.mp3`                                 | [Fireplace burning](https://freesound.org/people/giddster/sounds/414482/)                                       | giddster     |
+| `embers.mp3`                                 | [Fire in the stove](https://freesound.org/people/mcmikai/sounds/532191/)                                        | mcmikai      |
 
 ## Libraries
 

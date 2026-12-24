@@ -75,4 +75,23 @@ export class Clips<S extends Sheet> {
     source.connect(to);
     source.start(at, offset!, seconds! + SPARE_TAIL);
   }
+
+  /** Sets a passage that goes round without a seam playing from anywhere in it, until it is stopped. */
+  goRound(
+    kind: keyof (typeof table)[S] & string,
+    to: AudioNode,
+    rate: number,
+  ): AudioBufferSourceNode {
+    const [offset, seconds] = this.#places[kind]![0]!;
+    const source = new AudioBufferSourceNode(this.context, {
+      buffer: this.buffer,
+      playbackRate: rate,
+      loop: true,
+      loopStart: offset!,
+      loopEnd: offset! + seconds!,
+    });
+    source.connect(to);
+    source.start(this.context.currentTime, offset! + Math.random() * seconds!);
+    return source;
+  }
 }

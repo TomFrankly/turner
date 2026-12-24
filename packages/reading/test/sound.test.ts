@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { bulk, swell } from '../src/sound/jump.ts';
 import { nextSoundMode, readSoundMode } from '../src/sound/mode.ts';
+import { crowded, rustling } from '../src/sound/paper.ts';
 import { detune, Shuffle, wander, type Excerpt } from '../src/sound/variety.ts';
 
 /** A repeatable stand-in for Math.random (mulberry32). */
@@ -77,5 +79,53 @@ describe('wander', () => {
       for (let s = Math.ceil(last.offset); s < last.offset + last.seconds; s++) heard.add(s);
     }
     expect(heard.size).toBeGreaterThanOrEqual(39);
+  });
+});
+
+describe('rustling', () => {
+  it('leaves a page eased over by hand all but silent, and grows with speed to a limit', () => {
+    expect(rustling(0)).toBe(0);
+    expect(rustling(8)).toBeLessThan(0.03);
+    expect(rustling(50)).toBeGreaterThan(0.3);
+    expect(rustling(1000)).toBe(1);
+  });
+});
+
+describe('crowded', () => {
+  it('lets a lone landing be heard whole and thins out a flurry', () => {
+    expect(crowded(0, 5)).toBe(1);
+    const heard: number[] = [];
+    let last = -5;
+    for (let now = 0; now < 1; now += 0.05) {
+      const share = crowded(heard.length, now - last);
+      if (share === 0) continue;
+      heard.push(share);
+      last = now;
+    }
+    expect(heard.length).toBeLessThanOrEqual(3);
+    expect(heard).toEqual([...heard].sort((a, b) => b - a));
+  });
+});
+
+describe('the rush of a jump', () => {
+  it('is bigger for more leaves, up to a limit', () => {
+    expect(bulk(1)).toBe(0);
+    expect(bulk(20)).toBeGreaterThan(bulk(5));
+    expect(bulk(1000)).toBe(1);
+  });
+
+  it('swells once and thins before the block lands', () => {
+    const course = Array.from({ length: 101 }, (_, i) => swell(i / 100));
+    const peak = course.indexOf(Math.max(...course));
+    expect(course[0]).toBe(0);
+    expect(peak).toBeGreaterThan(30);
+    expect(peak).toBeLessThan(60);
+    expect(course[100]).toBeLessThan(0.2);
+    for (let i = 1; i < peak; i++) expect(course[i]).toBeGreaterThanOrEqual(course[i - 1]!);
+  });
+
+  it('goes on from the loudness of the jump it replaces', () => {
+    expect(swell(0, 0.8)).toBeCloseTo(0.8);
+    expect(swell(0.5, 0.8)).toBe(swell(0.5));
   });
 });
