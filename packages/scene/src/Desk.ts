@@ -3,11 +3,11 @@ import {
   Mesh,
   MeshPhysicalMaterial,
   SRGBColorSpace,
-  Texture,
-  TextureLoader,
+  type Texture,
   type WebGLRenderer,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { loadTexture } from './images.ts';
 import { DESK } from './layout.ts';
 
 const COLOR_URL = new URL('../assets/desk-color.webp', import.meta.url).href;
@@ -44,10 +44,9 @@ export class Desk extends Mesh<RoundedBoxGeometry, MeshPhysicalMaterial> {
   }
 
   async load(renderer: WebGLRenderer): Promise<void> {
-    const loader = new TextureLoader();
     const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const load = async (url: string): Promise<Texture> => {
-      const texture = await loader.loadAsync(url);
+      const texture = await loadTexture(url);
       texture.anisotropy = anisotropy;
       renderer.initTexture(texture);
       return texture;

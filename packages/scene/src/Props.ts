@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { embeddedImages } from './images.ts';
 import { CANDLE } from './layout.ts';
 
 const PROPS_URL = new URL('../assets/props.glb', import.meta.url).href;
@@ -28,7 +29,7 @@ export class Props extends Group {
   }
 
   async load(): Promise<void> {
-    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).register(embeddedImages);
     const { scene } = await loader.loadAsync(PROPS_URL);
     const take = (name: string): Group => {
       const model = scene.getObjectByName(name);

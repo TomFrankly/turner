@@ -13,6 +13,12 @@ const TURN = 1.5;
  */
 export class StudyControls {
   enabled = true;
+  /**
+   * Whether the wheel zooms while there is no open book in view. Set to false for a scene among other
+   * content, which should scroll past it.
+   */
+  wheelAtDesk = true;
+  private readonly touchAction: string;
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private turning = false;
   private readonly abort = new AbortController();
@@ -21,6 +27,7 @@ export class StudyControls {
     private readonly rig: CameraRig,
     private readonly element: HTMLElement,
   ) {
+    this.touchAction = element.style.touchAction;
     element.style.touchAction = 'none';
     const options = { signal: this.abort.signal };
     element.addEventListener('pointerdown', this.onDown, options);
@@ -33,6 +40,7 @@ export class StudyControls {
 
   dispose(): void {
     this.abort.abort();
+    this.element.style.touchAction = this.touchAction;
   }
 
   private readonly onDown = (event: PointerEvent): void => {
@@ -74,8 +82,10 @@ export class StudyControls {
   };
 
   private readonly onWheel = (event: WheelEvent): void => {
-    if (!this.enabled) return;
+    if (this.rig.view === 'desk' && !this.wheelAtDesk) return;
+    // Even while a page is held, which is no time for the frame around to scroll away.
     event.preventDefault();
+    if (!this.enabled) return;
     // Lines and pages (Firefox, some mice) to approximate pixels.
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
     // A pinch on a trackpad arrives as a wheel event with ctrlKey and small deltas.
