@@ -19,15 +19,16 @@ npm install
 npm run dev
 ```
 
-| To             | Do this                                            |
-| -------------- | -------------------------------------------------- |
-| Open the book  | Click or drag the cover                            |
-| Turn a page    | Drag it, flick it, click it, or use the arrow keys |
-| Find a chapter | Press `C`, or move the pointer to the bottom edge  |
-| Look around    | Right-drag or Shift-drag; scroll to zoom           |
-| Close the book | Press `Esc`                                        |
+| To              | Do this                                            |
+| --------------- | -------------------------------------------------- |
+| Open the book   | Click or drag the cover                            |
+| Turn a page     | Drag it, flick it, click it, or use the arrow keys |
+| Find a chapter  | Press `C`, or move the pointer to the bottom edge  |
+| Change the type | Press `+`, `-` or `T`                              |
+| Look around     | Right-drag or Shift-drag; scroll to zoom           |
+| Close the book  | Press `Esc`                                        |
 
-`#page=37` in the address opens a printed page. `?quality=low`, `medium` or `high` sets the rendering quality.
+`#page=37` in the address opens a printed page. `?stage=air` reads in the air instead of at the desk. `?quality=low`, `medium` or `high` sets the rendering quality.
 
 ## How it works
 
@@ -44,6 +45,7 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 - **[book](packages/book)** is the three.js hardcover: boards, spine, page blocks, turning leaves.
 - **[scene](packages/scene)** is the desk, window light, dust and camera.
 - **[cover](packages/cover)** designs a dust jacket from a painting, or from a pattern when there is none.
+- **[reading](packages/reading)** is one book being read, at a desk or in the air, inside any three.js page.
 - **[reader](apps/reader)** joins them.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the interfaces, and [docs/ADDING_A_BOOK.md](docs/ADDING_A_BOOK.md)

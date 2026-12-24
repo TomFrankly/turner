@@ -7,18 +7,19 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
                           (meaning)        (glyphs on pages)                (paper, boards)
 ```
 
-| Package             | Responsibility                                                   | Depends on  |
-| ------------------- | ---------------------------------------------------------------- | ----------- |
-| `@turner/core`      | Shared types and units. No behaviour.                            | –           |
-| `@turner/prose`     | Runs of styled text: whitespace, quotation marks, dashes         | core        |
-| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core, prose |
-| `@turner/notes`     | Notion pages and Markdown → `Book`                               | core, prose |
-| `@turner/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core        |
-| `@turner/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core        |
-| `@turner/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core        |
-| `@turner/book`      | Three.js book: binding, page blocks, page textures, page turning | core, paper |
-| `@turner/scene`     | Desk, light, dust, camera, post-processing                       | core        |
-| `@turner/reader`    | The app: wires everything together                               | all         |
+| Package             | Responsibility                                                   | Depends on           |
+| ------------------- | ---------------------------------------------------------------- | -------------------- |
+| `@turner/core`      | Shared types and units. No behaviour.                            | –                    |
+| `@turner/prose`     | Runs of styled text: whitespace, quotation marks, dashes         | core                 |
+| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core, prose          |
+| `@turner/notes`     | Notion pages and Markdown → `Book`                               | core, prose          |
+| `@turner/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core                 |
+| `@turner/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core                 |
+| `@turner/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core                 |
+| `@turner/book`      | Three.js book: binding, page blocks, page textures, page turning | core, paper          |
+| `@turner/scene`     | Desk, light, dust, camera, post-processing                       | core                 |
+| `@turner/reading`   | One book being read on a desk or in the air, inside any host     | book, scene, typeset |
+| `@turner/reader`    | The app: one book on a desk, its controls and address            | all                  |
 
 `typeset` never imports three.js, and `book` never imports `typeset`; they meet at
 `PageRasterizer`. Units and axes are defined in `packages/core/src/physical.ts`.
@@ -90,9 +91,68 @@ class Study {                                   // the room, desk, lights and du
   disturbAir(position: THREE.Vector3, velocity: THREE.Vector3): void;
   setMood(mood: 'afternoon' | 'evening', options?: { immediate?: boolean }): void;
   setBookExtent(extent: { pageWidth: number; pageHeight: number; thickness: number }): void;
+  /** Takes the camera over from another one, and hands it back. */
+  arriveFrom(pose: CameraPose, seconds: number): void; leaveTo(pose: CameraPose, seconds: number): void;
   resize(): void; render(dt: number): void; dispose(): void;
 }
+// @turner/scene/rig is the camera and its controls without the room.
+
+// @turner/reading — three.js, inside a host
+class ReadingSession extends THREE.EventDispatcher {  // layout, phase, place, motion, hold, landed
+  constructor(options: {
+    host: { renderer; camera; element; anchor?; views? };
+    stage: 'desk' | 'air';
+    text: ReadingText;                          // a manifest, or { id, title, author, book: Book, … }
+    cover: JacketArt; coverFor?(size): Promise<JacketArt>;
+    type?: TypeChoices; layouts?: LayoutService; layout?: Layout;
+    startAt?(folios): number | undefined; onLink?(href: string): void;
+  });
+  readonly ready: Promise<LayoutSummary>;       // the closed book can be shown and moved before this
+  open(): void; close(): void; advance(direction: 1 | -1): void; goToPage(pageIndex: number): void;
+  setType(type: TypeChoices): Promise<void>;    // the same words stay in view
+  arriveFrom(pose: ClosedBookPose, options?: { camera?: CameraPose; open?: boolean }): Promise<boolean>;
+  leaveTo(pose: ClosedBookPose, options?: { camera?: CameraPose }): Promise<boolean>;
+  step(dt: number): boolean; readonly needsHost: boolean; render(): void;
+  resize(): void; dispose(): void;
+}
+// @turner/reading/sound is optional, and fetches nothing until `prepare` or `unlock`.
 ```
+
+## Reading inside a host
+
+The host owns the page, the canvas, the renderer and the clock. Every frame it does this:
+
+```ts
+if (session.step(dt)) {
+  if (session.needsHost) drawHost(dt); // to the canvas, not to a render target
+  session.render(); // lays the book over it in the air; does nothing at a desk
+}
+```
+
+**In the air** the host passes its own `renderer`, `camera` and `element`. The book has a scene and lights of
+its own, and floats over a dimmed, blurred copy of the host's picture. Once that copy has been made `needsHost`
+is false until the book leaves.
+
+**At a desk** the book joins the host's scene. `anchor` is where it lies, `camera` sees it and `views` directs that
+camera; a `Study` supplies all of them (`bookAnchor`, `camera`, the study itself). A host with a scene of its own,
+such as a shelf, gives `camera` to `arriveFrom` and `leaveTo` for the view to continue from its camera. Poses are in
+the world of the scene that the book is read in.
+
+A book from a shelf changes hands within one frame:
+
+1. Give the text a `binding`, `(leafCount) => bindingOf(book, leafCount)`, or it will not be the size it was.
+2. Create the session, call `arriveFrom` with the pose and size of the book on the shelf, and only then hide that one.
+3. To return it, await `leaveTo` with the same kind of pose. If that gives `true`, show the shelf's book and
+   `dispose` the session. It gives `false` when something else was asked of the session meanwhile.
+
+`ClosedBookPose.position` is the middle of the back cover; +x runs to the fore-edge, +y out of the front cover and
++z to the foot.
+
+Among other content, set `study.controls.wheelAtDesk = false`, so that the wheel scrolls past a closed book.
+
+Text is set in a worker, or on the page's own thread in slices of a few milliseconds where workers are blocked.
+WebAssembly is needed either way: `requireWebAssembly()` explains itself if it is blocked. Pass `text.loadImage` if
+the pictures in a text are not at plain URLs.
 
 ## Conventions
 
