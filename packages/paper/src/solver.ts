@@ -144,6 +144,8 @@ export class SheetSolver {
   /** Force that this rest shape puts on each column of a row. */
   private readonly loadX: Float64Array;
   private readonly loadY: Float64Array;
+  /** Spine and support heights for which the rest shape was last computed. */
+  private readonly profile = new Float64Array(22).fill(NaN);
   private readonly drapeX: Float64Array;
   private readonly drapeY: Float64Array;
 
@@ -311,8 +313,26 @@ export class SheetSolver {
     }
   }
 
+  private profileChanged(): boolean {
+    const { profile, spineX, spineY, width } = this;
+    let changed = profile[0] !== spineX || profile[1] !== spineY;
+    profile[0] = spineX;
+    profile[1] = spineY;
+    const probes = (profile.length - 2) / 2;
+    for (let k = 0; k < 2 * probes; k++) {
+      // Denser towards the gutter, where the stacks curve.
+      const t = ((k >> 1) + 1) / probes;
+      const h = this.ground(spineX + (k % 2 === 0 ? 1 : -1) * 0.95 * width * t * t, 0);
+      if (Math.abs(h - profile[k + 2]!) < 1e-4) continue; // False for the initial NaN.
+      profile[k + 2] = h;
+      changed = true;
+    }
+    return changed;
+  }
+
   /** Looks up again how the leaf would lie on either side; see `setTurned`. */
   learnSupport(): void {
+    if (!this.profileChanged()) return;
     const { columns, drapeX, drapeY } = this;
     for (let side = 0; side < 2; side++) {
       this.drape(side === 0 ? 1 : -1, 0, drapeX, drapeY);
@@ -447,7 +467,7 @@ export class SheetSolver {
     const { count, x, y, z, vx, vy, vz, nx, ny, nz, near, slopeX, slopeZ, w, material } = this;
     const { seenX, seenY, seenZ } = this;
     const drag = ((0.5 * 1.2e-3 * 1.6) / material.density) * material.airDrag;
-    const cushion = 0.16 / material.density;
+    const cushion = 0.28 / material.density;
     const e = 0.05;
     for (let i = 0; i < count; i++) {
       if (w[i] === 0) continue;
@@ -513,7 +533,13 @@ export class SheetSolver {
     v[b] = v[b]! - k * d;
   }
 
-  predict(): void {
+  /** One substep, up to the new positions; `updateVelocities` completes it. */
+  advance(): void {
+    this.predict();
+    this.solve();
+  }
+
+  private predict(): void {
     const { count, x, y, z, vx, vy, vz, px, py, pz, w } = this;
     const fall = GRAVITY * H;
     for (let i = 0; i < count; i++) {
@@ -528,7 +554,7 @@ export class SheetSolver {
     }
   }
 
-  solve(): void {
+  private solve(): void {
     this.anticipateTension();
     // External pushes come first, so that the stiff solves that follow spread them over the sheet.
     this.solveHand();

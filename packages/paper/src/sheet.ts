@@ -18,14 +18,22 @@ export const PAPER_100GSM: Readonly<PaperMaterial> = {
   airDrag: 1,
 };
 
-/** Longest frame that is simulated in full; anything longer is a hitch and is cut short, seconds. */
-const MAX_FRAME = 0.05;
+/**
+ * Longest frame simulated in full, seconds. After a longer one the paper falls behind the clock
+ * instead of catching up, so a slow frame costs at most twice a normal one and cannot snowball.
+ */
+export const MAX_FRAME = 1 / 30;
 /** How the fingertips follow the pointer: natural frequency (1/s; the lag is 2/ω) and top speed (cm/s). */
 const HAND_RESPONSE = 75;
 const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
 const TAUTNESS = 2.2;
+/** Turning speed below which a released page is urged on (whole turns per second), and how hard (cm/s²). */
+const TURN_RATE = 1.5;
+const URGE = 1700;
+/** A released page heads for where the hand would have been this much later, seconds. */
+const FLICK_REACH = 0.12;
 /** A sheet slower than this (cm/s) for this long (s) is at rest. */
 const REST_SPEED = 0.6;
 const REST_TIME = 0.15;
@@ -252,21 +260,26 @@ export class PaperSheet {
 
   /** Advances by `dt` seconds of any length; internally the time step is fixed. */
   step(dt: number): void {
-    if (this.resting && this.groundMoved()) this.wake();
-    if (this.resting) return;
-    this.solver.learnSupport();
+    if (!this.beginFrame()) return;
     this.accumulator += Math.min(Math.max(dt, 0), MAX_FRAME);
     while (this.accumulator >= TICK) {
       this.accumulator -= TICK;
       this.beginTick();
       for (let s = 0; s < SUBSTEPS; s++) {
-        this.solver.predict();
-        this.solver.solve();
+        this.solver.advance();
         this.solver.updateVelocities();
       }
       this.endTick();
     }
     this.writeOutput(this.accumulator / TICK);
+  }
+
+  /** @internal Returns whether there is anything to simulate. */
+  beginFrame(): boolean {
+    if (this.resting && this.groundMoved()) this.wake();
+    if (this.resting) return false;
+    this.solver.learnSupport();
+    return true;
   }
 
   /** @internal */
@@ -423,13 +436,18 @@ export class PaperSheet {
     solver.handZ += vz * TICK;
   }
 
-  /** A slight push about the spine, so that a page let go upright does not dither. */
+  /**
+   * Finishes the turn. Falling paper is left to gravity and air; only a page that hangs back, let go
+   * near upright or flicked with a little too little force, is urged along about the spine.
+   */
   private guideFall(): void {
     const { solver, columns } = this;
     const direction = this.heading === 'left' ? 1 : -1;
     const remaining = this.heading === 'left' ? 1 - this._progress : this._progress;
     if (remaining < 0.08) return;
-    const push = ((direction * 260 * Math.min(remaining * 2, 1)) / this.width) * TICK;
+    const lagging = Math.min(Math.max(1 - (direction * this.progressRate) / TURN_RATE, 0), 1);
+    const push = ((direction * URGE * lagging * Math.min(remaining * 3, 1)) / this.width) * TICK;
+    if (push === 0) return;
     for (let i = 0; i < solver.count; i++) {
       if (i % columns === 0) continue;
       solver.vx[i] = solver.vx[i]! - push * (solver.y[i]! - solver.spineY);
@@ -439,12 +457,18 @@ export class PaperSheet {
 
   private updateHeading(): void {
     if (this.turn.active) return;
-    const landing = this._progress + this.progressRate * 0.12;
-    // Once let go, changing its mind takes a clear move to the other side.
-    const margin = this.held ? 0 : 0.12;
-    if (this.heading === 'right' ? landing > 0.5 + margin : landing < 0.5 - margin) {
-      this.heading = this.heading === 'right' ? 'left' : 'right';
+    const { solver } = this;
+    let left: boolean;
+    if (this.held && this.holdU > 0.4) {
+      // The reader's intent: where the hand is, and where it is going.
+      left = solver.handX + this.handVelocity[0]! * FLICK_REACH < solver.spineX;
+    } else {
+      // Once let go, only a clear move to the other side changes its mind.
+      const margin = this.held ? 0 : 0.3;
+      const landing = this._progress + this.progressRate * 0.1;
+      left = this.heading === 'left' ? landing > 0.5 - margin : landing > 0.5 + margin;
     }
+    this.heading = left ? 'left' : 'right';
   }
 
   private measureProgress(): number {
