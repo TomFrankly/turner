@@ -32,6 +32,9 @@ export function patternLanguage(tag: string): string | undefined {
   return base in PATTERNS ? base : undefined;
 }
 
+/** Longer runs of letters are data, not words, and take the patterns ever longer to search. */
+const LONGEST_WORD = 100;
+
 const SHY = '\u00ad';
 
 /** Finds the places where a word may be divided (Liang's algorithm with TeX patterns). */
@@ -55,6 +58,7 @@ export class Hyphenator {
   points(word: string): readonly number[] {
     const { minBefore, minAfter, exceptions } = this.#style;
     if (!this.#hyphenate || word.length < Math.max(5, minBefore + minAfter)) return [];
+    if (word.length > LONGEST_WORD) return [];
     let points = this.#cache.get(word);
     if (!points) {
       const marked = this.#hyphenate(word, { hyphenChar: SHY, minWordLength: 5, exceptions });

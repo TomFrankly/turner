@@ -77,6 +77,8 @@ const PENULTIMATE_HYPHEN_DEMERITS = 60000;
 const REPEATED_WORD_DEMERITS = 2500;
 const SHORT_LAST_LINE_DEMERITS = 30000;
 const OVERFULL = 1e7;
+/** Settings this many lines longer or shorter than the best so far are given up. */
+const MAX_LINES_ASTRAY = 12;
 
 const fitnessClass = (ratio: number): number =>
   ratio < -0.5 ? 0 : ratio <= 0.5 ? 1 : ratio <= 1 ? 2 : 3;
@@ -192,7 +194,11 @@ function* attempt(
       const slackAllowed = 2 * FITNESS_DEMERITS + 2 * DOUBLE_HYPHEN_DEMERITS;
       if (n.demerits <= cheapest.get(n.line)! + slackAllowed) survivors.push(n);
     }
-    active = survivors;
+    // The range of line counts widens with the length of the text. Nobody wants the extremes, and
+    // carrying them would make the time taken grow with the square of the length.
+    let leader = survivors[0];
+    for (const n of survivors) if (n.demerits < leader!.demerits) leader = n;
+    active = survivors.filter((n) => Math.abs(n.line - leader!.line) <= MAX_LINES_ASTRAY);
     if (active.length === 0) return new Map();
   }
   return new Map();

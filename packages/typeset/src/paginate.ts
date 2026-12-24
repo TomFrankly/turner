@@ -82,7 +82,7 @@ interface State {
   previous: State | null;
   /** What was done to get here: the block's option, and where pages ended inside it. */
   option: number;
-  cuts: Cut[];
+  cuts: CutList;
 }
 
 interface Cut {
@@ -91,6 +91,26 @@ interface Cut {
   /** Depth of the page that follows. */
   depth: number;
 }
+
+/** A page break inside a block, or the place where the block begins. */
+interface Break {
+  /** Lines of the block set before it. */
+  placed: number;
+  /** Lines already on the page. */
+  used: number;
+  verso: boolean;
+  depth: number;
+  cost: number;
+  /** The breaks before this one inside the block, the latest first. */
+  cuts: CutList;
+}
+
+type CutList = (Cut & { before: CutList }) | null;
+
+/** Blocks deeper than this many pages are searched twice, to know what to pass over; see `cheapestBreaks`. */
+const DEEP = 2;
+/** Breaks considered between one pause and the next. */
+const STRIDE = 100;
 
 /** Runs in steps; see `Steps`. */
 export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<PlannedPage[]> {
@@ -107,7 +127,15 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
   for (const [depth, cost] of depths) {
     // An opening carries its folio at the foot and has no room for an extra line.
     if (firstDepth === undefined ? depth > full : depth !== firstDepth) continue;
-    keep(states, { used: 0, verso: startVerso, depth, cost, previous: null, option: 0, cuts: [] });
+    keep(states, {
+      used: 0,
+      verso: startVerso,
+      depth,
+      cost,
+      previous: null,
+      option: 0,
+      cuts: null,
+    });
   }
   if (states.size === 0) return yield* paginate(blocks, { ...options, firstDepth: undefined });
 
@@ -117,69 +145,134 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
     const held = firm ? FIRM_KEEP_COST : b > 0 && blocks[b - 1]!.keepWithNext ? KEEP_COST : 0;
     if (block.kind !== 'space') firm = block.keepWithNext === 'firm';
 
-    for (const origin of states.values()) {
+    if (block.kind === 'space') {
       yield;
-      block.options.forEach((choice, option) => {
-        const total = choice.lines;
-        const done = (s: Omit<State, 'previous' | 'option'>): void =>
-          keep(next, { ...s, previous: origin, option });
-
-        if (block.kind === 'space') {
-          const used = origin.used === 0 ? 0 : Math.min(origin.depth, origin.used + total);
+      for (const origin of states.values()) {
+        for (const [option, { lines }] of block.options.entries()) {
+          const used = origin.used === 0 ? 0 : Math.min(origin.depth, origin.used + lines);
           const lost = block.visibleSpace && (used === 0 || used === origin.depth);
-          done({ ...origin, used, cost: origin.cost + (lost ? LOST_SPACE_COST : 0), cuts: [] });
-          return;
+          const cost = origin.cost + (lost ? LOST_SPACE_COST : 0);
+          keep(next, { ...origin, used, cost, previous: origin, option, cuts: null });
         }
+      }
+      states = next;
+      continue;
+    }
 
-        const place = (
-          placed: number,
-          used: number,
-          verso: boolean,
-          depth: number,
-          cost: number,
-          cuts: Cut[],
-        ): void => {
-          const rest = total - placed;
-          const room = depth - used;
-          if (rest <= room || (block.whole && used === 0)) {
-            done({ used: Math.min(depth, used + rest), verso, depth, cost, cuts });
-            // Moving on early is only worth weighing before the block has begun.
-            if (placed > 0 || used === 0) return;
+    /** Every way to end the page on which the text stands at `from`, the likeliest first. */
+    const breaksAfter = (from: Break, option: number): Break[] => {
+      const { placed, used, verso, depth, cost, cuts } = from;
+      const rest = block.options[option]!.lines - placed;
+      const room = depth - used;
+      const found: Break[] = [];
+      const fits = block.whole
+        ? [0]
+        : placed === 0
+          ? [room, room - 1, room - 2, 0]
+          : [room, room - 1, room - 2];
+      for (const [i, fit] of fits.entries()) {
+        if (fit < 0 || fit >= rest || fits.indexOf(fit) < i) continue;
+        if (fit === 0 && (used === 0 || placed > 0)) continue;
+        const blank = fit === 0 ? (block.moveCost ?? SHORT_PAGE_COST) : SHORT_PAGE_COST;
+        let penalty = (room - fit) * blank;
+        const after = placed + fit;
+        if (after === 0) {
+          penalty += held;
+        } else {
+          if (placed === 0 && fit < block.minHead) penalty += STRANDED_LINE_COST;
+          if (rest - fit < block.minTail) penalty += STRANDED_LINE_COST;
+          if (block.endsInHyphen?.(option, after - 1)) {
+            penalty += verso ? HYPHEN_AT_SPREAD_COST : HYPHEN_AT_TURN_COST;
           }
-          const tried = new Set<number>();
-          const fits = block.whole
-            ? [0]
-            : placed === 0
-              ? [room, room - 1, room - 2, 0]
-              : [room, room - 1, room - 2];
-          for (const fit of fits) {
-            if (fit < 0 || fit >= rest || tried.has(fit)) continue;
-            if (fit === 0 && (used === 0 || placed > 0)) continue;
-            tried.add(fit);
-            const blank = fit === 0 ? (block.moveCost ?? SHORT_PAGE_COST) : SHORT_PAGE_COST;
-            let penalty = (room - fit) * blank;
-            const after = placed + fit;
-            if (after === 0) {
-              penalty += held;
-            } else {
-              if (placed === 0 && fit < block.minHead) penalty += STRANDED_LINE_COST;
-              if (rest - fit < block.minTail) penalty += STRANDED_LINE_COST;
-              if (block.endsInHyphen?.(option, after - 1)) {
-                penalty += verso ? HYPHEN_AT_SPREAD_COST : HYPHEN_AT_TURN_COST;
-              }
-            }
-            // A recto shares the depth of the verso it faces; a new spread may choose.
-            if (verso) {
-              place(after, 0, false, depth, cost + penalty, [...cuts, { after, depth }]);
-            } else {
-              for (const [d, extra] of depths) {
-                place(after, 0, true, d, cost + penalty + extra, [...cuts, { after, depth: d }]);
-              }
-            }
+        }
+        const turn = (depth: number, extra: number): void => {
+          found.push({
+            placed: after,
+            used: 0,
+            verso: !verso,
+            depth,
+            cost: cost + penalty + extra,
+            cuts: { after, depth, before: cuts },
+          });
+        };
+        // A recto shares the depth of the verso it faces; a new spread may choose.
+        if (verso) turn(depth, 0);
+        else for (const [d, extra] of depths) turn(d, extra);
+      }
+      return found;
+    };
+    // The rest of the block is set here. Moving on early is only worth weighing before it has begun.
+    const fitsHere = ({ placed, used, depth }: Break, option: number): boolean =>
+      block.options[option]!.lines - placed <= depth - used || (!!block.whole && used === 0);
+    const isSettled = (at: Break, option: number): boolean =>
+      fitsHere(at, option) && (at.placed > 0 || at.used === 0);
+    // What follows a break does not depend on what came before it, so only the cheapest way to each
+    // is pursued. Trying them all would take a time that grows exponentially with the pages filled.
+    const keyOf = ({ placed, depth, verso }: Break, option: number): number =>
+      ((placed * 8 + depth - full + 2) * 2 + (verso ? 1 : 0)) * block.options.length + option;
+    const start = ({ used, verso, depth, cost }: State, choice: { cost: number }): Break => ({
+      placed: 0,
+      used,
+      verso,
+      depth,
+      cost: cost + choice.cost,
+      cuts: null,
+    });
+
+    /**
+     * The least cost of each break, found from the head of the block to its foot. Knowing it, the search
+     * below visits each break twice at most, however deep the block is. It alone decides between equals.
+     */
+    const cheapest = new Map<number, number>();
+    if (block.options.some(({ lines }) => lines > DEEP * full)) {
+      for (const [option, choice] of block.options.entries()) {
+        const waiting: Map<number, Break>[] = [];
+        const consider = (from: Break): void => {
+          if (isSettled(from, option)) return;
+          for (const to of breaksAfter(from, option)) {
+            const key = keyOf(to, option);
+            if (to.cost >= (cheapest.get(key) ?? Infinity)) continue;
+            cheapest.set(key, to.cost);
+            (waiting[to.placed] ??= new Map()).set(key, to);
           }
         };
-        place(0, origin.used, origin.verso, origin.depth, origin.cost + choice.cost, []);
-      });
+        for (const origin of states.values()) {
+          yield;
+          consider(start(origin, choice));
+        }
+        for (let placed = 0; placed < waiting.length; placed++) {
+          if (!waiting[placed]) continue;
+          yield;
+          for (const from of waiting[placed]!.values()) consider(from);
+        }
+      }
+    }
+
+    const reached = new Map<number, number>();
+    let visits = 0;
+    for (const origin of states.values()) {
+      yield;
+      for (const [option, choice] of block.options.entries()) {
+        const { lines } = choice;
+        const pending = [start(origin, choice)];
+        for (let at = pending.pop(); at; at = pending.pop()) {
+          if (++visits % STRIDE === 0) yield;
+          if (at.placed > 0) {
+            const key = keyOf(at, option);
+            const best = reached.get(key);
+            // The first way there is followed whatever it costs: the order of `next` decides later ties.
+            if (best !== undefined && at.cost >= best) continue;
+            if (best !== undefined && at.cost > (cheapest.get(key) ?? Infinity)) continue;
+            reached.set(key, at.cost);
+          }
+          if (fitsHere(at, option)) {
+            const { verso, depth, cost, cuts } = at;
+            const used = Math.min(depth, at.used + lines - at.placed);
+            keep(next, { used, verso, depth, cost, previous: origin, option, cuts });
+          }
+          if (!isSettled(at, option)) pending.push(...breaksAfter(at, option).reverse());
+        }
+      }
     }
     states = next;
   }
@@ -217,7 +310,9 @@ function trace(blocks: FlowBlock[], end: State): PlannedPage[] {
       page.used += to - from;
       from = to;
     };
-    for (const cut of cuts) {
+    const inOrder: Cut[] = [];
+    for (let cut = cuts; cut; cut = cut.before) inOrder.unshift(cut);
+    for (const cut of inOrder) {
       put(cut.after);
       page = { depth: cut.depth, used: 0, placements: [] };
       pages.push(page);

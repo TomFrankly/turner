@@ -571,32 +571,32 @@ export class FlowBuilder {
           return shaper.fromInlines(row[c] ?? [], style);
         }),
       );
-    const widths = (cells: StyledRun[][][], split: boolean): number[] =>
-      Array.from({ length: columns }, (_, c) =>
-        Math.max(
-          0,
-          ...cells.map((row) =>
-            Math.max(
-              0,
-              ...splitAtBreaks(split ? splitWords(row[c]!) : row[c]!).map(
-                ({ runs }) => shaper.fragment(trimRuns(runs)).width,
-              ),
-            ),
-          ),
-        ),
-      );
+    /** Of the widest text in each column: a whole line, or with `split` a single word. */
+    function* widths(cells: StyledRun[][][], split: boolean): Steps<number[]> {
+      const widest = Array.from({ length: columns }, () => 0);
+      let measured = 0;
+      for (const row of cells) {
+        for (const [c, runs] of row.entries()) {
+          for (const piece of splitAtBreaks(split ? splitWords(runs) : runs)) {
+            if (++measured % 20 === 0) yield;
+            widest[c] = Math.max(widest[c]!, shaper.fragment(trimRuns(piece.runs)).width);
+          }
+        }
+      }
+      return widest;
+    }
     const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0);
 
     let size = column.size * 0.94;
     let cells = runsAt(size);
-    let least = widths(cells, true);
+    let least = yield* widths(cells, true);
     while (sum(least) > available && size > 0.72 * column.size) {
       yield;
       size *= 0.94;
       cells = runsAt(size);
-      least = widths(cells, true);
+      least = yield* widths(cells, true);
     }
-    const natural = widths(cells, false);
+    const natural = yield* widths(cells, false);
     let set: number[];
     if (sum(natural) <= available) set = natural;
     else if (sum(least) <= available) {
