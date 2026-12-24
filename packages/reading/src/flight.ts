@@ -18,6 +18,8 @@ export interface FlightOptions {
   lands: boolean;
   /** The reader's eye, toward which the book is drawn as it leaves its shelf. */
   eye: Vector3;
+  /** How present a book is that is sent away again before it has quite come. Default 1. */
+  presence?: number;
 }
 
 /**
@@ -32,6 +34,7 @@ export class Flight {
   readonly #leaving: boolean;
   readonly #lands: boolean;
   readonly #eye: Vector3;
+  readonly #from: number;
   #time = 0;
 
   constructor(away: ClosedBookPose, stage: ClosedBookPose, options: FlightOptions) {
@@ -40,6 +43,7 @@ export class Flight {
     this.#leaving = options.direction === 'leave';
     this.#lands = options.lands;
     this.#eye = options.eye;
+    this.#from = options.presence ?? 1;
     const distance = away.position.distanceTo(stage.position);
     this.seconds = MathUtils.clamp(0.7 + 0.07 * Math.sqrt(distance), 0.8, 1.9);
   }
@@ -53,8 +57,13 @@ export class Flight {
     return this.#time >= this.duration;
   }
 
-  /** How much of the way to the stage has been covered: 0 away, 1 there. */
+  /** How far the stage is given over to the book, from 0 to 1. */
   get presence(): number {
+    return this.#from * this.distance;
+  }
+
+  /** Share of this flight that lies between the book and its place away: 0 there, 1 at the other end. */
+  get distance(): number {
     return this.#leaving ? 1 - this.#progress : this.#progress;
   }
 

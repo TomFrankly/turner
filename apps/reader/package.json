@@ -14,6 +14,7 @@
     "@turner/book": "0.1.0",
     "@turner/core": "0.1.0",
     "@turner/cover": "0.1.0",
+    "@turner/experience": "0.1.0",
     "@turner/reading": "0.1.0",
     "@turner/scene": "0.1.0",
     "three": "^0.187.0"

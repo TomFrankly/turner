@@ -1,7 +1,14 @@
 import { Box3, Euler, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Flight } from '../src/flight.ts';
-import { type ClosedBookPose, newPose, placeClosed, poseOf, transformPose } from '../src/pose.ts';
+import {
+  type ClosedBookPose,
+  newPose,
+  placeClosed,
+  poseOf,
+  transformPose,
+  turnPose,
+} from '../src/pose.ts';
 
 const book = () => ({
   closedBounds: new Box3(new Vector3(-7.6, 0.03, -11), new Vector3(7.1, 2.9, 11)),
@@ -97,5 +104,35 @@ describe('Flight', () => {
         }
       }
     }
+  });
+});
+
+describe('a book sent back before it has come', () => {
+  it('gives the stage back from where it was, not from the full', () => {
+    const flight = new Flight(onShelf(), poseOf(book(), false, newPose()), {
+      direction: 'leave',
+      lands: false,
+      eye: new Vector3(10, 60, 90),
+      presence: 0.3,
+    });
+    expect(flight.presence).toBeCloseTo(0.3);
+    expect(flight.distance).toBe(1);
+    flight.finish();
+    expect(flight.presence).toBe(0);
+    expect(flight.distance).toBe(0);
+  });
+});
+
+describe('turning a book over', () => {
+  it('leaves it in the same space, back cover up', () => {
+    const pose = onShelf();
+    const middle = ({ position, quaternion, size }: ClosedBookPose) =>
+      new Vector3(0, size.thickness / 2, 0).applyQuaternion(quaternion).add(position);
+    const before = middle(pose);
+    const up = new Vector3(0, 1, 0).applyQuaternion(pose.quaternion);
+    turnPose(pose, Math.PI);
+    expect(middle(pose).distanceTo(before)).toBeLessThan(1e-9);
+    expect(new Vector3(0, 1, 0).applyQuaternion(pose.quaternion).dot(up)).toBeCloseTo(-1);
+    close(turnPose(pose, -Math.PI), onShelf());
   });
 });

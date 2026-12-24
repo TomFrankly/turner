@@ -7,8 +7,11 @@ export interface ReadingText {
   id: string;
   title: string;
   author: string;
-  /** The text itself, or the URL of its JSON. */
-  book: Book | string;
+  /**
+   * The text itself, the URL of its JSON, or a function that fetches it, which may be called more than once.
+   * A book without a text can be looked at from both sides, but not opened.
+   */
+  book?: Book | string | (() => Promise<Book | string>);
   /** Fetches the pictures in the text, where their `src` is not simply a URL. */
   loadImage?: ImageLoader;
   /** Overrides for the typesetter's defaults. */
@@ -33,8 +36,8 @@ export interface ReadingText {
  */
 export interface BookManifest extends ReadingText {
   book: string;
-  /** The jacket specification, as JSON. */
-  cover: string;
+  /** The jacket specification, as JSON. Without one a cover is designed. */
+  cover?: string;
   layout?: string;
 }
 
@@ -49,7 +52,7 @@ export async function loadManifest(url: string | URL): Promise<BookManifest | un
   return {
     ...manifest,
     book: absolute(manifest.book),
-    cover: absolute(manifest.cover),
+    ...(manifest.cover ? { cover: absolute(manifest.cover) } : {}),
     ...(manifest.layout ? { layout: absolute(manifest.layout) } : {}),
   };
 }

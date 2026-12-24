@@ -1,5 +1,7 @@
+import '@turner/experience/style.css';
 import './style.css';
-import { composeJacket, loadJacketSpec } from '@turner/cover';
+import { chooseQuality, Frontispiece } from '@turner/experience/reading';
+import { composeCover, composeJacket, loadJacketSpec } from '@turner/cover';
 import {
   bookDimensions,
   jacketSize,
@@ -9,13 +11,12 @@ import {
   requireWebAssembly,
   type JacketSize,
 } from '@turner/reading';
-import { Study } from '@turner/scene';
+import { type Quality, Study } from '@turner/scene';
 import { BookNotFoundError, findBook } from './manifest.ts';
 import { Reader } from './reader.ts';
-import { Frontispiece } from './ui/frontispiece.ts';
 
-const canvas = document.querySelector<HTMLCanvasElement>('#world')!;
-const root = document.querySelector<HTMLElement>('#interface')!;
+const root = document.querySelector('main')!;
+const canvas = root.querySelector('canvas')!;
 const frontispiece = new Frontispiece();
 root.append(frontispiece.element);
 
@@ -61,14 +62,19 @@ async function begin(): Promise<void> {
   const layouts = new LayoutService();
   const type = readTypeChoices();
   const layout = openText(layouts, manifest, type);
-  const spec = await loadJacketSpec(manifest.cover);
+  const spec = manifest.cover && (await loadJacketSpec(manifest.cover));
   const coverFor = (size: JacketSize) =>
-    composeJacket({ ...spec, size: { ...size, ...spec.size, spine: size.spine } });
+    spec
+      ? composeJacket({ ...spec, size: { ...size, ...spec.size, spine: size.spine } })
+      : composeCover(
+          { id: manifest.id, title: manifest.title, author: manifest.author },
+          { size: { width: size.width, height: size.height, thickness: size.spine } },
+        );
   // Begins fetching before the study claims the main thread.
   const jacket = coverFor(jacketSize(bookDimensions(manifest)));
   jacket.catch(() => {});
   watchForContextLoss();
-  const study = new Study({ canvas, quality: chooseQuality() });
+  const study = new Study({ canvas, quality: askedQuality() ?? chooseQuality() });
   frontispiece.progress(0.45);
 
   const [cover] = await Promise.all([jacket, study.ready]);
@@ -98,11 +104,9 @@ async function begin(): Promise<void> {
   await reader.session.ready;
 }
 
-/** A starting point; the study lowers its resolution by itself where this is still too much. */
-function chooseQuality(): 'low' | 'medium' | 'high' {
+function askedQuality(): Quality | undefined {
   const asked = new URLSearchParams(location.search).get('quality');
-  if (asked === 'low' || asked === 'medium' || asked === 'high') return asked;
-  return matchMedia('(pointer: coarse)').matches ? 'low' : 'medium';
+  return (['low', 'medium', 'high'] as const).find((quality) => quality === asked);
 }
 
 /**

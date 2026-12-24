@@ -1,4 +1,4 @@
-import type { LinkItem, PageRasterizer } from '@turner/core';
+import type { Book, LinkItem, PageRasterizer } from '@turner/core';
 import type { ImageLoader } from '@turner/typeset';
 import type { LayoutSummary } from './folios.ts';
 import {
@@ -11,6 +11,11 @@ import {
   type PictureReply,
   type PictureRequest,
 } from './protocol.ts';
+
+/** The text may still be on its way. */
+export interface LayoutRequest extends Omit<OpenRequest, 'picturesFromPage' | 'book'> {
+  book: Book | string | Promise<Book | string>;
+}
 
 export type LayoutThread = 'auto' | 'worker' | 'main';
 
@@ -71,25 +76,35 @@ export class LayoutService {
   }
 
   /** `loadImage` fetches pictures where their `src` is not simply a URL that can be read from here. */
-  open(request: Omit<OpenRequest, 'picturesFromPage'>, loadImage?: ImageLoader): Layout {
+  open(request: LayoutRequest, loadImage?: ImageLoader): Layout {
     const id = ++this.#lastLayout;
+    let closed = false;
     if (loadImage) this.#loaders.set(id, loadImage);
     const picturesFromPage = loadImage !== undefined;
-    const ready = this.#calls.then((calls) => calls.open(id, { ...request, picturesFromPage }));
+    const opened = Promise.all([this.#calls, request.book]).then(([calls, book]) => {
+      if (closed) throw new DOMException('This layout has been closed.', 'AbortError');
+      const summary = calls.open(id, { ...request, book, picturesFromPage });
+      summary.catch(() => {});
+      return { calls, summary };
+    });
+    const ready = opened.then(({ summary }) => summary);
     ready.catch(() => {}); // The caller may not be listening yet.
+    // `ready` tells of a text that never came; its pages have nothing to add, and stay blank.
+    const drawn = opened.catch(() => new Promise<never>(() => {}));
     return {
       ready,
       rasterizer: (pageCount, aspect) => ({
         pageCount,
         aspect,
         rasterize: async (pageIndex, widthPx) =>
-          (await this.#calls).rasterize(id, pageIndex, widthPx),
+          (await drawn).calls.rasterize(id, pageIndex, widthPx),
       }),
-      read: async (pageIndices) => (await this.#calls).read(id, pageIndices),
-      links: async (pageIndices) => (await this.#calls).links(id, pageIndices),
+      read: async (pageIndices) => (await opened).calls.read(id, pageIndices),
+      links: async (pageIndices) => (await opened).calls.links(id, pageIndices),
       close: () => {
+        closed = true;
         this.#loaders.delete(id);
-        this.#calls.then((calls) => calls.close(id)).catch(() => {});
+        opened.then(({ calls }) => calls.close(id)).catch(() => {});
       },
     };
   }

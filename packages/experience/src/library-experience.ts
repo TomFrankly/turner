@@ -1,0 +1,580 @@
+import type { Book, CoverArt, ShelfBook } from '@turner/core';
+import { composeCover } from '@turner/cover';
+import { arrange, type ArrangeOptions, bindingOf, estimatePageCount } from '@turner/library';
+import {
+  type JacketSize,
+  LayoutService,
+  memory,
+  type ReadingSession,
+  type ReadingText,
+  readTypeChoices,
+} from '@turner/reading';
+import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
+import type { Mood, Quality } from '@turner/scene';
+import type { ArtworkSource, ShelfSceneOptions } from '@turner/shelf';
+import { EventDispatcher, Vector3 } from 'three';
+import {
+  changeShelf,
+  findBooks,
+  readShelfChoices,
+  type ShelfChoices,
+  type ShelfOption,
+} from './arrangement.ts';
+import { LibraryStage } from './library-stage.ts';
+import { chooseQuality } from './quality.ts';
+import { ReadingInterface } from './reading-interface.ts';
+import { BookNote } from './ui/book-note.ts';
+import { element } from './ui/dom.ts';
+import { Frontispiece } from './ui/frontispiece.ts';
+import { Hints } from './ui/hints.ts';
+import { ShelfInterface } from './ui/shelf-interface.ts';
+import { type StartAt, Visit } from './visit.ts';
+
+/** Longest step given to the simulation, s. Slower frames than this play in slow motion. */
+const MAX_STEP = 0.1;
+/** The type is usually set before the book has arrived. If not, the reader is told, ms. */
+const PATIENCE = 2500;
+const projected = new Vector3();
+/** Travel in pixels that turns a click into a drag. */
+const DRAG = 6;
+
+export interface LibraryExperienceOptions {
+  books: readonly ShelfBook[];
+  /** Fetches the words of a book, or finds the URL of their JSON. Rejects with a message for the reader. */
+  loadText(book: ShelfBook): Promise<Book | string>;
+  /** Whether `loadText` can be expected to work. By default, whether the book has a `text`. */
+  canRead?(book: ShelfBook): boolean;
+  /** Fetches a picture in a book, where its `src` is not simply a URL. */
+  loadImage?(book: ShelfBook, src: string): Promise<Blob | ImageBitmap>;
+  /** Finished covers, for books that have them. The others are designed here. */
+  artwork?: ArtworkSource;
+  /** Shows the page that a book has elsewhere. By default its `url` is an ordinary link. */
+  openPage?(book: ShelfBook): void;
+  /** Follows a link in a text. By default it opens in another tab. */
+  openLink?(href: string): void;
+  /** `room` is a panelled library; `plain` a bookcase against a bare wall, with little to download. */
+  setting?: ShelfSceneOptions['setting'];
+  /** How the shelves are until the reader chooses otherwise. */
+  arrangement?: ArrangeOptions;
+  mood?: Mood;
+  quality?: Quality;
+  /** Whose keys are listened to while reading. By default those pressed inside `host`. */
+  keys?: EventTarget;
+  /** Written on the page seen while the shelves are being filled. */
+  title?: string;
+}
+
+export interface LibraryEvents {
+  /** A book has been taken from the shelf. */
+  take: { book: ShelfBook };
+  /** Another page is being read, or with null none, as the book is shut. */
+  place: { book: ShelfBook; page: number | null; session: ReadingSession };
+  /** A book has been put back, and none is in hand. */
+  return: { book: ShelfBook };
+}
+
+/** A library that can be read in: shelves, and the book that has been taken from them, in one element. */
+export class LibraryExperience extends EventDispatcher<LibraryEvents> {
+  /** Resolves once the shelves are filled and drawn; rejects where they cannot be. */
+  readonly ready: Promise<void>;
+
+  readonly #host: HTMLElement;
+  readonly #options: LibraryExperienceOptions;
+  readonly #canvas = element('canvas', { 'aria-label': 'Bookshelves', role: 'img' });
+  readonly #frontispiece: Frontispiece;
+  readonly #hints = new Hints('turner:learned');
+  readonly #note = new BookNote(() => this.putBack());
+  readonly #abort = new AbortController();
+  readonly #sounds: Sounds;
+  #stage: LibraryStage | undefined;
+  #shelves: ShelfInterface | undefined;
+  #layouts: LayoutService | undefined;
+  #reading: ReadingInterface | undefined;
+  #visit: Visit | undefined;
+  /** To be taken when the book in hand has gone back. */
+  #next: { id: string; startAt?: StartAt } | undefined;
+  #books: readonly ShelfBook[];
+  /** Changes that wait until no book is in hand. */
+  #overdue = false;
+  #choices: ShelfChoices;
+  #type = readTypeChoices();
+  #mood: Mood;
+  #anchor: Vector3 | undefined;
+  #returnFocus: HTMLElement | null = null;
+  #waiting: ReturnType<typeof setTimeout> | undefined;
+  #frame = 0;
+  #lastFrame = 0;
+
+  /** @param host is filled, and must have a size of its own */
+  constructor(host: HTMLElement, options: LibraryExperienceOptions) {
+    super();
+    this.#host = host;
+    this.#options = options;
+    this.#books = options.books;
+    const { sort = 'author', group = 'none', display = 'spine' } = options.arrangement ?? {};
+    this.#choices = readShelfChoices(memory.recall('shelves'), { sort, group, display });
+    this.#mood = options.mood ?? (memory.recall('mood') === 'evening' ? 'evening' : 'afternoon');
+    this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
+    this.#frontispiece = new Frontispiece(options.title, options.title && '');
+    host.classList.add('turner');
+    host.append(this.#canvas, this.#frontispiece.element);
+    this.ready = this.#begin();
+    this.ready.catch(() => {});
+  }
+
+  /** The book in hand. */
+  get book(): ShelfBook | undefined {
+    return this.#visit?.book;
+  }
+
+  /** The session of the book in hand, from when it has left the shelf. */
+  get session(): ReadingSession | undefined {
+    return this.#visit?.session;
+  }
+
+  /** What is drawn and stored, for tuning and for finding leaks. */
+  get statistics() {
+    if (!this.#stage) return undefined;
+    const { memory, programs } = this.#stage.renderer.info;
+    return { ...memory, programs: programs?.length ?? 0, ...this.#stage.shelf.statistics };
+  }
+
+  /** Shows other books, or the same with other details. A book keeps its `id`. */
+  setBooks(books: readonly ShelfBook[]): void {
+    this.#books = books;
+    this.#rearrange();
+  }
+
+  setMood(mood: Mood): void {
+    this.#mood = mood;
+    this.#stage?.shelf.setMood(mood);
+    this.#shelves?.setMood(mood);
+    this.#sounds.setMood(mood);
+  }
+
+  /**
+   * Takes a book from the shelf and opens it, or shows its covers if there is nothing in it to read. A book
+   * already in hand is put back first. False if there is no such book.
+   *
+   * @param startAt a page to open at, as for a `ReadingSession`; by default where the reader left off
+   */
+  open(id: string, startAt?: StartAt): boolean {
+    const stage = this.#stage;
+    const book = stage?.shelf.book(id);
+    if (!stage || !book) return false;
+    if (this.#visit) {
+      if (this.#visit.book.id === id && !this.#visit.leaving) return true;
+      this.#next = { id, ...(startAt && { startAt }) };
+      this.#leave();
+      return true;
+    }
+    this.#take(stage, book, startAt);
+    return true;
+  }
+
+  /** Shuts the book in hand and returns it to its place. */
+  putBack(): void {
+    this.#next = undefined;
+    this.#leave();
+  }
+
+  /** Advances everything by `dt` seconds and draws it. Called by itself while the page can be seen. */
+  step(dt: number): void {
+    const stage = this.#stage;
+    if (!stage) return;
+    const visit = this.#visit;
+    if (!visit || visit.needsShelf) {
+      if (stage.adapt()) visit?.session?.resize();
+      stage.step(dt);
+    }
+    if (visit && !visit.step(dt)) return;
+    // A step may have ended the visit, or begun the reading.
+    const session = this.#visit?.session;
+    if (!session || session.needsHost) stage.render(dt, session !== undefined);
+    if (session) {
+      session.render();
+      stage.invalidate();
+    }
+    this.#reading?.frame();
+    this.#placeCaption(stage);
+  }
+
+  dispose(): void {
+    this.#pause();
+    this.#abort.abort();
+    clearTimeout(this.#waiting);
+    this.#hints.withdraw();
+    this.#reading?.dispose();
+    this.#visit?.dispose();
+    this.#visit = undefined;
+    this.#layouts?.dispose();
+    this.#sounds.suspend();
+    this.#shelves?.dispose();
+    this.#stage?.dispose();
+    this.#stage = undefined;
+    for (const part of [this.#canvas, this.#frontispiece, this.#hints, this.#note])
+      ('element' in part ? part.element : part).remove();
+    this.#host.classList.remove('turner');
+    this.#host.removeAttribute('data-reading');
+  }
+
+  async #begin(): Promise<void> {
+    const frontispiece = this.#frontispiece;
+    try {
+      if (!document.createElement('canvas').getContext('webgl2')) {
+        throw new Error(
+          'The library is drawn by your graphics hardware through WebGL 2, and this browser is not offering it. ' +
+            'Turning on hardware acceleration in the browser’s settings usually helps.',
+        );
+      }
+      frontispiece.progress(0.2);
+      const { setting, artwork, quality = chooseQuality() } = this.#options;
+      const stage = new LibraryStage({
+        canvas: this.#canvas,
+        books: this.#books,
+        arrangement: this.#arrangement(),
+        mood: this.#mood,
+        quality,
+        ...(setting && { setting }),
+        ...(artwork && { artwork }),
+        onSelect: (id) => this.open(id),
+      });
+      this.#stage = stage;
+      this.#furnish(stage);
+      this.#listen(stage);
+      this.#resume();
+      frontispiece.progress(0.6);
+      await stage.shelf.ready;
+      if (this.#abort.signal.aborted) return;
+      frontispiece.dismiss();
+      const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+      if (this.#books.length) this.#hints.offer('take', `${press} a book to take it down`, 1800);
+    } catch (error) {
+      console.error(error);
+      frontispiece.explain(
+        'The library could not be opened',
+        error instanceof Error ? error.message : String(error),
+      );
+      throw error;
+    }
+  }
+
+  #furnish(stage: LibraryStage): void {
+    const consider = (book: ShelfBook | null) => {
+      if (this.#visit) return;
+      if (book) stage.browser.show(book.id);
+      stage.shelf.hover(book?.id ?? null);
+    };
+    const shelves = new ShelfInterface(this.#host, {
+      canRead: (book) => this.#canRead(book),
+      search: (query) => findBooks(this.#books, query, 6),
+      consider,
+      choose: (book) => this.open(book.id),
+      arrange: (option, by) => this.#arrange(option, by),
+      light: () => {
+        this.setMood(this.#mood === 'afternoon' ? 'evening' : 'afternoon');
+        memory.keep('mood', this.#mood);
+      },
+      sound: () => {
+        this.#sounds.mode = nextSoundMode(this.#sounds.mode);
+        memory.keep('sound', this.#sounds.mode);
+        shelves.setSound(this.#sounds.mode);
+      },
+    });
+    this.#shelves = shelves;
+    shelves.setChoices(this.#choices);
+    shelves.setMood(this.#mood);
+    shelves.setSound(this.#sounds.mode);
+    shelves.setBooks(this.#standing(stage));
+    this.#host.append(this.#hints.element, this.#note.element);
+    stage.shelf.addEventListener('hover', ({ book, anchor }) => {
+      shelves.setCaption(book);
+      this.#anchor = book ? anchor.clone() : undefined;
+    });
+  }
+
+  #listen(stage: LibraryStage): void {
+    const options = { signal: this.#abort.signal };
+    const canvas = this.#canvas;
+    const observer = new ResizeObserver(() => {
+      stage.resize();
+      this.session?.resize();
+    });
+    observer.observe(canvas);
+    options.signal.addEventListener('abort', () => observer.disconnect());
+
+    for (const gesture of ['pointerup', 'keydown'] as const)
+      this.#host.addEventListener(gesture, () => this.#sounds.unlock(), {
+        capture: true,
+        ...options,
+      });
+
+    // A click that took the book is not also a click beside it.
+    let press: { visit: Visit | undefined; x: number; y: number } | undefined;
+    canvas.addEventListener(
+      'pointerdown',
+      ({ clientX: x, clientY: y }) => {
+        press = { visit: this.#visit, x, y };
+        this.#shelves?.showPanel(false);
+      },
+      options,
+    );
+    canvas.addEventListener(
+      'click',
+      ({ clientX: x, clientY: y }) => {
+        const visit = this.#visit;
+        if (!visit || visit.leaving || press?.visit !== visit) return;
+        if (Math.hypot(x - press.x, y - press.y) < DRAG) this.#clicked(visit, x, y);
+      },
+      options,
+    );
+    (this.#options.keys ?? this.#host).addEventListener(
+      'keydown',
+      (event) => this.#onKey(event as KeyboardEvent),
+      options,
+    );
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this.#pause();
+          this.#sounds.suspend();
+        } else {
+          this.#resume();
+          if (navigator.userActivation?.hasBeenActive) this.#sounds.unlock();
+        }
+      },
+      options,
+    );
+    // Everything on the graphics card is gone, and what is on screen can be built again only from the start.
+    canvas.addEventListener(
+      'webglcontextlost',
+      (event) => {
+        event.preventDefault();
+        this.#pause();
+        this.#frontispiece.explain(
+          'One moment',
+          'The graphics hardware was called away. Your place in the book has been kept.',
+          { label: 'Open the library again', run: () => location.reload() },
+        );
+      },
+      options,
+    );
+  }
+
+  /** On the canvas, with a book in hand that has not been opened. */
+  #clicked(visit: Visit, x: number, y: number): void {
+    const { session } = visit;
+    if (!session || session.travelling || session.book.state.phase !== 'closed') return;
+    if (!session.hits(x, y)) this.putBack();
+    else if (session.sealed) session.turnOver();
+  }
+
+  #onKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { key } = event;
+    const visit = this.#visit;
+    if (visit && !visit.leaving) {
+      // An open book has keys of its own; see `ReadingInterface`.
+      if (this.#reading) return;
+      if (key === 'Escape') this.putBack();
+      else if (visit.session?.sealed && /^(Arrow|Page|[ ]$|Enter)/.test(key))
+        visit.session.turnOver();
+      else return;
+      event.preventDefault();
+    } else if (key === 'Escape' && this.#shelves?.panelOpen) {
+      this.#shelves.showPanel(false);
+    } else if (/^[\p{L}\p{N}]$/u.test(key) && !(event.target instanceof HTMLInputElement)) {
+      this.#shelves?.finder.begin(key);
+      event.preventDefault();
+    }
+  }
+
+  #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt): void {
+    this.#returnFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.#layouts ??= new LayoutService();
+    this.#sounds.prepare();
+    if (!this.#isInView(stage, book)) stage.browser.show(book.id);
+    const { openLink } = this.#options;
+    const visit = new Visit({
+      stage,
+      book,
+      text: this.#textOf(book),
+      type: this.#type,
+      layouts: this.#layouts,
+      coverFor: (size) => this.#coverFor(book, size),
+      ...(startAt && { startAt }),
+      onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
+      onSession: (session) => this.#receive(visit, session),
+    });
+    this.#visit = visit;
+    stage.browser.enabled = false;
+    this.#hints.learned('take');
+    this.#shelves!.hidden = true;
+    this.#note.show();
+    // What had the focus may just have been put out of reach.
+    this.#canvas.focus({ preventScroll: true });
+    void visit.over.then(() => this.#visit === visit && this.#onReturn(visit));
+    this.dispatchEvent({ type: 'take', book });
+  }
+
+  #receive(visit: Visit, session: ReadingSession): void {
+    const { book } = visit;
+    session.addEventListener('place', ({ page }) =>
+      this.dispatchEvent({ type: 'place', book, page, session }),
+    );
+    if (session.sealed) {
+      this.#explain(visit, 'Only the covers of this book are here.');
+      return;
+    }
+    this.#reading = new ReadingInterface({
+      session,
+      root: this.#host,
+      canvas: this.#canvas,
+      keys: this.#options.keys ?? this.#host,
+      type: this.#type,
+      sounds: this.#sounds,
+      hints: this.#hints,
+      leave: () => this.putBack(),
+      onType: (type) => (this.#type = type),
+    });
+    session.addEventListener('phase', () => this.#note.say(''));
+    clearTimeout(this.#waiting);
+    this.#waiting = setTimeout(() => {
+      if (session.summary === undefined) this.#note.say('Setting the type…');
+    }, PATIENCE);
+    session.ready.catch((error: unknown) => {
+      if (this.#visit !== visit || visit.leaving) return;
+      console.error(error);
+      session.seal();
+      this.#reading?.dispose();
+      this.#reading = undefined;
+      this.#explain(visit, error instanceof Error ? error.message : String(error));
+    });
+  }
+
+  /** Says why a book stays shut, and where else to look. */
+  #explain(visit: Visit, reason: string): void {
+    clearTimeout(this.#waiting);
+    const { book } = visit;
+    const { openPage } = this.#options;
+    let link: HTMLElement | undefined;
+    if (openPage !== undefined) {
+      link = element('button', { type: 'button' }, 'Open its page');
+      link.addEventListener('click', () => openPage(book));
+    } else if (book.url && /^https?:/i.test(book.url)) {
+      const { host } = new URL(book.url);
+      const name = host.replace(/^www\./, '');
+      link = element('a', { href: book.url, target: '_blank', rel: 'noopener' }, `See ${name}`);
+    }
+    this.#note.say(reason, link);
+  }
+
+  #leave(): void {
+    const visit = this.#visit;
+    if (!visit || visit.leaving) return;
+    clearTimeout(this.#waiting);
+    this.#reading?.withdraw();
+    this.#hints.withdraw();
+    this.#note.hide();
+    this.#shelves!.hidden = false;
+    // Another book can be asked for already.
+    this.#stage!.browser.enabled = true;
+    visit.leave();
+  }
+
+  #onReturn(visit: Visit): void {
+    this.#visit = undefined;
+    this.#reading?.dispose();
+    this.#reading = undefined;
+    this.#stage!.invalidate();
+    if (this.#overdue) this.#rearrange();
+    const next = this.#next;
+    this.#next = undefined;
+    if (next && this.open(next.id, next.startAt)) return;
+    if (this.#returnFocus?.isConnected && document.activeElement === this.#canvas)
+      this.#returnFocus.focus({ preventScroll: true });
+    this.dispatchEvent({ type: 'return', book: visit.book });
+  }
+
+  #canRead(book: ShelfBook): boolean {
+    return this.#options.canRead?.(book) ?? book.text !== undefined;
+  }
+
+  #textOf(book: ShelfBook): ReadingText {
+    const { id, title, author } = book;
+    const { loadText, loadImage } = this.#options;
+    const text: ReadingText = {
+      id,
+      title,
+      author,
+      pages: estimatePageCount(book),
+      binding: (leafCount) => bindingOf(book, leafCount),
+      ...(loadImage && { loadImage: (src: string) => loadImage(book, src) }),
+    };
+    if (this.#canRead(book)) {
+      let words: Promise<Book | string> | undefined;
+      text.book = () => (words ??= loadText(book));
+    }
+    return text;
+  }
+
+  async #coverFor(book: ShelfBook, { width, height, spine }: JacketSize): Promise<CoverArt> {
+    const size = { width, height, thickness: spine };
+    const given = await this.#options.artwork?.artwork(book, size).catch(() => undefined);
+    const complete = given?.front && given.spine && given.back && given.clothColor;
+    return complete ? (given as CoverArt) : { ...(await composeCover(book, { size })), ...given };
+  }
+
+  #arrangement() {
+    return arrange(this.#books, { ...this.#options.arrangement, ...this.#choices });
+  }
+
+  #arrange(option: ShelfOption, by: 1 | -1): void {
+    this.#choices = changeShelf(this.#choices, option, by);
+    memory.keep('shelves', this.#choices);
+    this.#shelves!.setChoices(this.#choices);
+    this.#rearrange();
+  }
+
+  #rearrange(): void {
+    const stage = this.#stage;
+    this.#overdue = this.#visit !== undefined;
+    if (!stage || this.#overdue) return;
+    stage.shelf.setArrangement(this.#arrangement(), this.#books);
+    this.#shelves!.setBooks(this.#standing(stage));
+  }
+
+  #standing(stage: LibraryStage): ShelfBook[] {
+    return stage.shelf.arrangement.books.map(({ bookId }) => stage.shelf.book(bookId)!);
+  }
+
+  #isInView(stage: LibraryStage, { id }: ShelfBook): boolean {
+    const { x, y, z } = projected.copy(stage.shelf.poseOf(id)!.position).project(stage.camera);
+    return Math.abs(x) < 0.95 && Math.abs(y) < 0.9 && z < 1;
+  }
+
+  #placeCaption(stage: LibraryStage): void {
+    if (!this.#anchor) return;
+    const { x, y } = projected.copy(this.#anchor).project(stage.camera);
+    this.#shelves!.placeCaption((x + 1) / 2, (1 - y) / 2);
+  }
+
+  #resume(): void {
+    if (this.#frame || document.hidden || !this.#stage) return;
+    this.#lastFrame = performance.now();
+    const tick = (now: number) => {
+      this.#frame = requestAnimationFrame(tick);
+      const dt = Math.min(MAX_STEP, Math.max(0, (now - this.#lastFrame) / 1000));
+      this.#lastFrame = now;
+      this.step(dt);
+    };
+    this.#frame = requestAnimationFrame(tick);
+  }
+
+  #pause(): void {
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+  }
+}

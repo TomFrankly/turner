@@ -1,0 +1,117 @@
+import type { ShelfBook } from '@turner/core';
+import type { SoundMode } from '@turner/reading/sound';
+import type { Mood } from '@turner/scene';
+import { SHELF_OPTIONS, shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
+import { Catalogue } from './catalogue.ts';
+import { button, SOUND_NAMES } from './controls.ts';
+import { element } from './dom.ts';
+import { Finder } from './finder.ts';
+import { Panel } from './panel.ts';
+import { ScaleRow } from './scale-row.ts';
+
+export interface ShelfHandlers {
+  canRead(book: ShelfBook): boolean;
+  search(query: string): ShelfBook[];
+  consider(book: ShelfBook | null): void;
+  choose(book: ShelfBook): void;
+  arrange(option: ShelfOption, by: 1 | -1): void;
+  light(): void;
+  sound(): void;
+}
+
+/** What is written about the shelves and beneath them. */
+export class ShelfInterface {
+  readonly finder: Finder;
+  readonly #catalogue: Catalogue;
+  readonly #caption = element('p', { class: 'caption', 'aria-hidden': 'true' });
+  readonly #panel = new Panel('arrange', 'Shelves');
+  readonly #rows: ScaleRow[];
+  readonly #arrange = button('Shelves', 'How the books stand');
+  readonly #light = button('Light', 'Time of day');
+  readonly #sound = button('Sound', 'Sound');
+  readonly #soundName = element('span', { class: 'setting' });
+  readonly #bar: HTMLElement;
+  readonly #root: HTMLElement;
+
+  constructor(root: HTMLElement, handlers: ShelfHandlers) {
+    this.#root = root;
+    this.finder = new Finder(handlers);
+    this.#catalogue = new Catalogue(handlers);
+    this.#rows = SHELF_OPTIONS.map(
+      (option) => new ScaleRow(option, (by) => handlers.arrange(option, by)),
+    );
+    this.#panel.element.append(...this.#rows.map((row) => row.element));
+    this.#arrange.setAttribute('aria-controls', 'arrange');
+    this.#arrange.addEventListener('click', () => this.showPanel(!this.#panel.open));
+    this.#light.addEventListener('click', handlers.light);
+    this.#sound.addEventListener('click', handlers.sound);
+    this.#sound.append(' ', this.#soundName);
+    this.#bar = element(
+      'div',
+      { class: 'shelf-bar', role: 'group', 'aria-label': 'Library' },
+      this.finder.element,
+      element('div', { class: 'toggles' }, this.#arrange, this.#light, this.#sound),
+    );
+    root.append(this.#catalogue.element, this.#caption, this.#panel.element, this.#bar);
+    this.showPanel(false);
+  }
+
+  /** Stands back while a book is in the reader's hands. */
+  set hidden(hidden: boolean) {
+    if (hidden) this.showPanel(false);
+    for (const part of [this.#bar, this.#catalogue.element]) part.inert = hidden;
+    this.#root.toggleAttribute('data-reading', hidden);
+  }
+
+  get panelOpen(): boolean {
+    return this.#panel.open;
+  }
+
+  showPanel(open: boolean): void {
+    this.#panel.open = open;
+    this.#arrange.setAttribute('aria-expanded', String(open));
+  }
+
+  setBooks(books: readonly ShelfBook[]): void {
+    this.#catalogue.setBooks(books);
+  }
+
+  setChoices(choices: ShelfChoices): void {
+    SHELF_OPTIONS.forEach((option, i) => this.#rows[i]!.show(shelfStep(choices, option)));
+  }
+
+  setMood(mood: Mood): void {
+    this.#light.setAttribute('aria-label', `Light: ${mood}`);
+  }
+
+  setSound(mode: SoundMode): void {
+    this.#sound.dataset.sound = mode;
+    this.#sound.setAttribute('aria-label', `Sound: ${SOUND_NAMES[mode]}`);
+    this.#soundName.textContent = SOUND_NAMES[mode];
+  }
+
+  /** Names a book, or with null none. */
+  setCaption(book: ShelfBook | null): void {
+    this.#caption.toggleAttribute('data-shown', book !== null);
+    if (book) {
+      this.#caption.replaceChildren(
+        element('b', {}, book.title),
+        ...(book.author ? [element('span', {}, book.author)] : []),
+      );
+    }
+  }
+
+  /** `x` and `y` from 0 to 1 across the picture: a point that the caption is to stand above. */
+  placeCaption(x: number, y: number): void {
+    const { offsetWidth: width, offsetHeight: height } = this.#caption;
+    const { clientWidth, clientHeight } = this.#root;
+    const left = Math.min(clientWidth - width - 8, Math.max(8, x * clientWidth - width / 2));
+    const top = Math.max(8, y * clientHeight - height);
+    this.#caption.style.translate = `${left}px ${top}px`;
+  }
+
+  dispose(): void {
+    for (const part of [this.#catalogue.element, this.#caption, this.#panel.element, this.#bar])
+      part.remove();
+  }
+}

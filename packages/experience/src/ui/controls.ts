@@ -5,14 +5,15 @@ import { element } from './dom.ts';
 export interface ControlHandlers {
   contents(): void;
   view(): void;
-  light?: () => void;
+  /** Left out where the light cannot be seen to change. */
+  light?: (() => void) | undefined;
   sound(): void;
   type(): void;
   /** Called when the reader lets go of the scrubber. */
   seek(leavesTurned: number): void;
 }
 
-const SOUND_NAMES: Record<SoundMode, string> = {
+export const SOUND_NAMES: Record<SoundMode, string> = {
   off: 'off',
   pages: 'pages',
   room: 'pages and room',
@@ -128,6 +129,6 @@ export class Controls {
   }
 }
 
-function button(label: string, title: string): HTMLButtonElement {
+export function button(label: string, title: string): HTMLButtonElement {
   return element('button', { type: 'button', title }, label);
 }

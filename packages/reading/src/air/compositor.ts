@@ -39,6 +39,7 @@ const COMPOSE = /* glsl */ `
   uniform sampler2D book;
   uniform vec2 texel;
   uniform float veil;
+  uniform float opacity;
   varying vec2 at;
 
   // Khronos PBR Neutral, as in the study: paper and cover art keep the values they were painted with.
@@ -78,7 +79,7 @@ const COMPOSE = /* glsl */ `
 
     vec4 page = texture2D(book, at);
     vec3 front = encode(clamp(neutral(page.rgb / max(page.a, 1e-4)), 0.0, 1.0));
-    vec3 color = mix(behind, front, page.a);
+    vec3 color = mix(behind, front, page.a * opacity);
     // Dither: the dimmed, blurred picture is all slow gradients.
     color += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 17.3) - 1.0) / 255.0;
     gl_FragColor = vec4(color, 1.0);
@@ -103,6 +104,7 @@ export class Compositor {
     book: null,
     texel: new Vector2(),
     veil: 0,
+    opacity: 1,
   });
   #sharp: FramebufferTexture | undefined;
   #kept = false;
@@ -127,8 +129,12 @@ export class Compositor {
     this.#kept = false;
   }
 
-  /** `veil` runs from 0, the host's picture as it is, to 1. */
-  render(scene: Scene, camera: PerspectiveCamera, veil: number): void {
+  /** `veil` runs from 0, the host's picture as it is, to 1. `opacity` is that of the scene in front. */
+  render(
+    scene: Scene,
+    camera: PerspectiveCamera,
+    { veil, opacity }: { veil: number; opacity: number },
+  ): void {
     const renderer = this.#renderer;
     const { toneMapping, autoClear, shadowMap } = renderer;
     const shadows = shadowMap.enabled;
@@ -156,6 +162,7 @@ export class Compositor {
     uniforms.book!.value = this.#front.texture;
     uniforms.texel!.value.set(1 / this.#small[2]!.width, 1 / this.#small[2]!.height);
     uniforms.veil!.value = veil;
+    uniforms.opacity!.value = opacity;
     renderer.autoClear = false;
     this.#draw(this.#compose, null);
 

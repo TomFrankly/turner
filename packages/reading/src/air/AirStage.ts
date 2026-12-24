@@ -9,6 +9,7 @@ import {
 import { Group, MathUtils, Matrix4, PerspectiveCamera, Scene } from 'three';
 import {
   ContactShadow,
+  DISSOLVE,
   type ReadingHost,
   type ReadingStage,
   type StageCue,
@@ -49,6 +50,7 @@ export class AirStage implements ReadingStage {
   readonly #hover = new Spring(1);
   #time = 0;
   #presence = 1;
+  #opacity = 1;
 
   constructor(host: ReadingHost) {
     this.#host = host;
@@ -104,9 +106,10 @@ export class AirStage implements ReadingStage {
     this.#compositor.release();
   }
 
-  step(dt: number, { presence, openness, extent }: StageCue): void {
+  step(dt: number, { presence, distance, openness, extent }: StageCue): void {
     this.#time += dt;
     this.#presence = presence;
+    this.#opacity = this.#host.standIn ? MathUtils.smoothstep(distance, 0, DISSOLVE) : 1;
     if (presence < 1) this.#compositor.release();
     const still = this.#stillness.matches;
     this.#rig.still = still;
@@ -139,17 +142,21 @@ export class AirStage implements ReadingStage {
   }
 
   render(): void {
-    this.#compositor.render(this.#scene, this.camera, MathUtils.smoothstep(this.#presence, 0, 0.9));
+    this.#compositor.render(this.#scene, this.camera, {
+      veil: MathUtils.smoothstep(this.#presence, 0, 0.9),
+      opacity: this.#opacity,
+    });
   }
 
   resize(): void {
+    // A canvas is cleared when its size changes, so the host has to draw again.
+    this.#compositor?.release();
     const { element } = this.#host;
     const aspect = Math.max(1, element.clientWidth) / Math.max(1, element.clientHeight);
     if (aspect === this.camera.aspect) return;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.#rig.reframe(true);
-    this.#compositor?.release();
   }
 
   dispose(): void {

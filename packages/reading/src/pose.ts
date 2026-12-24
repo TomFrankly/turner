@@ -82,10 +82,20 @@ function backCover(book: PlaceableBook, faceDown: boolean, out: Vector3): void {
 }
 
 const HALF_TURN = new Quaternion(0, 0, 1, 0);
+const LONG_AXIS = new Vector3(0, 0, 1);
 const HALF_TURN_BACK = HALF_TURN.clone().invert();
 const origin = new Vector3();
 const scale = new Vector3();
 const turn = new Quaternion();
+
+/** Turns a closed book over about its long axis, as when looking at the back cover. */
+export function turnPose(pose: ClosedBookPose, angle: number): ClosedBookPose {
+  const half = pose.size.thickness / 2;
+  pose.position.add(origin.set(0, half, 0).applyQuaternion(pose.quaternion));
+  pose.quaternion.multiply(turn.setFromAxisAngle(LONG_AXIS, angle));
+  pose.position.sub(origin.set(0, half, 0).applyQuaternion(pose.quaternion));
+  return pose;
+}
 
 /** Where a closed book lies when it is put down, front cover up, at the origin of `anchor`. */
 export function deskPose(

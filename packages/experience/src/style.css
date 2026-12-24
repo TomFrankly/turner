@@ -1,0 +1,698 @@
+@font-face {
+  font-family: 'Turner Serif';
+  src: url('../../typeset/fonts/EBGaramond-wght.ttf');
+  font-weight: 400 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Turner Serif';
+  src: url('../../typeset/fonts/EBGaramond-Italic-wght.ttf');
+  font-weight: 400 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* Fills the element it is put on, which gives the size. */
+.turner {
+  --night: #15100c;
+  --paper: #f1e4cc;
+  --paper-dim: rgb(241 228 204 / 62%);
+  --gilt: #dcb77c;
+  --slow: 900ms;
+  --quick: 350ms;
+  color-scheme: dark;
+  position: relative;
+  container: turner / size;
+  overflow: hidden;
+  background: var(--night);
+  color: var(--paper);
+  font:
+    18px/1.4 'Turner Serif',
+    Georgia,
+    serif;
+  font-feature-settings: 'onum', 'liga', 'kern';
+  -webkit-font-smoothing: antialiased;
+}
+
+.turner *,
+.turner *::before,
+.turner *::after {
+  box-sizing: border-box;
+}
+
+.turner > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(.turner) button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(.turner) :focus-visible {
+  outline: 1px solid var(--gilt);
+  outline-offset: 5px;
+  border-radius: 2px;
+}
+
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The page before the book: shown until the desk has been drawn. */
+
+.frontispiece {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 2rem;
+  text-align: center;
+  background: var(--night);
+  transition:
+    opacity 1.6s ease,
+    visibility 0s 1.6s;
+}
+.frontispiece[data-gone] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.frontispiece h1 {
+  margin: 0;
+  font-size: clamp(1.7rem, 5cqw, 2.6rem);
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+.frontispiece p {
+  margin: 0.7rem 0 0;
+  color: var(--paper-dim);
+  font-style: italic;
+}
+.frontispiece .progress {
+  width: 7rem;
+  height: 1px;
+  margin-top: 2.2rem;
+  background: rgb(241 228 204 / 14%);
+}
+.frontispiece .progress::after {
+  content: '';
+  display: block;
+  height: 100%;
+  background: var(--gilt);
+  transform: scaleX(var(--done, 0));
+  transform-origin: left;
+  transition: transform 700ms ease-out;
+}
+.frontispiece .message {
+  max-width: 27rem;
+  margin-top: 1.4rem;
+  font-style: normal;
+  text-wrap: pretty;
+}
+.frontispiece .message a {
+  color: var(--gilt);
+}
+
+/* A line of advice, given once. */
+
+.hint {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  padding: 2.8rem 1.5rem calc(0.7rem + env(safe-area-inset-bottom));
+  font-size: 1.1rem;
+  font-style: italic;
+  text-align: center;
+  background: linear-gradient(to top, rgb(14 9 6 / 80%), rgb(14 9 6 / 50%) 45%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--slow) ease;
+}
+.hint[data-shown] {
+  opacity: 1;
+}
+[data-chrome] .hint,
+.turner:has(.panel[data-open]) .hint {
+  opacity: 0;
+}
+/* Clear of the words beneath the shelves. */
+.turner:not([data-reading]) .hint {
+  padding-bottom: calc(4.4rem + env(safe-area-inset-bottom));
+  background: none;
+  text-shadow:
+    0 0 0.6rem rgb(14 9 6),
+    0 0 0.3rem rgb(14 9 6);
+}
+
+/* The controls, along the front edge of the desk. */
+
+.controls {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 5.5rem max(2rem, env(safe-area-inset-right)) calc(1.1rem + env(safe-area-inset-bottom))
+    max(2rem, env(safe-area-inset-left));
+  background: linear-gradient(to top, rgb(14 9 6 / 82%), rgb(14 9 6 / 55%) 45%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--quick) ease;
+}
+.controls:focus-within,
+[data-chrome] .controls {
+  opacity: 1;
+}
+[data-chrome] .controls > *,
+.controls:focus-within > * {
+  pointer-events: auto;
+}
+.controls .row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  column-gap: 2rem;
+  align-items: baseline;
+  max-width: 60rem;
+  margin: 0 auto;
+}
+.controls .toggles {
+  justify-self: end;
+  display: flex;
+  gap: 1.6rem;
+}
+.controls button {
+  padding: 0.45rem 0;
+  font-style: italic;
+  color: var(--paper-dim);
+  transition: color 200ms;
+}
+.controls button:hover,
+.controls button:focus-visible,
+.controls button[aria-expanded='true'] {
+  color: var(--paper);
+}
+.controls [data-sound='off'] {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+/* Wide enough for the longest setting, so that its neighbours keep still. */
+.controls .setting {
+  display: inline-block;
+  min-width: 6.6em;
+  font-size: 0.86em;
+  opacity: 0.75;
+}
+.controls [data-sound='off'] .setting {
+  text-decoration: none;
+}
+.controls .place {
+  color: var(--paper);
+  text-align: center;
+  white-space: nowrap;
+}
+.controls .place .chapter {
+  color: var(--paper-dim);
+  font-style: italic;
+}
+.controls .place .chapter:not(:empty) + .folio:not(:empty)::before {
+  content: '\2003';
+}
+
+.scrubber {
+  position: relative;
+  max-width: 60rem;
+  height: 1.8rem;
+  margin: 0 auto;
+}
+.scrubber .marks {
+  position: absolute;
+  inset: 50% 5px auto;
+  height: 1px;
+  background: rgb(241 228 204 / 30%);
+}
+.scrubber .marks i {
+  position: absolute;
+  left: calc(var(--at) * 100%);
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: rgb(241 228 204 / 45%);
+}
+.scrubber input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: none;
+}
+.scrubber input::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--gilt);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 60%);
+}
+.scrubber input::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--gilt);
+}
+
+/* The contents page, laid over the left of the desk. */
+
+.contents {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(31rem, 100cqw);
+  padding: clamp(1.4rem, 6cqh, 4.5rem) 8.5rem 0 max(2rem, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(to right, rgb(14 9 6 / 95%) 78%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  translate: -1.2rem 0;
+  transition:
+    opacity var(--quick) ease,
+    translate 500ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    visibility 0s var(--quick);
+}
+.contents[data-open] {
+  opacity: 1;
+  visibility: visible;
+  translate: 0 0;
+  transition-delay: 0s;
+}
+.contents h2 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+  font-weight: 400;
+  font-style: italic;
+}
+.contents ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -0.6rem;
+  padding: 0 0.6rem 9rem;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to top, transparent 5.5rem, #000 9rem);
+}
+.contents button {
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  padding: 0.2rem 0;
+  color: rgb(241 228 204 / 78%);
+  transition: color 160ms;
+}
+.contents [data-depth='0'] button {
+  color: var(--paper);
+}
+.contents li[data-depth='0']:not(:first-child) {
+  margin-top: 0.8rem;
+}
+.contents [data-depth='1'] button {
+  padding-left: 1.3rem;
+}
+.contents button::before {
+  content: '';
+  order: 1;
+  flex: 1;
+  margin: 0 0.7rem;
+  border-bottom: 1px dotted rgb(241 228 204 / 28%);
+}
+.contents button .folio {
+  order: 2;
+}
+.contents button[aria-current] {
+  color: var(--gilt);
+  font-style: italic;
+}
+.contents button:hover,
+.contents button:focus-visible {
+  color: #fff6e2;
+  outline: none;
+}
+.contents button:hover::before,
+.contents button:focus-visible::before {
+  border-bottom: 1px solid var(--gilt);
+}
+
+/* Settings, over the lower right. */
+
+.panel {
+  position: absolute;
+  inset: auto max(1.2rem, env(safe-area-inset-right)) calc(6.4rem + env(safe-area-inset-bottom))
+    auto;
+  width: min(23rem, calc(100cqw - 2.4rem));
+  max-height: calc(100cqh - 8rem);
+  overflow-y: auto;
+  padding: 1.1rem 1.4rem 0.9rem;
+  font-size: 1.2rem;
+  background: rgb(14 9 6 / 93%);
+  border-radius: 4px;
+  opacity: 0;
+  visibility: hidden;
+  translate: 0 0.8rem;
+  transition:
+    opacity var(--quick) ease,
+    translate 500ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    visibility 0s var(--quick);
+}
+.panel[data-open] {
+  opacity: 1;
+  visibility: visible;
+  translate: 0 0;
+  transition-delay: 0s;
+}
+.panel h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.5rem;
+  font-weight: 400;
+  font-style: italic;
+}
+.panel .row {
+  display: grid;
+  grid-template-columns: auto 3rem 1fr 3rem;
+  align-items: center;
+}
+
+.panel .name {
+  min-width: 5rem;
+}
+.panel .value {
+  line-height: 1.15;
+  text-align: center;
+}
+.panel button {
+  height: 3rem;
+  font-size: 1.7rem;
+  line-height: 1;
+  text-align: center;
+  color: var(--gilt);
+  border-radius: 4px;
+}
+.panel button:hover {
+  background: rgb(241 228 204 / 9%);
+}
+.panel button:focus-visible {
+  outline-offset: -4px;
+}
+.panel button[aria-disabled='true'] {
+  color: rgb(241 228 204 / 30%);
+  background: none;
+  cursor: default;
+}
+.panel .status {
+  min-height: 1.4em;
+  margin: 0.4rem 0 0;
+  font-size: 1rem;
+  font-style: italic;
+  color: var(--paper-dim);
+}
+
+/* The shelves: a line of words beneath them, and the name of the book pointed at. */
+
+.shelf-bar {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  gap: 2rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 3.5rem max(2rem, env(safe-area-inset-right)) calc(1.1rem + env(safe-area-inset-bottom))
+    max(2rem, env(safe-area-inset-left));
+  background: linear-gradient(to top, rgb(14 9 6 / 82%), rgb(14 9 6 / 50%) 45%, transparent);
+  pointer-events: none;
+  /* Not before the book has shut and made room. */
+  transition: opacity var(--quick) ease 700ms;
+}
+.shelf-bar > * {
+  pointer-events: auto;
+}
+[data-reading] .shelf-bar {
+  opacity: 0;
+  transition-delay: 0s;
+}
+[data-reading] .shelf-bar > * {
+  pointer-events: none;
+}
+.shelf-bar .toggles {
+  display: flex;
+  gap: 1.6rem;
+}
+.shelf-bar button {
+  padding: 0.45rem 0;
+  font-style: italic;
+  color: rgb(241 228 204 / 78%);
+  transition: color 200ms;
+}
+.shelf-bar button:hover,
+.shelf-bar button:focus-visible,
+.shelf-bar button[aria-expanded='true'] {
+  color: var(--paper);
+}
+.shelf-bar [data-sound='off'] {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.shelf-bar .setting {
+  display: inline-block;
+  min-width: 6.6em;
+  font-size: 0.86em;
+  opacity: 0.75;
+}
+.turner > #arrange {
+  bottom: calc(4.2rem + env(safe-area-inset-bottom));
+}
+#arrange .row {
+  grid-template-columns: auto 3rem 1fr 3rem;
+}
+
+.finder {
+  position: relative;
+  flex: 0 1 17rem;
+  min-width: 0;
+}
+.finder input {
+  width: 100%;
+  margin: 0;
+  padding: 0.35rem 0;
+  border: 0;
+  border-bottom: 1px solid rgb(241 228 204 / 30%);
+  border-radius: 0;
+  background: none;
+  color: var(--paper);
+  /* Smaller type would make a phone zoom in. */
+  font: inherit;
+  outline: none;
+}
+.finder input::placeholder {
+  color: rgb(241 228 204 / 78%);
+  font-style: italic;
+  opacity: 1;
+}
+.finder input:focus {
+  border-color: var(--gilt);
+}
+.finder ul {
+  position: absolute;
+  inset: auto auto calc(100% + 0.5rem) -1rem;
+  width: min(24rem, calc(100cqw - 2.4rem));
+  margin: 0;
+  padding: 0.5rem 0;
+  list-style: none;
+  background: rgb(14 9 6 / 93%);
+  border-radius: 4px;
+}
+.finder li {
+  display: flex;
+  gap: 0.2rem 0.8rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.35rem 1rem;
+  cursor: pointer;
+}
+.finder li:hover,
+.finder li[aria-selected='true'] {
+  background: rgb(241 228 204 / 9%);
+}
+.finder li .author {
+  flex: none;
+  font-size: 0.9em;
+  font-style: italic;
+  color: var(--paper-dim);
+}
+.finder li.none {
+  font-style: italic;
+  color: var(--paper-dim);
+  background: none;
+  cursor: default;
+}
+
+.caption {
+  position: absolute;
+  inset: 0 auto auto 0;
+  max-width: min(22rem, calc(100cqw - 1rem));
+  margin: 0;
+  padding: 0.35rem 0.8rem 0.45rem;
+  line-height: 1.2;
+  text-align: center;
+  background: rgb(14 9 6 / 86%);
+  border-radius: 3px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.caption[data-shown] {
+  opacity: 1;
+}
+[data-reading] .caption {
+  opacity: 0;
+}
+.caption b {
+  display: block;
+  font-weight: 400;
+  text-wrap: balance;
+}
+.caption span {
+  font-size: 0.86em;
+  font-style: italic;
+  color: var(--paper-dim);
+}
+
+/* With a book in hand: the way back, and what there is to say about the book. */
+
+.in-hand {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--quick) ease;
+}
+.in-hand[data-shown] {
+  opacity: 1;
+}
+.in-hand .back {
+  position: absolute;
+  top: calc(0.7rem + env(safe-area-inset-top));
+  left: max(0.8rem, env(safe-area-inset-left));
+  padding: 0.4rem 0.9rem;
+  font-style: italic;
+  color: rgb(241 228 204 / 85%);
+  /* It may lie over a page. */
+  background: rgb(14 9 6 / 62%);
+  border-radius: 2rem;
+  transition: color 200ms;
+}
+.in-hand .back::before {
+  content: '←';
+  margin-right: 0.5em;
+  font-style: normal;
+}
+.in-hand .back:hover,
+.in-hand .back:focus-visible {
+  color: var(--paper);
+}
+.in-hand[data-shown] :is(.back, .note[data-shown] > *) {
+  pointer-events: auto;
+}
+.note {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  padding: 2.8rem max(1.5rem, 50cqw - 17rem) calc(1.1rem + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgb(14 9 6 / 85%), rgb(14 9 6 / 60%) 55%, transparent);
+  font-style: italic;
+  text-align: center;
+  text-wrap: balance;
+  opacity: 0;
+  transition: opacity var(--quick) ease;
+}
+.note[data-shown] {
+  opacity: 1;
+}
+[data-chrome] .note {
+  opacity: 0;
+}
+.note :is(a, button) {
+  color: var(--gilt);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+@container turner (max-width: 40rem) {
+  .controls {
+    padding-inline: 1.2rem;
+  }
+  .controls .row {
+    grid-template-columns: auto 1fr auto;
+  }
+  .controls .toggles {
+    gap: 1rem;
+  }
+  .controls .setting {
+    display: none;
+  }
+  .controls [data-sound='room']::after {
+    content: '& room';
+  }
+  .controls .place .chapter {
+    display: none;
+  }
+  .shelf-bar {
+    gap: 1.2rem;
+    padding-inline: 1.2rem;
+  }
+  .shelf-bar .toggles {
+    gap: 1rem;
+  }
+  .shelf-bar .setting {
+    display: none;
+  }
+  .contents {
+    width: 100cqw;
+    padding-right: 2rem;
+    background: rgb(14 9 6 / 93%);
+  }
+}
+
+@container turner (max-height: 30rem) {
+  .controls {
+    padding-top: 2.5rem;
+    padding-bottom: 0.3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turner *,
+  .turner *::before,
+  .turner *::after {
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+  }
+}

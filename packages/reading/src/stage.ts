@@ -33,12 +33,23 @@ export interface ReadingHost {
   /** For a desk: where the book goes. Its origin is the middle of the open book, on the desk top. */
   anchor?: Object3D;
   views?: Views;
+  /**
+   * The host draws the closed book itself while it is away, in the same place. Close to that end of its way
+   * the one dissolves into the other, which hides small differences of light and material. For now this is
+   * done in the air only.
+   */
+  standIn?: boolean;
 }
+
+/** Share of the way over which a book and its stand-in dissolve into each other. */
+export const DISSOLVE = 0.12;
 
 /** How a stage stands with the book at a given moment. */
 export interface StageCue {
   /** 0 with the book away on its shelf, 1 with it here. */
   presence: number;
+  /** Of the present flight, the share between the book and its shelf. */
+  distance: number;
   /** 0 shut, 1 open. */
   openness: number;
   /** Height of the closed book above where it rests, cm. */

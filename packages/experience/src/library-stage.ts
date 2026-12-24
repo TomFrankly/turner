@@ -1,0 +1,106 @@
+import { AdaptiveResolution, Pipeline, QUALITY, type Quality } from '@turner/scene';
+import {
+  ShelfBrowser,
+  type ShelfBrowserOptions,
+  ShelfScene,
+  type ShelfSceneOptions,
+} from '@turner/shelf';
+import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+
+export interface LibraryStageOptions
+  extends ShelfSceneOptions, Required<Pick<ShelfBrowserOptions, 'onSelect'>> {
+  canvas: HTMLCanvasElement;
+  quality: Quality;
+}
+
+/**
+ * The shelves on a canvas that they share with the book being read. Unlike `ShelfStage` it can be told to
+ * draw a frame in which nothing has moved, for something else to be laid over.
+ */
+export class LibraryStage {
+  readonly scene = new Scene();
+  readonly camera = new PerspectiveCamera(34, 1, 4, 6000);
+  readonly renderer: WebGLRenderer;
+  readonly shelf: ShelfScene;
+  readonly browser: ShelfBrowser;
+  readonly canvas: HTMLCanvasElement;
+  readonly #pipeline: Pipeline;
+  readonly #resolution: AdaptiveResolution;
+  readonly #fullPixelRatio: number;
+  #lastFrame = 0;
+  #stale = true;
+
+  constructor(options: LibraryStageOptions) {
+    const quality = QUALITY[options.quality];
+    this.canvas = options.canvas;
+    this.renderer = new WebGLRenderer({
+      canvas: options.canvas,
+      antialias: false,
+      depth: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.toneMapping = NoToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.scene.background = new Color(0.012, 0.011, 0.009);
+    this.shelf = new ShelfScene(options);
+    this.scene.add(this.shelf.object);
+    this.browser = new ShelfBrowser({
+      shelf: this.shelf,
+      camera: this.camera,
+      element: options.canvas,
+      onSelect: options.onSelect,
+    });
+    this.#pipeline = new Pipeline(this.renderer, this.scene, this.camera, quality);
+    this.#fullPixelRatio = Math.min(window.devicePixelRatio, quality.maxPixelRatio);
+    this.#resolution = new AdaptiveResolution(1, Math.min(1, 0.9 / this.#fullPixelRatio), 1);
+    this.resize();
+  }
+
+  /** Matches the drawing buffer to the canvas's CSS size and the display. */
+  resize(): void {
+    const width = Math.max(1, this.canvas.clientWidth);
+    const height = Math.max(1, this.canvas.clientHeight);
+    this.renderer.setPixelRatio(this.#fullPixelRatio * this.#resolution.ratio);
+    this.renderer.setSize(width, height, false);
+    this.#pipeline.setSize(width, height);
+    this.browser.resize();
+    this.#stale = true;
+  }
+
+  /** Lowers the resolution when frames run long. True if it has just changed. */
+  adapt(): boolean {
+    const now = performance.now();
+    const changed = this.#lastFrame > 0 && this.#resolution.sample(now - this.#lastFrame);
+    this.#lastFrame = now;
+    if (changed) this.resize();
+    return changed;
+  }
+
+  /** Moves the camera and the books. */
+  step(dt: number): void {
+    if (this.browser.update(dt)) this.#stale = true;
+    if (this.shelf.update(dt, this)) this.#stale = true;
+  }
+
+  /** Draws the shelves if they have changed, or in any case with `anew`. */
+  render(dt: number, anew = false): void {
+    if (!this.#stale && !anew) return;
+    this.#stale = false;
+    this.#pipeline.vignette = this.shelf.mood === 'evening' ? 0.5 : 0.3;
+    this.#pipeline.render(dt);
+  }
+
+  /** The canvas shows something else now. */
+  invalidate(): void {
+    this.#stale = true;
+    this.#lastFrame = 0;
+  }
+
+  dispose(): void {
+    this.browser.dispose();
+    this.shelf.dispose();
+    this.#pipeline.dispose();
+    this.renderer.dispose();
+  }
+}

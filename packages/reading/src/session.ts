@@ -10,8 +10,14 @@ import {
 } from '@turner/book';
 import type { BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
 import { anchorOfPage, pageOfAnchor } from '@turner/typeset/places';
-import type { BookExtent, CameraPose, PageSide, StudyView } from '@turner/scene/rig';
-import { EventDispatcher, Matrix4, Vector3, type Vector3Like } from 'three';
+import {
+  type BookExtent,
+  type CameraPose,
+  type PageSide,
+  Spring,
+  type StudyView,
+} from '@turner/scene/rig';
+import { EventDispatcher, Matrix4, Raycaster, Vector2, Vector3, type Vector3Like } from 'three';
 import { AirStage } from './air/AirStage.ts';
 import {
   bookDimensions,
@@ -32,6 +38,7 @@ import {
   placeClosed,
   poseOf,
   transformPose,
+  turnPose,
   type ClosedBookPose,
 } from './pose.ts';
 import type { ReadingText } from './source.ts';
@@ -104,7 +111,7 @@ interface Volume {
 
 interface Journey {
   flight: Flight;
-  /** As given, in the host's world. */
+  /** The caller's own, in the host's world, which may move. */
   away: ClosedBookPose;
   finished(completed: boolean): void;
 }
@@ -141,8 +148,13 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #journey: Journey | undefined;
   /** Closing before it is carried off. */
   #departure: (() => void) | undefined;
-  /** What to do with a book that is still on its way. */
+  /** What to do with a book that is still on its way, or has its back to the reader. */
   #onArrival: (() => void) | undefined;
+  /** To be opened as soon as there is something to read. */
+  #eager = false;
+  #sealed: boolean;
+  /** 1 with the closed book turned over by `turnOver`. */
+  readonly #turned = new Spring(0);
   /** Another setting of the text, bound and waiting for its pages to be drawn. */
   #proof: { volume: Volume; summary: LayoutSummary; page: number } | undefined;
   #restyling = 0;
@@ -157,6 +169,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#options = options;
     const { host, text } = options;
     this.text = text;
+    this.#sealed = text.book === undefined;
     this.#type = options.type ?? {};
     this.#cover = options.cover;
     this.stage = options.stage === 'air' ? new AirStage(host) : new DeskStage(host);
@@ -236,8 +249,48 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.stage.needsHost;
   }
 
+  /** Share of a flight that lies between the book and its place away: 0 there, 1 here. */
+  get distance(): number {
+    return this.#journey?.flight.distance ?? 1;
+  }
+
+  /** There is nothing in the book to read, so it stays shut. */
+  get sealed(): boolean {
+    return this.#sealed;
+  }
+
   get type(): TypeChoices {
     return this.#type;
+  }
+
+  /** For a text that turns out not to be there: the book can still be looked at. */
+  seal(): void {
+    this.#sealed = true;
+    this.#eager = false;
+  }
+
+  /** Shows the other cover of a closed book. */
+  turnOver(): void {
+    if (this.travelling || this.#phase !== 'closed') return;
+    this.#onArrival = undefined;
+    this.#turned.goal = 1 - this.#turned.goal;
+  }
+
+  /** Whether a place in the window is on the closed book. */
+  hits(clientX: number, clientY: number): boolean {
+    const { left, top, width, height } = this.#options.host.element.getBoundingClientRect();
+    const { book } = this;
+    pointer.set(((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2);
+    raycaster.setFromCamera(pointer, this.stage.camera);
+    book.updateWorldMatrix(true, false);
+    return raycaster.ray
+      .applyMatrix4(this.#matrix.copy(book.matrixWorld).invert())
+      .intersectsBox(book.closedBounds);
+  }
+
+  /** Opens the book once it is here and its first pages have been drawn. */
+  openWhenReady(): void {
+    this.#eager = !this.#sealed;
   }
 
   open(): void {
@@ -246,6 +299,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   close(): void {
     this.#onArrival = undefined;
+    this.#eager = false;
     this.book.close();
   }
 
@@ -293,6 +347,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    * has made this one pointless.
    */
   async setType(type: TypeChoices): Promise<void> {
+    if (this.#sealed) return;
     const turn = ++this.#restyling;
     this.#dropProof();
     const stale = () => this.#disposed || turn !== this.#restyling;
@@ -346,12 +401,15 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /**
    * Brings the closed book from a place in the host's world to the stage. With `camera`, a desk's own
    * camera takes over from that pose on the way. Resolves on arrival; false if it was sent back.
+   *
+   * `pose` is read again in every step until the book is here, so it may be that of something moving: the
+   * book then leaves it at the speed at which it was going.
    */
   arriveFrom(
     pose: ClosedBookPose,
     options: { camera?: CameraPose; open?: boolean } = {},
   ): Promise<boolean> {
-    if (options.open) this.#onArrival = () => this.book.open();
+    if (options.open) this.openWhenReady();
     const arrival = this.#travel(pose, 'arrive');
     this.stage.arrive(this.#journey!.flight.seconds, options.camera);
     this.step(0);
@@ -360,10 +418,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /**
    * Shuts the book and carries it to a place in the host's world, where it stays until the session is
-   * disposed of. With `camera`, a desk's camera goes to that pose meanwhile.
+   * disposed of. With `camera`, a desk's camera goes to that pose meanwhile. As in `arriveFrom`, the place
+   * may move.
    */
   async leaveTo(pose: ClosedBookPose, options: { camera?: CameraPose } = {}): Promise<boolean> {
     this.#onArrival = undefined;
+    this.#eager = false;
     this.#restyling++;
     this.#dropProof();
     if (this.#phase !== 'closed') {
@@ -413,6 +473,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     if (still) flight?.finish();
     this.#stepStage(dt);
     if (this.#journey) this.#placeInFlight(this.#journey);
+    else this.#stepTurn(dt, still);
     if (landed) {
       this.dispatchEvent({
         type: 'landed',
@@ -420,7 +481,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       });
     }
 
-    this.#interaction.enabled = !this.travelling;
+    if (this.#eager && this.#summary && this.#isHere && this.book.legible) {
+      this.#eager = false;
+      if (this.#phase === 'closed') this.book.open();
+    }
+    this.#interaction.enabled = this.#isHere && !this.#eager && !this.#sealed;
     if (this.stage.views) this.stage.views.controls.enabled = !this.#interaction.active;
     this.#checkWaiting();
     return presentable;
@@ -460,6 +525,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   }
 
   #openFirstLayout(): Layout {
+    if (this.#sealed) return NO_TEXT;
     const layout = this.#options.layout ?? openText(this.#layouts, this.text, this.#type);
     layout.ready.then(
       (summary) => this.#disposed || this.#onLayout(summary),
@@ -550,6 +616,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     if (this.#volume.layout !== volume.layout) this.#volume.layout.close();
     [this.#volume, this.#interaction] = this.#put(volume, page);
     if (this.#journey) this.#placeInFlight(this.#journey);
+    else if (this.#turned.value) this.#placeTurned();
   }
 
   /** A moment when one book can take another's place unnoticed: everything is still. */
@@ -589,9 +656,54 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     resolve();
   }
 
+  /** On the stage with its front to the reader. */
+  get #isHere(): boolean {
+    return !this.travelling && this.#turned.value === 0 && this.#turned.goal === 0;
+  }
+
   #whenHere(act: () => void): void {
-    if (this.#journey) this.#onArrival = act;
-    else act();
+    if (this.#sealed) return;
+    if (this.#isHere) act();
+    else {
+      this.#onArrival = act;
+      this.#turned.goal = 0;
+    }
+  }
+
+  #arrived(): void {
+    const act = this.#onArrival;
+    this.#onArrival = undefined;
+    act?.();
+  }
+
+  #stepTurn(dt: number, still: boolean): void {
+    const turned = this.#turned;
+    if (turned.value === turned.goal) return;
+    turned.step(dt, 6);
+    if (
+      still ||
+      (Math.abs(turned.value - turned.goal) < 0.0005 && Math.abs(turned.velocity) < 0.01)
+    )
+      turned.snap();
+    this.#placeTurned();
+    if (this.#isHere) this.#arrived();
+  }
+
+  #placeTurned(): void {
+    const angle = this.#turned.value * Math.PI;
+    if (angle === 0) this.#settleHome();
+    else {
+      const pose = turnPose(copyPose(this.#restPose(), this.#pose), angle);
+      placeClosed(this.book, pose, this.#faceDown);
+    }
+    this.book.needsRender = true;
+  }
+
+  /** Not merely close to where it belongs: from here on it is an ordinary book. */
+  #settleHome(): void {
+    this.book.position.set(0, 0, 0);
+    this.book.quaternion.identity();
+    this.book.scale.set(1, 1, 1);
   }
 
   #showSide(side: PageSide): void {
@@ -693,23 +805,23 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   }
 
   #travel(pose: ClosedBookPose, direction: 'arrive' | 'leave'): Promise<boolean> {
+    const presence = direction === 'leave' ? (this.#journey?.flight.presence ?? 1) : 1;
     this.#journey?.finished(false);
-    const away = copyPose(pose, newPose());
     const { stage } = this;
-    transformPose(copyPose(away, this.#away), stage.fromWorld(this.#matrix));
-    this.#restPose();
-    if (direction === 'leave' && this.#journey) {
-      // Sent back before it had arrived: from wherever it has got to.
-      poseOf(this.book, this.#faceDown, this.#rest);
-    }
+    transformPose(copyPose(pose, this.#away), stage.fromWorld(this.#matrix));
+    // Sent back, perhaps before it had arrived or while it was turned over: from wherever it has got to.
+    if (direction === 'leave') poseOf(this.book, this.#faceDown, this.#rest);
+    else this.#restPose();
+    this.#turned.snap(0);
     const eye = stage.anchor.worldToLocal(stage.camera.getWorldPosition(new Vector3()));
     const flight = new Flight(this.#away, copyPose(this.#rest, newPose()), {
       direction,
       lands: stage.solid,
       eye,
+      presence,
     });
     return new Promise((finished) => {
-      this.#journey = { flight, away, finished };
+      this.#journey = { flight, away: pose, finished };
     });
   }
 
@@ -723,11 +835,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const { flight, away } = journey;
     const { book } = this;
     transformPose(copyPose(away, flight.away), this.stage.fromWorld(this.#matrix));
-    if (flight.done && flight.presence === 1) {
-      // Not merely close to where it belongs: from here on it is an ordinary book.
-      book.position.set(0, 0, 0);
-      book.quaternion.identity();
-      book.scale.set(1, 1, 1);
+    if (flight.done && flight.distance === 1) {
+      this.#settleHome();
       this.#endJourney(journey);
     } else {
       placeClosed(book, flight.sample(this.#pose), this.#faceDown);
@@ -739,9 +848,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #endJourney(journey: Journey): void {
     this.#journey = undefined;
     journey.finished(true);
-    const act = this.#onArrival;
-    this.#onArrival = undefined;
-    act?.();
+    this.#arrived();
   }
 
   #stepStage(dt: number): void {
@@ -749,6 +856,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const flight = this.#journey?.flight;
     this.stage.step(dt, {
       presence: flight?.presence ?? 1,
+      distance: flight?.distance ?? 1,
       openness: book.openness,
       height: flight ? Math.max(0, book.position.y) : 0,
       extent: extentOf(book.dimensions),
@@ -763,12 +871,30 @@ export function openText(
   type: TypeChoices = {},
 ): Layout {
   const { id, book, loadImage } = text;
+  if (book === undefined) return NO_TEXT;
   const designed = isStandard(type);
   const style = styleOf(text, designed ? undefined : readingStyle(type));
   // A finished layout is of the book as designed.
   const layout = designed ? text.layout : undefined;
-  return layouts.open({ bookId: id, book, style, layout }, loadImage);
+  const words = typeof book === 'function' ? book() : book;
+  return layouts.open({ bookId: id, book: words, style, layout }, loadImage);
 }
+
+/** Of a book that nobody can open. */
+const NO_TEXT: Layout = {
+  ready: new Promise<never>(() => {}),
+  rasterizer: (pageCount, aspect) => ({
+    pageCount,
+    aspect,
+    rasterize: () => new Promise<never>(() => {}),
+  }),
+  read: async (pages) => pages.map(() => ''),
+  links: async (pages) => pages.map(() => []),
+  close: () => {},
+};
+
+const raycaster = new Raycaster();
+const pointer = new Vector2();
 
 function extentOf(dimensions: BookDimensions): BookExtent {
   return {
