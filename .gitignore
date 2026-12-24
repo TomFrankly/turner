@@ -1,7 +1,80 @@
-node_modules
-dist
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.envrc
+.dev.vars
+.npmrc
+.netrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+secrets.*
+*.local
+*.local.*
+
+# Dependencies
+node_modules/
+.pnpm-store/
+.yarn/
+.pnp.*
+
+# Build output and caches
+dist/
+dist-ssr/
+.vite/
+.cache/
+.turbo/
+.wrangler/
+.vercel/
+.netlify/
+*.tsbuildinfo
+.eslintcache
+
+# Tests
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+blob-report/
+
+# Logs, dumps and databases
+logs/
 *.log
+*.pid
+*.heapsnapshot
+*.cpuprofile
+core.[0-9]*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+
+# Temporary files and archives
+tmp/
+temp/
+*.tmp
+*.bak
+*.orig
+*.rej
+*.tgz
+
+# Editors, operating systems and tools
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.sw[op]
+*~
 .DS_Store
-.vite
-/tmp
-.env*
+._*
+Thumbs.db
+desktop.ini
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
