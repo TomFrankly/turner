@@ -229,7 +229,9 @@ export class Study {
   /** Advances the room by `dt` seconds and draws a frame. */
   render(dt: number): void {
     const now = performance.now();
-    if (this.lastFrame && this.resolution?.sample(now - this.lastFrame)) this.resize();
+    // A change of resolution costs a long frame, which would show under a page in the hand.
+    const busy = !this.controls.enabled;
+    if (this.lastFrame && !busy && this.resolution?.sample(now - this.lastFrame)) this.resize();
     this.lastFrame = now;
     this.step(dt);
     this.draw(dt);
@@ -239,6 +241,7 @@ export class Study {
   step(dt: number): void {
     const step = Math.min(dt, 0.1);
     this.time += step;
+    this.rig.intent = !this.controls.enabled;
     this.rig.update(step);
     this.dusk.step(step, 1.8);
     this.clarity.step(step, 3);

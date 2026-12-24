@@ -79,6 +79,8 @@ export class CameraRig {
   side: PageSide = 'right';
   /** Honours prefers-reduced-motion: no idle motion, and views change at once. */
   still = false;
+  /** Holds the head still while the hand is busy, so that what is held moves with the pointer alone. */
+  intent = false;
   book: BookExtent = { pageWidth: 14, pageHeight: 21, thickness: 3 };
 
   private readonly pose = {
@@ -101,6 +103,7 @@ export class CameraRig {
   private readonly target = new Vector3();
   private readonly direction = new Vector3();
   private liveliness = new Spring(1);
+  private readonly ease = new Spring(1);
   private time = 0;
   /** A pose from outside that the camera is leaving or going to, and how much of it there is, 0 to 1. */
   private visit: { pose: CameraPose; share: number; rate: number } | null = null;
@@ -183,6 +186,7 @@ export class CameraRig {
 
   /** Pointer position in the frame, each axis from -1 to 1. */
   glance(x: number, y: number): void {
+    if (this.intent) return;
     this.pointer.x.goal = x;
     this.pointer.y.goal = y;
   }
@@ -208,8 +212,10 @@ export class CameraRig {
   }
 
   update(dt: number): void {
-    this.time += dt;
     const { pose, offset, pointer, camera } = this;
+    this.ease.goal = this.intent ? 0 : 1;
+    this.time += dt * this.ease.step(dt, HANDLING);
+    if (this.intent) for (const spring of [pointer.x, pointer.y]) spring.goal = spring.value;
     for (const spring of Object.values(pose)) spring.step(dt, TRAVEL);
     for (const spring of Object.values(offset)) spring.step(dt, HANDLING);
     const lively = this.still ? 0 : this.liveliness.step(dt, TRAVEL);

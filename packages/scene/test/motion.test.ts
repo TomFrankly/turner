@@ -100,4 +100,17 @@ describe('CameraRig', () => {
     const distance = own.position.distanceTo(pose.position);
     expect(furthest).toBeLessThan((distance * 1.95) / 60 + 0.1);
   });
+
+  it('comes to rest while the hand is busy, whatever the pointer does', () => {
+    const camera = new PerspectiveCamera(40, 1.6);
+    const rig = new CameraRig(camera);
+    rig.setView('desk', true);
+    for (let i = 0; i < 60; i++) rig.update(1 / 60);
+    rig.intent = true;
+    for (let i = 0; i < 90; i++) rig.update(1 / 60);
+    const before = camera.position.clone();
+    rig.glance(1, 1);
+    for (let i = 0; i < 60; i++) rig.update(1 / 60);
+    expect(camera.position.distanceTo(before)).toBeLessThan(0.01);
+  });
 });
