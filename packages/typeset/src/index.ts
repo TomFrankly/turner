@@ -1,9 +1,12 @@
 import type { Book, LaidOutBook } from '@turner/core';
 import { PagePainter, type Context2D } from './raster.ts';
+import type { Steps } from './steps.ts';
 import { BookTypesetter, type TypesetterOptions } from './typesetter.ts';
 
 export interface Typesetter {
   layout(book: Book): LaidOutBook;
+  /** The same layout in steps, for callers that share a thread with an animation. */
+  layoutSteps(book: Book): Steps<LaidOutBook>;
   /** Draws one page, `widthPx` wide, at the origin of the context. */
   drawPage(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void;
 }
@@ -14,6 +17,7 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
   let painter: PagePainter | undefined;
   return {
     layout: (book) => typesetter.layout(book),
+    layoutSteps: (book) => typesetter.layoutSteps(book),
     drawPage(ctx, book, pageIndex, widthPx) {
       painter ??= new PagePainter(typesetter.faces());
       painter.draw(ctx, book, pageIndex, widthPx);
@@ -21,8 +25,9 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
   };
 }
 
-export { createPageRasterizer, defaultInk } from './raster.ts';
+export { createPageRasterizer, defaultInk, PagePainter } from './raster.ts';
 export type { PageInk, PageRasterizerOptions } from './raster.ts';
+export { finish, type Steps } from './steps.ts';
 export { defaultStyle, resolveStyle } from './style.ts';
 export type { BookStyle, FaceSpec, RunningHead, StyleOverrides, TypeFamily } from './style.ts';
 export type { FontLoader, TypesetFontRef } from './fonts.ts';

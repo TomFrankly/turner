@@ -1,4 +1,5 @@
 import type { DisplayItem } from '@turner/core';
+import type { Steps } from './steps.ts';
 
 /**
  * Chapter pagination by dynamic programming, in the spirit of M. F. Plass, "Optimal Pagination
@@ -82,7 +83,8 @@ interface Cut {
   depth: number;
 }
 
-export function paginate(blocks: FlowBlock[], options: PaginateOptions): PlannedPage[] {
+/** Runs in steps; see `Steps`. */
+export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<PlannedPage[]> {
   const { lines: full, startsOn, firstDepth, minLastPage = 6 } = options;
   const startVerso = startsOn === 'verso';
   const depths = DEPTH_COST.map(([delta, cost]) => [full + delta, cost] as const);
@@ -98,13 +100,14 @@ export function paginate(blocks: FlowBlock[], options: PaginateOptions): Planned
     if (firstDepth === undefined ? depth > full : depth !== firstDepth) continue;
     keep(states, { used: 0, verso: startVerso, depth, cost, previous: null, option: 0, cuts: [] });
   }
-  if (states.size === 0) return paginate(blocks, { ...options, firstDepth: undefined });
+  if (states.size === 0) return yield* paginate(blocks, { ...options, firstDepth: undefined });
 
-  blocks.forEach((block, b) => {
+  for (const [b, block] of blocks.entries()) {
     const next = new Map<number, State>();
     const held = b > 0 && blocks[b - 1]!.keepWithNext === true;
 
     for (const origin of states.values()) {
+      yield;
       block.options.forEach((choice, option) => {
         const total = choice.lines;
         const done = (s: Omit<State, 'previous' | 'option'>): void =>
@@ -164,7 +167,7 @@ export function paginate(blocks: FlowBlock[], options: PaginateOptions): Planned
       });
     }
     states = next;
-  });
+  }
 
   let best: State | null = null;
   let least = Infinity;

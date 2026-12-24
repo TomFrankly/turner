@@ -1,4 +1,5 @@
 import type { InkColor, LaidOutBook, PageImage, PageRasterizer } from '@turner/core';
+import { finish, type Steps } from './steps.ts';
 import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
 
 export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -52,6 +53,11 @@ export class PagePainter {
 
   /** Fills the whole page, `widthPx` wide, from the origin of the context. */
   draw(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void {
+    finish(this.drawSteps(ctx, book, pageIndex, widthPx));
+  }
+
+  /** `draw`, a run of glyphs at a time. Leave the context alone until it has finished. */
+  *drawSteps(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): Steps<void> {
     const page = book.pages[pageIndex];
     if (!page) throw new RangeError(`No page ${pageIndex}`);
     const k = widthPx / book.trim.width;
@@ -61,6 +67,7 @@ export class PagePainter {
     ctx.fillRect(0, 0, widthPx, Math.round(book.trim.height * k));
 
     for (const item of page.items) {
+      yield;
       ctx.fillStyle = this.#ink[item.color ?? 'text'];
       if (item.type === 'rule') {
         ctx.setTransform(k, 0, 0, k, 0, 0);

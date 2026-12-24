@@ -1,6 +1,7 @@
 import type { DisplayItem, InkColor } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { Paragraph } from './paragraph.ts';
+import { finish } from './steps.ts';
 import type { PageMetrics } from './style.ts';
 import { RunBuilder, type StyledRun, type TextShaper, type TextStyle } from './text.ts';
 
@@ -53,7 +54,7 @@ export class DisplayComposer {
     align: 'justify' | 'center' | 'left' = 'justify',
   ): { items: DisplayItem[]; next: number } {
     const shape = { measure: box.width, align, left: () => 0 };
-    const paragraph = new Paragraph(runs, shape, this.shaper, this.#hyphenator);
+    const paragraph = finish(Paragraph.compose(runs, shape, this.shaper, this.#hyphenator));
     const count = paragraph.bestCount;
     const items: DisplayItem[] = [];
     for (let n = 0; n < count; n++) items.push(...paragraph.draw(count, n, box.x, y + n * leading));

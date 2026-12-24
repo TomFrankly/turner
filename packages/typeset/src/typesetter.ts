@@ -33,6 +33,7 @@ import {
   type RunningHead,
   type StyleOverrides,
 } from './style.ts';
+import { finish, type Steps } from './steps.ts';
 import { TextShaper } from './text.ts';
 
 export interface TypesetterOptions {
@@ -95,6 +96,11 @@ export class BookTypesetter {
   }
 
   layout(book: Book): LaidOutBook {
+    return finish(this.layoutSteps(book));
+  }
+
+  /** The same work in steps of about a paragraph or a page; see `Steps`. */
+  *layoutSteps(book: Book): Steps<LaidOutBook> {
     const { meta } = book;
     const language = patternLanguage(meta.language) ?? meta.language;
     const hyphenator = this.#hyphenators.get(language);
@@ -118,7 +124,7 @@ export class BookTypesetter {
     const front = book.sections.slice(0, firstBody);
     const body = book.sections.slice(firstBody);
 
-    const bodyDrafts = this.#body(body, composer, context, 0);
+    const bodyDrafts = yield* this.#body(body, composer, context, 0);
     const listed = book.sections.filter((s) => !isDisplay(s));
     const wantsContents = listed.filter((s) => s.kind !== 'part').length > 1;
 
@@ -126,7 +132,7 @@ export class BookTypesetter {
     // number of entries, so a trial setting fixes it.
     const display = front.filter(isDisplay);
     const prefatory = front.filter((s) => !isDisplay(s));
-    const build = (entries: ContentsEntry[]): Draft[] => {
+    const build = function* (this: BookTypesetter, entries: ContentsEntry[]): Steps<Draft[]> {
       const drafts: Draft[] = [
         plain('half-title', halfTitle(composer, meta)),
         blank(),
@@ -135,7 +141,7 @@ export class BookTypesetter {
       ];
       for (const section of display) {
         toRecto(drafts);
-        drafts.push(...this.#displaySection(section, context));
+        drafts.push(...(yield* this.#displaySection(section, context)));
       }
       if (wantsContents) {
         toRecto(drafts);
@@ -143,11 +149,11 @@ export class BookTypesetter {
       }
       if (prefatory.length > 0) {
         toRecto(drafts);
-        drafts.push(...this.#body(prefatory, composer, context, drafts.length));
+        drafts.push(...(yield* this.#body(prefatory, composer, context, drafts.length)));
       }
       toRecto(drafts);
       return drafts;
-    };
+    }.bind(this);
     const describe = (folios: Map<string, string>): ContentsEntry[] =>
       listed.map((s) => ({
         kind: s.kind,
@@ -162,8 +168,8 @@ export class BookTypesetter {
         if (d.sectionId && !folios.has(d.sectionId)) folios.set(d.sectionId, format(i + 1));
       });
     number(bodyDrafts, String);
-    number(build(describe(folios)), roman);
-    const frontDrafts = build(describe(folios));
+    number(yield* build(describe(folios)), roman);
+    const frontDrafts = yield* build(describe(folios));
 
     const end: Draft[] = [];
     if (this.style.colophon) {
@@ -173,15 +179,17 @@ export class BookTypesetter {
     const drafts = [...frontDrafts, ...bodyDrafts, ...end];
     if (drafts.length % 2 === 1) drafts.push(blank());
 
-    const pages = drafts.map((draft, index): Page => {
+    const pages: Page[] = [];
+    for (const [index, draft] of drafts.entries()) {
+      yield;
       const inFront = index < frontDrafts.length;
       const n = inFront ? roman(index + 1) : String(index - frontDrafts.length + 1);
       const folio = draft.silent ? null : n;
       const items = this.#page(draft, index, folio, book, composer);
       const page: Page = { index, kind: draft.kind, folio, items };
       if (draft.sectionId) page.sectionId = draft.sectionId;
-      return page;
-    });
+      pages.push(page);
+    }
 
     return {
       meta,
@@ -198,12 +206,12 @@ export class BookTypesetter {
     return [...this.#faces].filter(([key]) => used.has(key)).map(([, face]) => face.ref);
   }
 
-  #body(
+  *#body(
     sections: Section[],
     composer: DisplayComposer,
     context: FlowContext,
     offset: number,
-  ): Draft[] {
+  ): Steps<Draft[]> {
     const drafts: Draft[] = [];
     let part: string | undefined;
     let facing: number | undefined;
@@ -226,9 +234,9 @@ export class BookTypesetter {
         facing = undefined;
       }
 
-      const { blocks, opening } = this.#sectionFlow(section, composer, context);
+      const { blocks, opening } = yield* this.#sectionFlow(section, composer, context);
       if (blocks.length === 0) continue;
-      const planned = paginate(blocks, {
+      const planned = yield* paginate(blocks, {
         lines: this.metrics.lines,
         startsOn: recto() ? 'recto' : 'verso',
         ...(recto() && facing !== undefined ? { firstDepth: facing } : {}),
@@ -254,15 +262,15 @@ export class BookTypesetter {
     return drafts;
   }
 
-  #sectionFlow(
+  *#sectionFlow(
     section: Section,
     composer: DisplayComposer,
     context: FlowContext,
-  ): { blocks: FlowBlock[]; opening: boolean } {
+  ): Steps<{ blocks: FlowBlock[]; opening: boolean }> {
     const flow = new FlowBuilder(context);
     const opening = section.kind !== 'part';
     if (opening) flow.blocks.push(this.#chapterHead(section, composer));
-    flow.section(section.blocks, opening);
+    yield* flow.section(section.blocks, opening);
     return { blocks: flow.finish(), opening };
   }
 
@@ -302,7 +310,7 @@ export class BookTypesetter {
   }
 
   /** Dedications and epigraphs: set as centred or quiet text, high on their own page. */
-  #displaySection(section: Section, context: FlowContext): Draft[] {
+  *#displaySection(section: Section, context: FlowContext): Steps<Draft[]> {
     const flow = new FlowBuilder(context);
     flow.blocks.push(solid(DISPLAY_SINK, () => []));
     if (section.kind === 'dedication') {
@@ -311,15 +319,15 @@ export class BookTypesetter {
         variant: 'inscription' as const,
         blocks: section.blocks,
       };
-      flow.section([inscription], false);
-    } else flow.section([{ type: 'quote', blocks: section.blocks }], false);
+      yield* flow.section([inscription], false);
+    } else yield* flow.section([{ type: 'quote', blocks: section.blocks }], false);
     const blocks = flow.finish();
-    return paginate(blocks, { lines: this.metrics.lines, startsOn: 'recto', minLastPage: 0 }).map(
-      (page) => ({
-        ...plain('dedication', (x) => this.#text(blocks, page, x)),
-        sectionId: section.id,
-      }),
-    );
+    const { lines } = this.metrics;
+    const planned = yield* paginate(blocks, { lines, startsOn: 'recto', minLastPage: 0 });
+    return planned.map((page) => ({
+      ...plain('dedication', (x) => this.#text(blocks, page, x)),
+      sectionId: section.id,
+    }));
   }
 
   #text(blocks: FlowBlock[], page: PlannedPage, x: number): DisplayItem[] {

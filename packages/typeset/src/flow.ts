@@ -3,6 +3,7 @@ import type { Hyphenator } from './hyphenate.ts';
 import { makeInitial } from './initial.ts';
 import { asterism, type Ornament } from './ornaments.ts';
 import type { FlowBlock } from './paginate.ts';
+import type { Steps } from './steps.ts';
 import { Paragraph, type ParagraphShape } from './paragraph.ts';
 import { TextShaper, type StyledRun, type TextStyle } from './text.ts';
 
@@ -74,12 +75,14 @@ export class FlowBuilder {
   }
 
   /** Adds a section's blocks. With `initial`, the first paragraph opens with a drop capital. */
-  section(blocks: readonly Block[], initial: boolean): void {
+  *section(blocks: readonly Block[], initial: boolean): Steps<void> {
     const column: Column = { left: 0, right: 0, size: this.#base, italic: false };
-    blocks.forEach((block, i) => {
-      if (i === 0 && initial && block.type === 'paragraph' && this.#opening(block.inlines)) return;
-      this.#block(block, column);
-    });
+    for (const [i, block] of blocks.entries()) {
+      if (i === 0 && initial && block.type === 'paragraph') {
+        if (yield* this.#opening(block.inlines)) continue;
+      }
+      yield* this.#block(block, column);
+    }
   }
 
   #push(block: FlowBlock): void {
@@ -102,14 +105,15 @@ export class FlowBuilder {
     if (last) last.keepWithNext = true;
   }
 
-  #block(block: Block, column: Column): void {
+  *#block(block: Block, column: Column): Steps<void> {
+    yield;
     const { shaper } = this.#context;
     const text = this.#textStyle(column);
     switch (block.type) {
       case 'paragraph': {
         const indent = this.#flush || block.continuation ? 0 : shaper.style.indent * this.#base;
         this.#flush = false;
-        this.#paragraph(shaper.fromInlines, block.inlines, text, column, indent);
+        yield* this.#paragraph(shaper.fromInlines, block.inlines, text, column, indent);
         break;
       }
       case 'heading': {
@@ -120,7 +124,7 @@ export class FlowBuilder {
             : block.level === 2
               ? shaper.smallCaps(this.#base, 0.08)
               : shaper.body({ face: 'italic' });
-        this.#centered(
+        yield* this.#centered(
           shaper.fromInlines(block.inlines, style).map((r) => ({ ...r, style })),
           block.inlines,
         );
@@ -139,8 +143,8 @@ export class FlowBuilder {
         if (block.variant === 'extract') inner.size = column.size * 0.94;
         for (const child of block.blocks) {
           if (block.variant === 'inscription' && child.type === 'paragraph') {
-            this.#centered(this.#capsRuns(child.inlines), child.inlines, inner);
-          } else this.#block(child, inner);
+            yield* this.#centered(this.#capsRuns(child.inlines), child.inlines, inner);
+          } else yield* this.#block(child, inner);
         }
         this.#space(1);
         // A paragraph after a quotation is a new one unless the source says otherwise.
@@ -148,7 +152,7 @@ export class FlowBuilder {
         break;
       }
       case 'verse':
-        this.#verse(block, column);
+        yield* this.#verse(block, column);
         break;
       case 'attribution': {
         // It belongs to the lines above, so it closes up to them.
@@ -161,7 +165,7 @@ export class FlowBuilder {
           align: 'right',
           left: () => column.left,
         };
-        this.#set(runs, shape, block.inlines);
+        yield* this.#set(runs, shape, block.inlines);
         break;
       }
       case 'break':
@@ -193,13 +197,13 @@ export class FlowBuilder {
     return inlines.map(({ text }) => ({ text, style }));
   }
 
-  #paragraph(
+  *#paragraph(
     convert: TextShaper['fromInlines'],
     inlines: readonly Inline[],
     style: TextStyle,
     column: Column,
     indent: number,
-  ): void {
+  ): Steps<void> {
     const beside = this.#beside;
     this.#beside = [];
     const shape: ParagraphShape = {
@@ -208,40 +212,40 @@ export class FlowBuilder {
       left: (n) => column.left + (beside[n] ?? 0) + (n === 0 ? indent : 0),
     };
     const runs = convert.call(this.#context.shaper, inlines, style);
-    if (beside.length === 0) return this.#set(runs, shape, inlines);
-    const paragraph = this.#compose(runs, shape);
+    if (beside.length === 0) return yield* this.#set(runs, shape, inlines);
+    const paragraph = yield* this.#compose(runs, shape);
     this.#fixed(paragraph, beside);
   }
 
-  #compose(runs: StyledRun[], shape: ParagraphShape, final = true): Paragraph {
+  #compose(runs: StyledRun[], shape: ParagraphShape, final = true): Steps<Paragraph> {
     const { shaper, hyphenator } = this.#context;
-    return new Paragraph(runs, shape, shaper, hyphenator, final);
+    return Paragraph.compose(runs, shape, shaper, hyphenator, final);
   }
 
   /** Adds a paragraph, breaking it where its inlines force a new line. */
-  #set(runs: StyledRun[], shape: ParagraphShape, inlines: readonly Inline[]): void {
+  *#set(runs: StyledRun[], shape: ParagraphShape, inlines: readonly Inline[]): Steps<void> {
     const pieces = splitAtBreaks(runs, inlines);
-    pieces.forEach((piece, i) => {
+    for (const [i, piece] of pieces.entries()) {
       const continued: ParagraphShape = i === 0 ? shape : { ...shape, left: () => shape.left(1e6) };
       if (i > 0) this.#keepWithPrevious();
-      this.#push(textBlock(this.#compose(piece, continued, i === pieces.length - 1)));
-    });
+      this.#push(textBlock(yield* this.#compose(piece, continued, i === pieces.length - 1)));
+    }
   }
 
-  #centered(runs: StyledRun[], inlines: readonly Inline[], column?: Column): void {
+  *#centered(runs: StyledRun[], inlines: readonly Inline[], column?: Column): Steps<void> {
     const { measure } = this.#context;
     const left = column?.left ?? measure * 0.08;
     const right = column?.right ?? measure * 0.08;
     const shape: ParagraphShape = { measure: measure - right, align: 'center', left: () => left };
     const pieces = splitAtBreaks(runs, inlines);
-    pieces.forEach((piece, i) => {
+    for (const [i, piece] of pieces.entries()) {
       const last = i === pieces.length - 1;
-      const block = textBlock(this.#compose(piece, shape, last));
+      const block = textBlock(yield* this.#compose(piece, shape, last));
       this.#push({ ...block, minHead: 99, minTail: 99, keepWithNext: !column || !last });
-    });
+    }
   }
 
-  #verse(verse: Extract<Block, { type: 'verse' }>, column: Column): void {
+  *#verse(verse: Extract<Block, { type: 'verse' }>, column: Column): Steps<void> {
     const { shaper, measure } = this.#context;
     const style = this.#textStyle(column);
     const step = this.#base * 1.2;
@@ -257,27 +261,30 @@ export class FlowBuilder {
     // The poem is centred on its longest line; lines that do not fit turn over with an indent.
     const left = column.left + Math.max(0, (room - widest) / 2);
     this.#space(1);
-    lines.forEach(({ runs, indent }, i) => {
-      if (!runs.some((r) => r.text.trim())) return this.#space(1);
+    for (const [i, { runs, indent }] of lines.entries()) {
+      if (!runs.some((r) => r.text.trim())) {
+        this.#space(1);
+        continue;
+      }
       const shape: ParagraphShape = {
         measure: measure - column.right,
         align: 'left',
         left: (n) => left + indent + (n > 0 ? 2 * step : 0),
       };
       if (i === lines.length - 1) this.#keepWithPrevious();
-      const block = textBlock(this.#compose(runs, shape));
+      const block = textBlock(yield* this.#compose(runs, shape));
       this.#push(i === 0 ? { ...block, keepWithNext: true } : block);
-    });
+    }
     this.#space(1);
     this.#flush = false;
   }
 
   /** The first paragraph of a chapter. Returns false if it cannot carry an initial. */
-  #opening(inlines: readonly Inline[]): boolean {
+  *#opening(inlines: readonly Inline[]): Steps<boolean> {
     const { shaper, measure } = this.#context;
     const initial = makeInitial(inlines, shaper.style.dropCapLines, shaper);
     if (!initial) return false;
-    const paragraph = this.#compose(initial.rest, {
+    const paragraph = yield* this.#compose(initial.rest, {
       measure,
       align: 'justify',
       left: (n) => initial.indents[n] ?? 0,

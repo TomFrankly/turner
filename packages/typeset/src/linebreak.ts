@@ -11,6 +11,8 @@
  *  - runs of hyphens, and the same word at the edge of successive lines, are discouraged.
  */
 
+import { finish, type Steps } from './steps.ts';
+
 /** A place where a line may end. Widths are cumulative and leave word spaces out. */
 export interface Breakpoint {
   /** Width of everything up to here if the line ends here, hyphen included. */
@@ -84,20 +86,28 @@ const fitnessClass = (ratio: number): number =>
  * the last entry its end. Returns settings by line count; there is always at least one.
  */
 export function breakLines(breaks: Breakpoint[], options: LineBreakOptions): Map<number, Setting> {
-  const base = options.tolerance ?? 1.25;
-  for (const tolerance of [base, base * 2, base * 5]) {
-    const settings = attempt(breaks, options, tolerance, false);
-    if (settings.size > 0) return settings;
-  }
-  return attempt(breaks, options, Infinity, true);
+  return finish(breakLineSteps(breaks, options));
 }
 
-function attempt(
+/** `breakLines`, pausing after each breakpoint. */
+export function* breakLineSteps(
+  breaks: Breakpoint[],
+  options: LineBreakOptions,
+): Steps<Map<number, Setting>> {
+  const base = options.tolerance ?? 1.25;
+  for (const tolerance of [base, base * 2, base * 5]) {
+    const settings = yield* attempt(breaks, options, tolerance, false);
+    if (settings.size > 0) return settings;
+  }
+  return yield* attempt(breaks, options, Infinity, true);
+}
+
+function* attempt(
   breaks: Breakpoint[],
   options: LineBreakOptions,
   tolerance: number,
   emergency: boolean,
-): Map<number, Setting> {
+): Steps<Map<number, Setting>> {
   const { space, expansion } = options;
   const last = breaks.length - 1;
   let active: Node[] = [
@@ -105,6 +115,7 @@ function attempt(
   ];
 
   for (let b = 1; b <= last; b++) {
+    yield;
     const end = breaks[b]!;
     const final = b === last;
     const best = new Map<number, Node>();

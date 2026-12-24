@@ -1,6 +1,7 @@
 import type { GlyphRun } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
-import { breakLines, type Breakpoint, type BrokenLine, type Setting } from './linebreak.ts';
+import { breakLineSteps, type Breakpoint, type BrokenLine, type Setting } from './linebreak.ts';
+import type { Steps } from './steps.ts';
 import type { Fragment, StyledRun, TextShaper } from './text.ts';
 import { RunBuilder } from './text.ts';
 
@@ -44,7 +45,8 @@ const OPENING = /[“‘([]$/;
  * paragraph end only where the breaker chose or where the source forces a break.
  */
 export class Paragraph {
-  readonly settings: Map<number, Setting>;
+  /** The best way to set the text in each attainable number of lines. */
+  settings: ReadonlyMap<number, Setting> = new Map();
   readonly shape: ParagraphShape;
   readonly #shaper: TextShaper;
   readonly #runs: StyledRun[];
@@ -55,13 +57,11 @@ export class Paragraph {
   readonly #fragments = new Map<number, Fragment>();
   readonly #final: boolean;
 
-  /** `final` is false when a forced break, not the end of the paragraph, ends the text. */
-  constructor(
+  private constructor(
     runs: StyledRun[],
     shape: ParagraphShape,
     shaper: TextShaper,
-    hyphenator: Hyphenator | null,
-    final = true,
+    final: boolean,
   ) {
     this.shape = shape;
     this.#shaper = shaper;
@@ -75,11 +75,28 @@ export class Paragraph {
       return start;
     });
     this.#split();
+  }
 
-    const { style } = shaper;
+  /** `final` is false when a forced break, not the end of the paragraph, ends the text. */
+  static *compose(
+    runs: StyledRun[],
+    shape: ParagraphShape,
+    shaper: TextShaper,
+    hyphenator: Hyphenator | null,
+    final = true,
+  ): Steps<Paragraph> {
+    const paragraph = new Paragraph(runs, shape, shaper, final);
+    yield* paragraph.#break(hyphenator);
+    return paragraph;
+  }
+
+  *#break(hyphenator: Hyphenator | null): Steps<void> {
+    const { shape } = this;
+    const { style } = this.#shaper;
     const size = this.#runs[0]?.style.size ?? style.fontSize;
     const justified = shape.align === 'justify';
-    this.settings = breakLines(this.#breakpoints(justified ? hyphenator : null), {
+    const breaks = yield* this.#breakpoints(justified ? hyphenator : null);
+    this.settings = yield* breakLineSteps(breaks, {
       measure: (line) => shape.measure - shape.left(line),
       space: justified
         ? {
@@ -144,7 +161,7 @@ export class Paragraph {
     return fragment;
   }
 
-  #breakpoints(hyphenator: Hyphenator | null): Breakpoint[] {
+  *#breakpoints(hyphenator: Hyphenator | null): Steps<Breakpoint[]> {
     const chunks = this.#chunks;
     const breaks: Breakpoint[] = [];
     const add = (site: Site, b: Breakpoint): void => {
@@ -182,6 +199,7 @@ export class Paragraph {
     );
     let width = 0;
     for (let k = 0; k < chunks.length; k++) {
+      yield;
       const { start, end, tied } = chunks[k]!;
       const text = this.#text.slice(start, end);
       const whole = this.#fragment(start, end);
