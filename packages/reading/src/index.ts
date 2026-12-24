@@ -8,7 +8,7 @@ export {
   type TextLoaders,
 } from './source.ts';
 export { bookDimensions, closedThickness, jacketSize, type JacketSize } from './dimensions.ts';
-export { copyPose, newPose, transformPose, type ClosedBookPose } from './pose.ts';
+export { copyPose, deskPose, newPose, transformPose, type ClosedBookPose } from './pose.ts';
 export {
   changeType,
   readTypeChoices,

@@ -1,5 +1,5 @@
 import type { BookSize } from '@turner/core';
-import { type Box3, Matrix4, Quaternion, Vector3 } from 'three';
+import { type Box3, Matrix4, type Object3D, Quaternion, Vector3 } from 'three';
 
 /**
  * Where a closed book is. The axes are those of `@turner/core`: +x runs from the spine to the fore-edge,
@@ -86,3 +86,20 @@ const HALF_TURN_BACK = HALF_TURN.clone().invert();
 const origin = new Vector3();
 const scale = new Vector3();
 const turn = new Quaternion();
+
+/** Where a closed book lies when it is put down, front cover up, at the origin of `anchor`. */
+export function deskPose(
+  book: Pick<PlaceableBook, 'closedBounds'>,
+  anchor: Object3D,
+): ClosedBookPose {
+  anchor.updateWorldMatrix(true, false);
+  const at = { closedBounds: book.closedBounds, ...HOME };
+  return transformPose(poseOf(at, false, newPose()), anchor.matrixWorld);
+}
+
+/** A book by itself, as its parent has it. */
+export const HOME = {
+  position: new Vector3(),
+  quaternion: new Quaternion(),
+  scale: new Vector3(1, 1, 1),
+};

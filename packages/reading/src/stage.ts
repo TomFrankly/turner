@@ -136,27 +136,27 @@ export class ContactShadow extends Mesh<PlaneGeometry, ShaderMaterial> {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
         uniforms: {
-          half: { value: new Vector2(1, 1) },
+          extent: { value: new Vector2(1, 1) },
           blur: { value: 1 },
           strength: { value: 0 },
           color: { value: new Color(0.02, 0.012, 0.008) },
         },
         vertexShader: /* glsl */ `
-          uniform vec2 half;
+          uniform vec2 extent;
           uniform float blur;
           varying vec2 at;
           void main() {
-            at = position.xy * 2.0 * (half + 2.0 * blur);
+            at = position.xy * 2.0 * (extent + 2.0 * blur);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 0.0, 1.0);
           }`,
         fragmentShader: /* glsl */ `
-          uniform vec2 half;
+          uniform vec2 extent;
           uniform float blur;
           uniform float strength;
           uniform vec3 color;
           varying vec2 at;
           void main() {
-            vec2 q = abs(at) - half;
+            vec2 q = abs(at) - extent;
             float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
             float shade = 1.0 - smoothstep(-blur, 2.0 * blur, outside);
             gl_FragColor = vec4(color, strength * shade * shade);
@@ -170,8 +170,8 @@ export class ContactShadow extends Mesh<PlaneGeometry, ShaderMaterial> {
 
   /** `width` and `depth` of what casts it, and its height above the surface, cm. */
   set(width: number, depth: number, height: number, strength: number): void {
-    const { half, blur, strength: level } = this.material.uniforms;
-    half!.value.set(width / 2, depth / 2);
+    const { extent, blur, strength: level } = this.material.uniforms;
+    extent!.value.set(width / 2, depth / 2);
     blur!.value = 0.5 + 0.35 * Math.max(0, height);
     level!.value = strength;
     this.visible = strength > 0.002;

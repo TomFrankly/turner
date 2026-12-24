@@ -10,6 +10,7 @@ import {
 import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
 import type { Mood, Study } from '@turner/scene';
 import { listenForKeys, Presence, type Commands } from './input.ts';
+import { Shelving } from './shelving.ts';
 import { Contents } from './ui/contents.ts';
 import { Controls } from './ui/controls.ts';
 import { element } from './ui/dom.ts';
@@ -29,7 +30,7 @@ export interface ReaderOptions extends Omit<ReadingOptions, 'host' | 'startAt' |
 /** The page around one book: its address, controls and hints, and the clock. */
 export class Reader {
   readonly session: ReadingSession;
-  readonly #study: Study;
+  readonly study: Study;
   readonly #hints = new Hints('turner:learned');
   readonly #controls: Controls;
   readonly #contents = new Contents((entry) => this.#choose(entry));
@@ -49,11 +50,12 @@ export class Reader {
   #lastSpread = 0;
   /** What was last read out: the pages, and the layout they belong to. */
   #spokenPages = '';
+  readonly #shelving: Shelving | undefined;
   #lastFrame = 0;
   #frame = 0;
 
   constructor({ canvas, root, study, type, ...reading }: ReaderOptions) {
-    this.#study = study;
+    this.study = study;
     this.#type = type;
     this.session = new ReadingSession({
       ...reading,
@@ -70,7 +72,7 @@ export class Reader {
     const { session } = this;
 
     const commands: Commands = {
-      next: () => session.advance(1),
+      next: () => this.#shelving?.takeUp() || session.advance(1),
       previous: () => session.advance(-1),
       first: () => session.goToPage(0),
       // The last recto; its verso and the endpaper lie one turn further on.
@@ -78,6 +80,7 @@ export class Reader {
       leave: () => {
         if (this.#contents.open) this.#showContents(false);
         else if (this.#typePanel.open) this.#showType(false);
+        else if (session.book.state.phase === 'closed') this.#shelving?.putBack();
         else session.close();
       },
       contents: () => this.#showContents(!this.#contents.open),
@@ -138,6 +141,7 @@ export class Reader {
     session.addEventListener('hold', ({ active }) => active && this.#hints.withdraw());
 
     study.setMood(this.#mood, { immediate: true });
+    if (reading.stage === 'air') this.#shelving = new Shelving(session, study, canvas);
     const { title, author } = session.text;
     this.#spoken.textContent = `${title}, by ${author}. The book is closed. Press the right arrow key to open it.`;
   }
@@ -162,7 +166,7 @@ export class Reader {
     const { session } = this;
     if (!session.step(dt)) return;
     this.#sounds.frame();
-    if (session.needsHost) this.#study.render(dt);
+    if (session.needsHost) this.study.render(dt);
     session.render();
     this.#speak();
   }
@@ -271,7 +275,7 @@ export class Reader {
   #changeLight(): void {
     this.#mood = this.#mood === 'afternoon' ? 'evening' : 'afternoon';
     memory.keep('mood', this.#mood);
-    this.#study.setMood(this.#mood);
+    this.study.setMood(this.#mood);
     this.#sounds.setMood(this.#mood);
   }
 

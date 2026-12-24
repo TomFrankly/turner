@@ -9,7 +9,7 @@ import {
 } from '@turner/book';
 import type { BookDimensions, TocEntry } from '@turner/core';
 import type { BookExtent, CameraPose, PageSide, StudyView } from '@turner/scene/rig';
-import { EventDispatcher, Matrix4, Quaternion, Vector3, type Vector3Like } from 'three';
+import { EventDispatcher, Matrix4, Vector3, type Vector3Like } from 'three';
 import { AirStage } from './air/AirStage.ts';
 import {
   bookDimensions,
@@ -26,6 +26,7 @@ import { memory } from './memory.ts';
 import { PageGestures } from './page-gestures.ts';
 import {
   copyPose,
+  HOME,
   newPose,
   placeClosed,
   poseOf,
@@ -694,13 +695,6 @@ export function openText(
   // A finished layout is of the book in its own style.
   return layouts.open({ bookId: id, book, style, layout: style === own ? layout : undefined });
 }
-
-/** Standing by itself on the stage. */
-const HOME = {
-  position: new Vector3(),
-  quaternion: new Quaternion(),
-  scale: new Vector3(1, 1, 1),
-};
 
 function extentOf(dimensions: BookDimensions): BookExtent {
   return {
