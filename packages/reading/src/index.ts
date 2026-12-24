@@ -1,4 +1,4 @@
-export { ReadingSession, type ReadingEvents, type ReadingOptions } from './session.ts';
+export { openText, ReadingSession, type ReadingEvents, type ReadingOptions } from './session.ts';
 export type { ReadingHost, ReadingStage, Views } from './stage.ts';
 export {
   loadManifest,
@@ -7,8 +7,16 @@ export {
   type ReadingText,
   type TextLoaders,
 } from './source.ts';
-export { bookDimensions, closedThickness, jacketSize } from './dimensions.ts';
+export { bookDimensions, closedThickness, jacketSize, type JacketSize } from './dimensions.ts';
 export { copyPose, newPose, transformPose, type ClosedBookPose } from './pose.ts';
+export {
+  changeType,
+  readTypeChoices,
+  STANDARD_TYPE,
+  TYPE_OPTIONS,
+  type TypeChoices,
+  type TypeOption,
+} from './type-choices.ts';
 export { memory, type Place } from './memory.ts';
 export {
   LayoutService,

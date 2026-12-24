@@ -1,5 +1,5 @@
-import { headingOf, sectionAt, type Folios, type LayoutSummary } from '../layout/folios.ts';
-import type { SoundMode } from '../sound/index.ts';
+import { headingOf, sectionAt, type Folios, type LayoutSummary } from '@turner/reading';
+import type { SoundMode } from '@turner/reading/sound';
 import { element } from './dom.ts';
 
 export interface ControlHandlers {
@@ -7,6 +7,7 @@ export interface ControlHandlers {
   view(): void;
   light?: () => void;
   sound(): void;
+  type(): void;
   /** Called when the reader lets go of the scrubber. */
   seek(leavesTurned: number): void;
 }
@@ -25,6 +26,7 @@ export class Controls {
     'aria-label': 'Reading controls',
   });
   readonly contentsButton = button('Contents', 'Contents (C)');
+  readonly typeButton = button('Type', 'Size and spacing of the type (T, + and −)');
   readonly #sound = button('Sound', 'Sound (S)');
   readonly #soundName = element('span', { class: 'setting' });
   readonly #marks = element('div', { class: 'marks' });
@@ -46,7 +48,9 @@ export class Controls {
     this.#sound.addEventListener('click', handlers.sound);
     const view = button('View', 'Look closer or further away (V)');
     view.addEventListener('click', handlers.view);
-    const toggles = element('div', { class: 'toggles' }, view);
+    this.typeButton.setAttribute('aria-controls', 'type');
+    this.typeButton.addEventListener('click', handlers.type);
+    const toggles = element('div', { class: 'toggles' }, this.typeButton, view);
     if (handlers.light) {
       const light = button('Light', 'Time of day (L)');
       light.addEventListener('click', handlers.light);
@@ -75,6 +79,7 @@ export class Controls {
       ),
     );
     this.setContentsOpen(false);
+    this.setTypeOpen(false);
   }
 
   setLayout(summary: LayoutSummary, folios: Folios): void {
@@ -102,6 +107,10 @@ export class Controls {
 
   setContentsOpen(open: boolean): void {
     this.contentsButton.setAttribute('aria-expanded', String(open));
+  }
+
+  setTypeOpen(open: boolean): void {
+    this.typeButton.setAttribute('aria-expanded', String(open));
   }
 
   #describe(leavesTurned: number): void {

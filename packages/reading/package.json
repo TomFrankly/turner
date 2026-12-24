@@ -5,7 +5,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sound": "./src/sound/index.ts"
   },
   "dependencies": {
     "@turner/book": "0.1.0",
@@ -13,5 +14,8 @@
     "@turner/scene": "0.1.0",
     "@turner/typeset": "0.1.0",
     "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@turner/library": "0.1.0"
   }
 }

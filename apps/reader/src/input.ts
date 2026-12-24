@@ -3,12 +3,15 @@ export interface Commands {
   previous(): void;
   first(): void;
   last(): void;
-  /** Leaves whatever is innermost: the contents, then the book. */
+  /** Leaves whatever is innermost: the contents or the type, then the book. */
   leave(): void;
   contents(): void;
   view(): void;
   light(): void;
   sound(): void;
+  type(): void;
+  larger(): void;
+  smaller(): void;
 }
 
 const KEYS: Record<string, keyof Commands> = {
@@ -24,6 +27,12 @@ const KEYS: Record<string, keyof Commands> = {
   v: 'view',
   l: 'light',
   s: 'sound',
+  t: 'type',
+  '+': 'larger',
+  // The same key without Shift.
+  '=': 'larger',
+  '-': 'smaller',
+  _: 'smaller',
 };
 
 export function listenForKeys(commands: Commands): void {

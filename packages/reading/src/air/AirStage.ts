@@ -54,6 +54,7 @@ export class AirStage implements ReadingStage {
     this.#host = host;
     this.#rig = new CameraRig(this.camera, frameInAir);
     this.#controls = new StudyControls(this.#rig, host.element);
+    this.#controls.wheelAtDesk = false;
     const rig = this.#rig;
     this.views = {
       get view() {

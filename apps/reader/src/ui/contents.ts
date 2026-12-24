@@ -1,5 +1,5 @@
 import type { TocEntry } from '@turner/core';
-import { headingOf } from '../layout/folios.ts';
+import { headingOf } from '@turner/reading';
 import { element } from './dom.ts';
 
 export class Contents {

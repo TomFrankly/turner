@@ -2,7 +2,7 @@
  * Cuts the bundled sounds from their source recordings, listed in docs/CREDITS.md, and writes the table
  * of where each one lies. Needs ffmpeg. The recordings are read from a folder, named by Freesound number:
  *
- *   npx tsx apps/reader/scripts/cut-sounds.ts path/to/recordings
+ *   npx tsx packages/reading/scripts/cut-sounds.ts path/to/recordings
  */
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';

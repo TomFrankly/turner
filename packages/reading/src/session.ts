@@ -8,10 +8,15 @@ import {
 } from '@turner/book';
 import type { BookDimensions, TocEntry } from '@turner/core';
 import type { BookExtent, CameraPose, PageSide, StudyView } from '@turner/scene/rig';
-import type { StyleOverrides } from '@turner/typeset';
 import { EventDispatcher, Matrix4, Quaternion, Vector3, type Vector3Like } from 'three';
 import { AirStage } from './air/AirStage.ts';
-import { bookDimensions, closedThickness } from './dimensions.ts';
+import {
+  bookDimensions,
+  closedThickness,
+  jacketSize,
+  styleOf,
+  type JacketSize,
+} from './dimensions.ts';
 import { Flight } from './flight.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
 import type { TextPlace } from './layout/protocol.ts';
@@ -27,6 +32,7 @@ import {
   type ClosedBookPose,
 } from './pose.ts';
 import type { ReadingText } from './source.ts';
+import { STANDARD_TYPE, styleWith, type TypeChoices } from './type-choices.ts';
 import { DeskStage, type ReadingHost, type ReadingStage } from './stage.ts';
 
 /** Frames narrower than this, width over height, show one page at a time. */
@@ -37,11 +43,20 @@ const NEARLY_SHUT = 0.04;
 export interface ReadingOptions {
   text: ReadingText;
   cover: JacketArt;
+  /** How the reader likes the type; by default, as the book has it. */
+  type?: TypeChoices;
+  /** Artwork for boards of another size, as when larger type makes a thicker book. */
+  coverFor?: (size: JacketSize) => Promise<JacketArt>;
   host: ReadingHost;
   /** On a desk in the host's scene, or in the air before its camera. */
   stage: 'desk' | 'air';
   /** Shared between sessions that follow each other; by default each has its own. */
   layouts?: LayoutService;
+  /**
+   * The text, already being set: what `openText` returned for the same `layouts`, `text` and `type`. The
+   * session closes it.
+   */
+  layout?: Layout;
   /** Resolution and number of page pictures. */
   textures?: Partial<PageTexturesOptions>;
   /**
@@ -92,8 +107,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   readonly #gestures: PageGestures;
   readonly #stillness = matchMedia('(prefers-reduced-motion: reduce)');
   #volume: Volume;
+  #cover: JacketArt;
   #interaction: BookInteraction;
-  #style: StyleOverrides | undefined;
+  #type: TypeChoices;
   #summary: LayoutSummary | undefined;
   #folios = new Folios([]);
   #phase: BookPhase = 'closed';
@@ -121,7 +137,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#options = options;
     const { host, text } = options;
     this.text = text;
-    this.#style = text.style;
+    this.#type = options.type ?? STANDARD_TYPE;
+    this.#cover = options.cover;
     this.stage = options.stage === 'air' ? new AirStage(host) : new DeskStage(host);
     this.#ownsLayouts = !options.layouts;
     this.#layouts = options.layouts ?? new LayoutService();
@@ -131,10 +148,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       advance: (direction) => this.advance(direction),
     });
 
-    const layout = this.#openLayout();
-    const pageCount = bookDimensions(text).leafCount * 2;
-    const page = memory.recallPlace(text.id, pageCount) ?? 0;
-    [this.#volume, this.#interaction] = this.#put(this.#bind(layout, pageCount, page), page);
+    const layout = this.#openFirstLayout();
+    const dimensions = bookDimensions(text);
+    const page = memory.recallPlace(text.id, dimensions.leafCount * 2) ?? 0;
+    [this.#volume, this.#interaction] = this.#put(this.#bind(layout, dimensions, page), page);
   }
 
   get book(): BookObject {
@@ -194,8 +211,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.stage.needsHost;
   }
 
-  get style(): StyleOverrides | undefined {
-    return this.#style;
+  get type(): TypeChoices {
+    return this.#type;
   }
 
   open(): void {
@@ -246,23 +263,24 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   }
 
   /**
-   * Sets the text anew in another style. The present pages can be read and turned until the new ones are
+   * Sets the text anew as the reader likes it. The present pages can be read and turned until the new ones are
    * drawn; then the same words are in view on the new page. Resolves when they are, or when a later call
    * has made this one pointless.
    */
-  async setStyle(style: StyleOverrides | undefined): Promise<void> {
+  async setType(type: TypeChoices): Promise<void> {
     const turn = ++this.#restyling;
     this.#dropProof();
-    const layout = this.#layouts.open({
-      bookId: this.text.id,
-      book: this.text.book,
-      style,
-    });
+    const layout = openText(this.#layouts, this.text, type);
     const stale = () => this.#disposed || turn !== this.#restyling;
     try {
       // The first setting may itself still be in progress.
       const summary = await layout.ready;
       await this.ready;
+      // The same paper, more or less of it.
+      const dimensions = { ...this.book.dimensions, leafCount: summary.pageCount / 2 };
+      const cover = await this.#options.coverFor?.(jacketSize(dimensions));
+      if (stale()) return layout.close();
+      this.#cover = cover ?? this.#cover;
       for (;;) {
         const page = this.page;
         const place = await this.#volume.layout.placeOf(page);
@@ -270,7 +288,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         if (stale()) return layout.close();
         const { phase } = this.book.state;
         const open = phase === 'open' || phase === 'opening';
-        const volume = this.#bind(layout, summary.pageCount, target, style, open);
+        const volume = this.#bind(layout, dimensions, target, open);
         // Drawn out of sight; the renderer uploads its pages as it does those of any book.
         volume.book.visible = false;
         this.stage.anchor.add(volume.book);
@@ -285,7 +303,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         this.#proof = undefined;
         volume.book.dispose();
       }
-      this.#style = style;
+      this.#type = type;
       this.#swap();
     } catch (error) {
       layout.close();
@@ -409,14 +427,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.book.state.cover === 'back';
   }
 
-  #openLayout(): Layout {
-    const { id, book, layout: finished } = this.text;
-    const layout = this.#layouts.open({
-      bookId: id,
-      book,
-      style: this.text.style,
-      layout: finished,
-    });
+  #openFirstLayout(): Layout {
+    const layout = this.#options.layout ?? openText(this.#layouts, this.text, this.#type);
     layout.ready.then(
       (summary) => this.#disposed || this.#onLayout(summary),
       () => {}, // Whoever awaits `ready` hears of it.
@@ -426,41 +438,42 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /** The text has been set: pages can be drawn, counted and found. */
   #onLayout(summary: LayoutSummary): void {
-    this.#adopt(summary);
+    this.#summary = summary;
+    this.#folios = new Folios(summary.folios);
     const { layout } = this.#volume;
     const asked = this.#options.startAt?.(this.#folios);
     const wasOpen = this.book.state.phase !== 'closed';
+    const dimensions = bookDimensions(this.text, summary.pageCount);
     if (this.pageCount !== summary.pageCount) {
       const page = asked ?? memory.recallPlace(this.text.id, summary.pageCount) ?? 0;
-      this.#replace(this.#bind(layout, summary.pageCount, page), page);
+      this.#replace(this.#bind(layout, dimensions, page), page);
       if (wasOpen) this.open();
     } else if (asked !== undefined && !wasOpen) {
       // The closed book looks the same from outside wherever its marker lies.
-      this.#replace(this.#bind(layout, summary.pageCount, asked), asked);
+      this.#replace(this.#bind(layout, dimensions, asked), asked);
     }
     if (asked !== undefined) this.goToPage(asked);
+    this.#announceLayout();
     this.#announcePlace();
   }
 
-  #adopt(summary: LayoutSummary): void {
-    this.#summary = summary;
-    this.#folios = new Folios(summary.folios);
-    this.dispatchEvent({ type: 'layout', summary, folios: this.#folios });
+  #announceLayout(): void {
+    const { folios } = this;
+    this.dispatchEvent({ type: 'layout', summary: this.#summary!, folios });
   }
 
   #bind(
     layout: Layout,
-    pageCount: number,
+    dimensions: BookDimensions,
     initialPage: number,
-    style = this.text.style,
     initiallyOpen = false,
   ): Volume {
-    const dimensions = bookDimensions({ style }, pageCount);
-    const { cover, textures } = this.#options;
+    const pageCount = dimensions.leafCount * 2;
+    const { textures } = this.#options;
     const book = new BookObject({
       dimensions,
       rasterizer: layout.rasterizer(pageCount, dimensions.pageHeight / dimensions.pageWidth),
-      cover,
+      cover: this.#cover,
       initialPage,
       initiallyOpen,
       cradle: this.stage.cradle,
@@ -511,7 +524,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const { volume, summary, page } = this.#proof!;
     this.#proof = undefined;
     this.#replace(volume, page);
-    this.#adopt(summary);
+    this.#summary = summary;
+    this.#folios = new Folios(summary.folios);
+    this.#announceLayout();
     if (this.#phase === 'open') this.#lookAtBook();
     this.#announcePlace();
   }
@@ -659,6 +674,19 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       extent: extentOf(book.dimensions),
     });
   }
+}
+
+/** Begins setting a text, before there is a session or even a renderer to show it. */
+export function openText(
+  layouts: LayoutService,
+  text: ReadingText,
+  type: TypeChoices = STANDARD_TYPE,
+): Layout {
+  const { id, book, layout } = text;
+  const own = styleOf(text);
+  const style = styleWith(type, own);
+  // A finished layout is of the book in its own style.
+  return layouts.open({ bookId: id, book, style, layout: style === own ? layout : undefined });
 }
 
 /** Standing by itself on the stage. */

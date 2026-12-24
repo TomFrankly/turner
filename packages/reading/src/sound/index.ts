@@ -1,4 +1,6 @@
+import type { BookMotion } from '@turner/book';
 import type { Mood } from '@turner/scene';
+import type { ReadingSession } from '../session.ts';
 import type { SoundMode } from './mode.ts';
 import { PaperSounds, type Movement } from './paper.ts';
 import { Clips, load } from './recordings.ts';
@@ -11,7 +13,10 @@ export type { Movement } from './paper.ts';
 const FADE_OUT = 0.04;
 const FADE_IN = 0.25;
 
-/** The book, and if wanted the room it lies in, through the reader's speakers. */
+/**
+ * The book, and if wanted the room it lies in, through the reader's speakers. Nothing is fetched before
+ * `prepare` or `unlock` is called.
+ */
 export class Sounds {
   #mode: SoundMode;
   #mood: Mood;
@@ -22,8 +27,29 @@ export class Sounds {
   constructor(mode: SoundMode, mood: Mood) {
     this.#mode = mode;
     this.#mood = mood;
-    // Ready before the first click, which opens the cover.
-    if (mode !== 'off') load('book').catch(() => {});
+  }
+
+  /** Fetches the sounds of the book, so that they are there for the first click, which opens the cover. */
+  prepare(): void {
+    if (this.#mode !== 'off') load('book').catch(() => {});
+  }
+
+  /** Lets a book be heard until the function returned is called. */
+  listenTo(session: ReadingSession): () => void {
+    const onMotion = ({ motion }: { motion: BookMotion }) => {
+      const { kind, phase, position, velocity } = motion;
+      const { dimensions, state } = session.book;
+      this.hear({
+        kind,
+        phase,
+        speed: velocity.length(),
+        side: position.x / dimensions.pageWidth,
+        inward: position.x * velocity.x < 0,
+        closing: state.phase === 'closing',
+      });
+    };
+    session.addEventListener('motion', onMotion);
+    return () => session.removeEventListener('motion', onMotion);
   }
 
   get mode(): SoundMode {
@@ -69,6 +95,11 @@ export class Sounds {
 
   hear(movement: Movement): void {
     if (this.#awake) this.#live!.paper.hear(movement);
+  }
+
+  /** A page has touched down: where, from -1 to 1, and how hard, from 0 to 1. */
+  settle(side: number, force: number): void {
+    if (this.#awake) this.#live!.paper.settle(side, force);
   }
 
   /** Call once a frame, after what moved in it has been heard. */

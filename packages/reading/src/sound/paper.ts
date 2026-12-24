@@ -40,9 +40,6 @@ export class PaperSounds {
   #waiting = 0;
   #fastest = 0;
   #side = 0;
-  /** Greatest speed of late, fading; what a landing's weight is judged by, cm/s. */
-  #recent = 0;
-  #lastFrame = 0;
   #lastSweep = -1;
   #lastSettle = -1;
 
@@ -73,8 +70,6 @@ export class PaperSounds {
     const now = this.context.currentTime;
     const speed = this.#fastest;
     this.#fastest = 0;
-    this.#recent = Math.max(speed, this.#recent * Math.exp((this.#lastFrame - now) / 0.35));
-    this.#lastFrame = now;
 
     const level = Math.min(1.2, speed / BRISK);
     const { gain, band, pan } = this.#rustle;
@@ -96,7 +91,6 @@ export class PaperSounds {
     } else if (phase === 'land') {
       this.#aloft = Math.max(0, this.#aloft - 1);
       this.#waiting = Math.min(this.#waiting, this.#aloft);
-      this.#settle(side);
     } else {
       if (speed > this.#fastest) {
         this.#fastest = speed;
@@ -121,11 +115,11 @@ export class PaperSounds {
     this.clips?.play('sweep', pan, { rate: detune(this.#aloft > 1 ? 1.12 : 0.92, 1.2) });
   }
 
-  #settle(side: number): void {
+  /** A page touches down, with a force from 0 to 1. */
+  settle(side: number, force: number): void {
     const now = this.context.currentTime;
     if (now - this.#lastSettle < SETTLE_GAP) return;
     this.#lastSettle = now;
-    const force = Math.min(1, this.#recent / BRISK);
     const level = LEVEL.settle * (0.08 + 0.92 * force ** 1.3) * this.#share;
     this.#strike('settle', side, level, detune(1, 1.5), 2200 * 6 ** force);
   }

@@ -1,9 +1,15 @@
 import './style.css';
-import { composeJacket, loadJacketSpec, type JacketSpec } from '@turner/cover';
+import { composeJacket, loadJacketSpec } from '@turner/cover';
+import {
+  bookDimensions,
+  jacketSize,
+  LayoutService,
+  openText,
+  readTypeChoices,
+  type JacketSize,
+} from '@turner/reading';
 import { Study } from '@turner/scene';
-import { LayoutService } from './layout/client.ts';
-import { BookNotFoundError, loadManifest, type BookManifest } from './manifest.ts';
-import { bookDimensions } from './dimensions.ts';
+import { BookNotFoundError, findBook } from './manifest.ts';
 import { Reader } from './reader.ts';
 import { Frontispiece } from './ui/frontispiece.ts';
 
@@ -44,21 +50,20 @@ async function begin(): Promise<void> {
     return;
   }
 
-  const layout = new LayoutService();
-  const manifest = await loadManifest(location.search, document.baseURI);
+  const manifest = await findBook(location.search);
   document.title = `${manifest.title} · ${manifest.author}`;
   frontispiece.setTitle(manifest.title, manifest.author);
   frontispiece.progress(0.2);
 
   // All three start at once; the desk does not wait for the text.
-  const laidOut = layout.open({
-    bookId: manifest.id,
-    bookUrl: manifest.book,
-    style: manifest.style ?? {},
-  });
-  laidOut.catch(() => {}); // Reported below, once the desk is up.
+  const layouts = new LayoutService();
+  const type = readTypeChoices();
+  const layout = openText(layouts, manifest, type);
   const spec = await loadJacketSpec(manifest.cover);
-  const jacket = composeJacket(fitToBoards(spec, manifest)); // Begins fetching before the study claims the main thread.
+  const coverFor = (size: JacketSize) =>
+    composeJacket({ ...spec, size: { ...size, ...spec.size, spine: size.spine } });
+  // Begins fetching before the study claims the main thread.
+  const jacket = coverFor(jacketSize(bookDimensions(manifest)));
   jacket.catch(() => {});
   watchForContextLoss();
   const study = new Study({ canvas, quality: chooseQuality() });
@@ -66,7 +71,19 @@ async function begin(): Promise<void> {
 
   const [cover] = await Promise.all([jacket, study.ready]);
   frontispiece.progress(0.8);
-  const reader = new Reader({ canvas, root, manifest, layout, cover, study });
+  const inTheAir = new URLSearchParams(location.search).get('stage') === 'air';
+  const reader = new Reader({
+    canvas,
+    root,
+    study,
+    text: manifest,
+    cover,
+    coverFor,
+    layouts,
+    layout,
+    type,
+    stage: inTheAir ? 'air' : 'desk',
+  });
   // Shaders compile on the first frame; draw it behind the title page.
   reader.step(0);
   reader.start();
@@ -76,22 +93,7 @@ async function begin(): Promise<void> {
     const { exposeForTests } = await import('./debug.ts');
     exposeForTests(reader);
   }
-  reader.setLayout(await laidOut);
-}
-
-/** Cuts a jacket to the size of the boards, its spine as wide as this many pages are thick. */
-function fitToBoards(spec: JacketSpec, manifest: BookManifest): JacketSpec {
-  const { pageWidth, pageHeight, leafCount, leafThickness, boardThickness, boardSquare } =
-    bookDimensions(manifest);
-  return {
-    ...spec,
-    size: {
-      width: pageWidth + boardSquare,
-      height: pageHeight + 2 * boardSquare,
-      spine: leafCount * leafThickness + 2 * boardThickness,
-      ...spec.size,
-    },
-  };
+  await reader.session.ready;
 }
 
 /** A starting point; the study lowers its resolution by itself where this is still too much. */

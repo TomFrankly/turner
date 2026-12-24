@@ -1,4 +1,4 @@
-import type { Book, BookText, LaidOutBook } from '@turner/core';
+import type { Book, BookDimensions, BookText, LaidOutBook } from '@turner/core';
 import type { StyleOverrides } from '@turner/typeset';
 
 /** A text that can be opened: what a session needs to know, whatever its host found it in. */
@@ -16,6 +16,11 @@ export interface ReadingText {
    * been set. A stale value costs one swap of the closed book, nothing more.
    */
   pages?: number;
+  /**
+   * The physical book, given the number of its leaves if that is known: for a book from a shelf, which
+   * must not change size when it is taken down. The page follows its shape.
+   */
+  binding?: (leafCount?: number) => BookDimensions;
   /** The finished layout in this style, or the URL of its JSON, which saves setting the text. */
   layout?: LaidOutBook | string;
 }

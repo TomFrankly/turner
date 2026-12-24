@@ -24,10 +24,6 @@ export default defineConfig(async () => ({
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1200,
-    rolldownOptions: {
-      // The page needs the typesetter's style sheet but never its shaping engine; that lives in the worker.
-      treeshake: { moduleSideEffects: (id: string) => !/harfbuzzjs|[\\/]hyphen[\\/]/.test(id) },
-    },
   },
   server: { port: 5307, fs: { allow: [repository] } },
   preview: { port: 5307 },

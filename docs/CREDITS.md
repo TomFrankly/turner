@@ -45,8 +45,8 @@ All from [Poly Haven](https://polyhaven.com), released under
 ## Sounds
 
 All from [Freesound](https://freesound.org), released under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), in `apps/reader/assets/sound/`. They are cut, filtered
-and levelled from Freesound's high-quality previews by `apps/reader/scripts/cut-sounds.ts`. The rustle of a page
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), in `packages/reading/assets/sound/`. They are cut, filtered
+and levelled from Freesound's high-quality previews by `packages/reading/scripts/cut-sounds.ts`. The rustle of a page
 under the hand and the air of the room are synthesised.
 
 | File                                          | Source                                                                                                          | Author       |

@@ -1,5 +1,6 @@
 import type { GlyphRun, Page } from '@turner/core';
 import { describe, expect, it } from 'vitest';
+import { finish } from '@turner/typeset';
 import { fingerprint } from '../src/layout/cache.ts';
 import { Folios, sectionAt } from '../src/layout/folios.ts';
 import { pageText } from '../src/layout/page-text.ts';
@@ -80,16 +81,18 @@ describe('pageText', () => {
 describe('fingerprint', () => {
   it('is 64-bit FNV-1a', () => {
     // Published vectors, extended by the separator that ends each part.
-    expect(fingerprint()).toBe('cbf29ce484222325');
+    expect(finish(fingerprint())).toBe('cbf29ce484222325');
     const reference = (bytes: number[]) =>
       bytes.reduce(
         (hash, byte) => ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn,
         0xcbf29ce484222325n,
       );
-    expect(BigInt(`0x${fingerprint('foobar')}`)).toBe(reference([...Buffer.from('foobar'), 0x1f]));
+    expect(BigInt(`0x${finish(fingerprint('foobar'))}`)).toBe(
+      reference([...Buffer.from('foobar'), 0x1f]),
+    );
   });
 
   it('keeps the parts apart', () => {
-    expect(fingerprint('ab', 'c')).not.toBe(fingerprint('a', 'bc'));
+    expect(finish(fingerprint('ab', 'c'))).not.toBe(finish(fingerprint('a', 'bc')));
   });
 });
