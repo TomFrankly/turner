@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { extname, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import type { Plugin, UserConfig } from 'vite';
 
 const repository = resolve(import.meta.dirname, '..');
@@ -27,6 +27,34 @@ export async function appConfig(root: string, port: number): Promise<UserConfig>
     },
     server: { port, fs: { allow: [repository] } },
     preview: { port },
+  };
+}
+
+/**
+ * With `PACK_MODELS=1` in the environment, a build holds its 3D models as text in `.json` files, a third
+ * larger, for hosts that do not serve `.glb`. Leaves everything as it is otherwise.
+ */
+export function packModels(packed = process.env.PACK_MODELS === '1'): Plugin {
+  return {
+    name: 'turner:pack-models',
+    apply: 'build',
+    enforce: 'pre',
+    async transform(code, id) {
+      if (!packed || !code.includes('.glb')) return undefined;
+      let result = code;
+      for (const [whole, path] of code.matchAll(
+        /new URL\('([^']+\.glb)', import\.meta\.url\)\.href/g,
+      )) {
+        const model = await readFile(join(dirname(id), path!));
+        const reference = this.emitFile({
+          type: 'asset',
+          name: basename(path!).replace(/\.glb$/, '.json'),
+          source: JSON.stringify({ base64: model.toString('base64') }),
+        });
+        result = result.replace(whole, `import.meta.ROLLUP_FILE_URL_${reference}`);
+      }
+      return { code: result, map: null };
+    },
   };
 }
 

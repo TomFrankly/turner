@@ -10,10 +10,8 @@ import {
   PlaneGeometry,
   ShaderMaterial,
 } from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { embeddedImages } from './images.ts';
 import { CANDLE } from './layout.ts';
+import { loadModel } from './model.ts';
 
 const PROPS_URL = new URL('../assets/props.glb', import.meta.url).href;
 const CM_PER_METRE = 100;
@@ -29,8 +27,7 @@ export class Props extends Group {
   }
 
   async load(): Promise<void> {
-    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).register(embeddedImages);
-    const { scene } = await loader.loadAsync(PROPS_URL);
+    const scene = await loadModel(PROPS_URL);
     const take = (name: string): Group => {
       const model = scene.getObjectByName(name);
       if (!model) throw new Error(`props.glb has no "${name}"`);

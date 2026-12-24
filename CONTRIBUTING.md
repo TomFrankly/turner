@@ -8,6 +8,9 @@ npm test
 npm run typecheck
 ```
 
+A build is a folder of static files with relative addresses. Some hosts do not serve `.glb`; for those,
+`PACK_MODELS=1 npm run build` puts the 3D models into `.json` files, which take a third more to download.
+
 - Read `docs/ARCHITECTURE.md` first. Packages meet only at the types in `packages/core`.
 - Bundle only public-domain, CC0, OFL or permissively licensed assets, and record each one's source, author and licence.
 - This is a public repository. Never commit secrets, personal information, or references to private projects, and strip

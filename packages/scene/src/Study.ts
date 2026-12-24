@@ -32,6 +32,11 @@ export type Mood = 'afternoon' | 'evening';
 
 export interface StudyOptions {
   canvas: HTMLCanvasElement;
+  /**
+   * Draws on a renderer that others use too. Its size and resolution are then their business: tell the study
+   * of changes with `resize`. By default the study has a renderer of its own.
+   */
+  renderer?: WebGLRenderer;
   /** 'medium' by default, which suits a laptop. */
   quality?: Quality;
   /** Lower the resolution when frames run long. On by default. */
@@ -87,6 +92,7 @@ export class Study {
   readonly ready: Promise<void>;
 
   private readonly canvas: HTMLCanvasElement;
+  private readonly shared: boolean;
   private readonly rig: CameraRig;
   private readonly air = new Air();
   private readonly room = new Room();
@@ -118,15 +124,8 @@ export class Study {
     this.canvas = options.canvas;
     this.maxPixelRatio = quality.maxPixelRatio;
 
-    const renderer = new WebGLRenderer({
-      canvas: options.canvas,
-      antialias: false,
-      depth: false,
-      powerPreference: 'high-performance',
-    });
-    renderer.toneMapping = NoToneMapping;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = PCFShadowMap;
+    this.shared = options.renderer !== undefined;
+    const renderer = options.renderer ?? createRenderer(options.canvas);
     this.renderer = renderer;
 
     this.rig = new CameraRig(this.camera);
@@ -158,7 +157,7 @@ export class Study {
 
     this.pipeline = new Pipeline(renderer, this.scene, this.camera, quality);
     this.resolution =
-      options.adaptive === false
+      options.adaptive === false || this.shared
         ? null
         : new AdaptiveResolution(1, Math.min(1, MIN_PIXEL_RATIO / this.fullPixelRatio), 1);
 
@@ -215,9 +214,10 @@ export class Study {
   resize(): void {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
-    const scale = this.resolution?.ratio ?? 1;
-    this.renderer.setPixelRatio(this.fullPixelRatio * scale);
-    this.renderer.setSize(width, height, false);
+    if (!this.shared) {
+      this.renderer.setPixelRatio(this.fullPixelRatio * (this.resolution?.ratio ?? 1));
+      this.renderer.setSize(width, height, false);
+    }
     this.pipeline.setSize(width, height);
     const aspect = width / height;
     if (aspect === this.camera.aspect) return;
@@ -231,7 +231,12 @@ export class Study {
     const now = performance.now();
     if (this.lastFrame && this.resolution?.sample(now - this.lastFrame)) this.resize();
     this.lastFrame = now;
+    this.step(dt);
+    this.draw(dt);
+  }
 
+  /** Advances the room, and moves the camera; it may be put elsewhere before `draw`. */
+  step(dt: number): void {
     const step = Math.min(dt, 0.1);
     this.time += step;
     this.rig.update(step);
@@ -241,6 +246,9 @@ export class Study {
 
     this.air.step(step);
     if (!this.rig.still || this.air.stirred) this.dust.step(step, this.air);
+  }
+
+  draw(dt: number): void {
     this.haze.follow(this.camera);
     const { focus, focalPixels, eye, time } = this.dust.material.uniforms;
     focus!.value = this.rig.focusDistance;
@@ -250,7 +258,7 @@ export class Study {
     time!.value = this.time;
 
     this.sun.paint(this.renderer, this.rig.still ? 0 : this.time);
-    this.pipeline.render(step);
+    this.pipeline.render(Math.min(dt, 0.1));
   }
 
   dispose(): void {
@@ -265,7 +273,7 @@ export class Study {
     this.props.dispose();
     this.dust.dispose();
     this.haze.dispose();
-    this.renderer.dispose();
+    if (!this.shared) this.renderer.dispose();
   }
 
   private applyMood(): void {
@@ -327,6 +335,19 @@ export class Study {
     this.rig.still = this.reducedMotion.matches;
     if (this.rig.still) this.rig.settle();
   };
+}
+
+function createRenderer(canvas: HTMLCanvasElement): WebGLRenderer {
+  const renderer = new WebGLRenderer({
+    canvas,
+    antialias: false,
+    depth: false,
+    powerPreference: 'high-performance',
+  });
+  renderer.toneMapping = NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  return renderer;
 }
 
 /** Always in the scene, dark by day: adding or removing a light would recompile every material. */
