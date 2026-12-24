@@ -38,8 +38,13 @@ export function blockText(block: Block): string {
       return block.lines.map((line) => plainText(line.inlines)).join('\n');
     case 'break':
       return block.ornament ?? '';
-    default:
+    case 'paragraph':
+    case 'heading':
+    case 'attribution':
       return plainText(block.inlines);
+    default:
+      // Lists, code and the like come from other sources; this parser never makes them.
+      return '';
   }
 }
 
@@ -578,7 +583,11 @@ function finishBlock(block: Block): Block {
       const lines = typographicLines(block.lines.map((line) => line.inlines));
       return { ...block, lines: block.lines.map((line, i) => ({ ...line, inlines: lines[i]! })) };
     }
-    default:
+    case 'paragraph':
+    case 'heading':
+    case 'attribution':
       return { ...block, inlines: typographicInlines(block.inlines) };
+    default:
+      return block;
   }
 }

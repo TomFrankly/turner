@@ -117,6 +117,7 @@ function countWords(block: Block): number {
   if (block.type === 'break') return 0;
   if (block.type === 'quote')
     return block.blocks.reduce((sum, inner) => sum + countWords(inner), 0);
+  if (block.type !== 'verse' && !('inlines' in block)) return 0;
   const runs = block.type === 'verse' ? block.lines.map((line) => line.inlines) : [block.inlines];
   return runs.reduce(
     (sum, inlines) =>

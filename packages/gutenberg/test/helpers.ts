@@ -12,8 +12,12 @@ export function blockText(block: Block): string {
       return block.blocks.map(blockText).join('\n');
     case 'verse':
       return block.lines.map((line) => line.inlines.map((run) => run.text).join('')).join('\n');
-    default:
+    case 'paragraph':
+    case 'heading':
+    case 'attribution':
       return block.inlines.map((run) => run.text + (run.break ? '\n' : '')).join('');
+    default:
+      throw new Error(`A Gutenberg text has no ${block.type} blocks`);
   }
 }
 

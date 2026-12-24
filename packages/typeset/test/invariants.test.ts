@@ -17,7 +17,7 @@ const plain = (blocks: Block[]): string =>
     .map((b) => {
       if (b.type === 'quote') return plain(b.blocks);
       if (b.type === 'verse') return b.lines.flatMap((l) => l.inlines.map((i) => i.text)).join('');
-      return b.type === 'break' ? '' : b.inlines.map((i) => i.text).join('');
+      return 'inlines' in b ? b.inlines.map((i) => i.text).join('') : '';
     })
     .join('');
 const squeeze = (text: string): string => text.replace(/[\s\u00a0\u00ad]/g, '');
