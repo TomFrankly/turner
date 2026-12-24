@@ -1,0 +1,62 @@
+# Tide tables {color="blue"}
+First paragraph.
+Second paragraph with **bold** and <mention-user url="user://0">Wren Oduya</mention-user>.
+	Child of the second.
+- one {color="red"}
+	- nested one
+		Text under nested one
+	- nested two
+- two
+1. first
+2. second
+- [x] done
+## Toggle heading {toggle="true"}
+	Inside the toggle.
+	- inside bullet
+	```javascript
+	if (a) {
+		b();
+	}
+	```
+<details color="gray">
+<summary>Plain toggle</summary>
+	Hidden words
+	<callout icon="💡" color="yellow_bg">
+		Callout title
+		- callout bullet
+	</callout>
+</details>
+> A quote<br>— Marlowe Finch
+<empty-block/>
+<columns>
+	<column>
+		Left column
+	</column>
+	<column>
+		Right column
+	</column>
+</columns>
+$$
+\frac{1}{2}
+$$
+Inline $`x^2`$ here.
+<table header-row="true">
+<tr>
+<td>Name</td>
+<td>Tide</td>
+</tr>
+<tr>
+<td>Ness</td>
+<td>2.4</td>
+</tr>
+</table>
+<file src="https://example.com/a.zip">Archive</file>
+<mention-date start="2026-11-02" startTime="09:30" timeZone="Europe/Paris"/>
+<table_of_contents/>
+<synced_block url="https://example.com/s">
+	Synced words
+</synced_block>
+<page url="https://example.com/p/c">Child page</page>
+<unknown url="https://example.com/p#1" alt="bookmark"/>
+---
+Last words.

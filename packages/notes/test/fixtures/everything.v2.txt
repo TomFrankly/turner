@@ -1,0 +1,172 @@
+# Tide tables
+
+Opening line with **bold**, *italic*, ~~gone~~, `x--y "q"`, <u>under</u> and <span color="yellow_bg">marked</span>.
+Second source line, same block.\
+After a hard break. "Quoted," he said -- it's 3-4 pages. See https://example.com/a-1-2--b.
+
+<b>Tag first</b> then <code>**raw** &lt;tag></code> and $E=mc^2$ costing $5 or $6.
+
+<date start="2026-11-02" />
+
+Ask <mention url="user://0000">Wren Oduya</mention> or <mention url="https://example.com/p/plan">The Plan</mention> on <date start="2026-11-02" end="2026-11-04" />. Cited[^https://example.org/source].
+
+<p color="blue">
+Coloured paragraph
+
+Indented child paragraph
+</p>
+
+## Lists
+
+- one
+  - nested one
+
+    para in nested
+  - nested two
+- two
+
+3. third
+4. fourth
+
+- [ ] open task
+- [x] done task
+
+<ul>
+<li color="red">
+red item
+
+- under red
+</li>
+</ul>
+
+<ol type="a">
+<li>
+letter item
+</li>
+</ol>
+
+<todo checked="true" color="green">
+green task
+</todo>
+
+<toggle heading="h2">
+Toggle heading
+
+Inside toggle heading
+
+<callout icon="💡" color="yellow_bg">
+Callout title
+
+- callout bullet
+
+```js
+const a = "<callout>";
+</callout>
+```
+</callout>
+</toggle>
+
+<toggle>
+Plain toggle
+
+Hidden words
+</toggle>
+
+> A quote
+> — Marlowe Finch
+
+<quote color="purple_bg">
+Tagged quote
+
+- quote child
+</quote>
+
+<columns>
+<column ratio="50">
+Left column
+</column>
+<column ratio="50">
+### Right heading
+
+Right column
+</column>
+</columns>
+
+$$
+\frac{a+b}{2} \leq \sqrt{ab}
+$$
+
+| Name | Tide |
+| --- | --- |
+| Port \| Ness | **2.4** m |
+
+<table header-row="true" header-column="true">
+<colgroup><col width="180" /></colgroup>
+<tr color="blue">
+<td>
+Cell one
+</td>
+<td>
+Cell<br />two
+</td>
+</tr>
+<tr>
+<td>Plain three</td>
+<td></td>
+</tr>
+</table>
+
+![A harbour](https://example.com/harbour.png)
+
+<image source="https://example.com/boat.png">
+A *boat*
+</image>
+
+<pdf source="https://example.com/files/survey.pdf" />
+
+<bookmark source="https://example.com/long/path" />
+
+<embed source="https://maps.example.com/x" />
+
+<video source="https://example.com/v.mp4">Film caption</video>
+
+<page url="https://example.com/p/child">Child page</page>
+
+<database url="https://example.com/p/db" inline="true">Readings</database>
+
+<synced-block url="https://example.com/p/s">
+Synced words
+</synced-block>
+
+<meeting-notes view-url="https://example.com/m">
+Harbour sync
+<meeting-notes-section-notes>
+Note words
+</meeting-notes-section-notes>
+<meeting-notes-section-summary>
+### Actions
+
+- [ ] Paint the buoy
+</meeting-notes-section-summary>
+<meeting-notes-section-transcript>
+Spoken words
+</meeting-notes-section-transcript>
+</meeting-notes>
+
+<table-of-contents />
+
+<custom-block definition-id="0" />
+
+<tabs>
+<tab icon="📋">
+First tab
+
+Tab words
+</tab>
+</tabs>
+
+\<notatag> &lt;alsonot&gt; stays.
+
+---
+
+Last words.

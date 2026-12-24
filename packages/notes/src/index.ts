@@ -1,0 +1,78 @@
+import type { Book, BookMeta } from '@turner/core';
+import { Converter } from './convert.ts';
+import { oneLine } from './inline.ts';
+import { markdownDocument, type MarkdownOptions } from './markdown.ts';
+import type { NotionBlock, NotionPage } from './notion.ts';
+import { ENGLISH, type NoteOptions } from './options.ts';
+import { metaFrom, readPage, type PropertyNames } from './properties.ts';
+import { leadingTitle, makeSections, sameTitle } from './sections.ts';
+
+export { isOwnContent } from './convert.ts';
+export { estimateLength, type LengthEstimate } from './length.ts';
+export { markdownToBlocks, type MarkdownOptions } from './markdown.ts';
+export { propertyText, readPage, type PageDetails, type PropertyNames } from './properties.ts';
+export { texToText } from './tex.ts';
+export type { DropListener, DropReason, Labels, NoteOptions } from './options.ts';
+export type { NotionBlock, NotionPage, NotionProperty, NotionRichText } from './notion.ts';
+
+export interface PageOptions extends NoteOptions {
+  /** Which page properties to read. */
+  properties?: PropertyNames;
+}
+
+export interface NotionSource {
+  /** For the title page. The text can do without it. */
+  page?: NotionPage;
+  /** The page's blocks, each with its nested blocks attached. */
+  blocks: readonly NotionBlock[];
+}
+
+/** Makes a book of a Notion page. `overrides` takes precedence over what the page says of itself. */
+export function notionToBook(
+  source: NotionSource,
+  overrides: Partial<BookMeta> = {},
+  options: PageOptions = {},
+): Book {
+  const known = source.page ? pageMeta(source.page, options) : {};
+  return makeBook(source.blocks, { ...known, ...defined(overrides) }, options);
+}
+
+/** Makes a book of Markdown: CommonMark, GitHub's additions, or Notion's own dialect. */
+export function markdownToBook(
+  markdown: string,
+  overrides: Partial<BookMeta> = {},
+  options: PageOptions & MarkdownOptions & { page?: NotionPage } = {},
+): Book {
+  const page = options.page ? pageMeta(options.page, options) : {};
+  const { blocks, meta } = markdownDocument(markdown, options);
+  return makeBook(blocks, { ...meta, ...page, ...defined(overrides) }, options);
+}
+
+function pageMeta(page: NotionPage, options: PageOptions): Partial<BookMeta> {
+  const linkedPage = options.labels?.linkedPage ?? ENGLISH.linkedPage;
+  return metaFrom(readPage(page, options.properties, options.ownContentOnly ? { linkedPage } : {}));
+}
+
+function makeBook(
+  blocks: readonly NotionBlock[],
+  known: Partial<BookMeta>,
+  options: NoteOptions,
+): Book {
+  const labels = { ...ENGLISH, ...options.labels };
+  const language = known.language ?? 'en';
+  let items = new Converter({ ...options, labels, language }).page(blocks);
+  // Many pages open by repeating their title, and a Markdown file often has it nowhere else.
+  const opening = leadingTitle(items);
+  const heading = opening && oneLine(opening.inlines);
+  if (heading && (known.title === undefined || sameTitle(heading, known.title))) {
+    items = items.slice(1);
+  }
+  const { title, author, ...rest } = known;
+  return {
+    meta: { ...rest, title: title ?? heading ?? labels.untitled, author: author ?? '', language },
+    sections: makeSections(items, options.chapters ?? 'auto'),
+  };
+}
+
+const defined = (meta: Partial<BookMeta>): Partial<BookMeta> =>
+  Object.fromEntries(Object.entries(meta).filter(([, value]) => value !== undefined));

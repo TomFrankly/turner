@@ -5,7 +5,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./prose": "./src/prose.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0",

@@ -8,6 +8,11 @@ export function sameStyles(a: Inline, b: Inline): boolean {
   return x.length === y.length && x.every((style) => y.includes(style));
 }
 
+/** Whether two runs differ in nothing but their text. An equation is always a run of its own. */
+function sameRun(a: Inline, b: Inline): boolean {
+  return sameStyles(a, b) && a.link === b.link && !a.equation && !b.equation;
+}
+
 export function makeInline(
   text: string,
   styles: readonly InlineStyle[],
@@ -20,13 +25,13 @@ export function makeInline(
   };
 }
 
-/** Merges neighbouring runs of the same style and removes empty ones. */
+/** Merges neighbouring runs of the same style and link, and removes empty ones. */
 export function mergeInlines(inlines: readonly Inline[]): Inline[] {
   const out: Inline[] = [];
   for (const run of inlines) {
     const last = out.at(-1);
     if (last?.break && run.text === '') continue; // Blank lines within a paragraph are padding.
-    if (last && !last.break && (sameStyles(last, run) || run.text === '')) {
+    if (last && !last.break && (sameRun(last, run) || run.text === '')) {
       last.text += run.text;
       if (run.break) last.break = true;
     } else if (run.text !== '' || (run.break && last)) {

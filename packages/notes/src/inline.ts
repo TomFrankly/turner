@@ -1,0 +1,181 @@
+import type { Inline, InlineStyle } from '@turner/core';
+import { collapseInlines, plainText, typographicInlines } from '@turner/gutenberg/prose';
+import { dateInWords } from './date.ts';
+import type { NotionMention, NotionRichText } from './notion.ts';
+import { texToText } from './tex.ts';
+
+/** Stands in for text that typography must not touch. A letter, so that quotation marks beside it still curl. */
+const STAND_IN = '\ua66e';
+
+/**
+ * Text with a form of its own: addresses, paths, command-line flags, arrows, telephone numbers, and identifiers
+ * such as "TR-12-30", where a hyphen between digits is not a range.
+ */
+const LITERAL = new RegExp(
+  [
+    STAND_IN,
+    String.raw`(?:https?:\/\/|www\.)[^\s"'<>]+`,
+    String.raw`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`,
+    String.raw`(?<![\w)])(?:~|\.{1,2})?\/[\w.-]+(?:\/[\w.-]*)*`,
+    String.raw`(?<!\S)--?[A-Za-z][\w-]*`,
+    String.raw`<?[-=]+>|<[-=]+`,
+    String.raw`(?<![\w-])\d{3}-\d{4}(?![\w-])`,
+    String.raw`\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b`,
+    String.raw`\b[A-Za-z]\w*(?:-\w+)*-\w*\d\w*(?:-\w+)*`,
+  ].join('|'),
+  'gu',
+);
+
+/** Collapses whitespace and, in English, sets typographic punctuation, but not in code, equations or addresses. */
+export function polish(inlines: readonly Inline[], language: string): Inline[] {
+  const kept: string[] = [];
+  const keep = (text: string): string => {
+    kept.push(text);
+    return STAND_IN;
+  };
+  const masked = inlines.map((run) => {
+    if (run.text === '') return run;
+    const isAddress = run.link !== undefined && /^\S+[./]\S+$/.test(run.text);
+    const literal = run.styles?.includes('code') || run.equation !== undefined || isAddress;
+    return { ...run, text: literal ? keep(run.text) : run.text.replace(LITERAL, keep) };
+  });
+  const collapsed = collapseInlines(masked);
+  const set = /^en\b/i.test(language) ? typographicInlines(collapsed) : collapsed;
+  let next = 0;
+  return set.map((run) => ({ ...run, text: run.text.replaceAll(STAND_IN, () => kept[next++]!) }));
+}
+
+const STYLES: InlineStyle[] = [
+  'bold',
+  'italic',
+  'underline',
+  'strikethrough',
+  'code',
+  'superscript',
+];
+
+function stylesOf(item: NotionRichText): InlineStyle[] {
+  const annotations = item.annotations ?? {};
+  const styles = STYLES.filter((style) => annotations[style as keyof typeof annotations] === true);
+  // Coloured text is a matter of looks; a coloured ground is a marked passage.
+  if (/_(?:background|bg)$/.test(annotations.color ?? '')) styles.push('highlight');
+  return styles;
+}
+
+/** A target that means something outside Notion. Links within a page have no scheme. */
+export const safeLink = (url: string | null | undefined): string | undefined =>
+  url && /^(?:https?:\/\/|mailto:|tel:)/i.test(url) && !isTemporary(url) ? url : undefined;
+
+/** Signed download addresses expire within the hour, and give access to anyone until then. */
+export const isTemporary = (url: string): boolean =>
+  /[?&](?:X-Amz-\w+|signature|expirationTimestamp|exp_time)=|^https?:\/\/(?:file\.notion\.|prod-files-secure|[^/]*\bsecure\.notion-static\.)/i.test(
+    url,
+  );
+
+/** An address as one would print it: "example.com/reports/2026". */
+export function tidyUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (!parsed.host) return url.replace(/^(?:mailto|tel):/, '');
+  const host = parsed.host.replace(/^www\./, '');
+  let path = parsed.pathname.replace(/\/$/, '');
+  try {
+    path = decodeURI(path);
+  } catch {
+    // Not UTF-8; print it as it is.
+  }
+  if (host.length + path.length > 60) {
+    const last = path.slice(path.lastIndexOf('/') + 1);
+    path = last.length <= 40 ? `/…/${last}` : '/…';
+  }
+  return host + path;
+}
+
+export interface Reading {
+  language: string;
+  /** Stands for every mention that is not of a person or a date, so as not to tell the title of another page. */
+  linkedPage?: string;
+}
+
+/** The words of one item, for display. */
+export function wordsOf(item: NotionRichText, { language, linkedPage }: Reading): string {
+  const plain = item.plain_text ?? item.text?.content ?? '';
+  const mention = item.mention;
+  if (item.type !== 'mention' && !mention) return plain;
+  if (linkedPage !== undefined && mention?.type !== 'user' && mention?.type !== 'date') {
+    return linkedPage;
+  }
+  return mention ? mentionText(mention, plain, language) : plain;
+}
+
+function mentionText(mention: NotionMention, plain: string, language: string): string {
+  if (mention.type === 'date' && mention.date) return dateInWords(mention.date, language);
+  if (mention.type === 'user') return (plain || mention.user?.name || '').replace(/^@/, '');
+  if (mention.type === 'link_preview') return tidyUrl(mention.link_preview?.url ?? plain);
+  if (mention.type === 'link_mention') {
+    return mention.link_mention?.title || tidyUrl(mention.link_mention?.href ?? plain);
+  }
+  if (mention.type === 'custom_emoji' && !plain) return `:${mention.custom_emoji?.name ?? ''}:`;
+  return plain;
+}
+
+/** Rich text as runs, before `polish`. */
+export function rawInlines(items: readonly NotionRichText[], reading: Reading): Inline[] {
+  return items.flatMap((item): Inline[] => {
+    const plain = item.plain_text ?? item.text?.content ?? '';
+    const styles = stylesOf(item);
+    const isMention = item.type === 'mention' || Boolean(item.mention);
+    const isHidden = isMention && reading.linkedPage !== undefined;
+    const link = isHidden ? undefined : safeLink(item.href ?? item.text?.link?.url);
+    const run = (text: string): Inline => ({
+      text,
+      ...(styles.length > 0 && { styles }),
+      ...(link && { link }),
+    });
+    if (item.type === 'equation' || item.equation) {
+      const equation = item.equation?.expression ?? plain;
+      return equation ? [{ ...run(texToText(equation)), equation }] : [];
+    }
+    const text = wordsOf(item, reading);
+    const lines = text.split(/\r\n|[\n\r\v\u2028]/);
+    return lines.map((line, i) => ({
+      ...run(line),
+      ...(i < lines.length - 1 && { break: true }),
+    }));
+  });
+}
+
+/** Rich text on one line, as in a heading or a table cell, unless its breaks are kept. */
+export function inlinesOf(items: readonly NotionRichText[], reading: Reading): Inline[] {
+  return polish(rawInlines(items, reading), reading.language);
+}
+
+/** Rich text as paragraphs: a blank line within a block starts another. */
+export function paragraphsOf(items: readonly NotionRichText[], reading: Reading): Inline[][] {
+  const paragraphs: Inline[][] = [[]];
+  let blank = false;
+  for (const run of rawInlines(items, reading)) {
+    const isBlank = run.text.trim() === '';
+    const last = paragraphs.at(-1)!;
+    if (isBlank && run.break && (last.at(-1)?.break || last.length === 0)) blank = true;
+    else {
+      if (blank && !isBlank && last.length > 0) paragraphs.push([]);
+      if (!isBlank) blank = false;
+      paragraphs.at(-1)!.push(run);
+    }
+  }
+  return paragraphs.map((runs) => polish(runs, reading.language)).filter((runs) => runs.length > 0);
+}
+
+export const withStyle = (inlines: readonly Inline[], style: InlineStyle): Inline[] =>
+  inlines.map((run) =>
+    run.styles?.includes(style) ? run : { ...run, styles: [...(run.styles ?? []), style] },
+  );
+
+/** Headings, labels and titles are single lines. */
+export const oneLine = (inlines: readonly Inline[]): string =>
+  plainText(inlines).replace(/\s*\n\s*/g, ' ');

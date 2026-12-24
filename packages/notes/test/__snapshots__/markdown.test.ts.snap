@@ -1,0 +1,876 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Notion-flavoured Markdown > keeps every kind of block 1`] = `
+[
+  "chapter: -",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "h1 Lists",
+  "list",
+  "list",
+  "list",
+  "list",
+  "list",
+  "list",
+  "h1 Toggle heading",
+  "paragraph",
+  "callout",
+  "h2 Plain toggle",
+  "paragraph",
+  "quote",
+  "quote",
+  "paragraph",
+  "h2 Right heading",
+  "paragraph",
+  "equation",
+  "table",
+  "table",
+  "image",
+  "image",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "h3 Harbour sync",
+  "h3 Notes",
+  "paragraph",
+  "h3 Summary",
+  "h3 Actions",
+  "list",
+  "h3 First tab",
+  "paragraph",
+  "paragraph",
+  "divider",
+  "paragraph",
+]
+`;
+
+exports[`Notion-flavoured Markdown > keeps every kind of block 2`] = `
+[
+  {
+    "inlines": [
+      {
+        "text": "Opening line with ",
+      },
+      {
+        "styles": [
+          "bold",
+        ],
+        "text": "bold",
+      },
+      {
+        "text": ", ",
+      },
+      {
+        "styles": [
+          "italic",
+        ],
+        "text": "italic",
+      },
+      {
+        "text": ", ",
+      },
+      {
+        "styles": [
+          "strikethrough",
+        ],
+        "text": "gone",
+      },
+      {
+        "text": ", ",
+      },
+      {
+        "styles": [
+          "code",
+        ],
+        "text": "x--y "q"",
+      },
+      {
+        "text": ", ",
+      },
+      {
+        "styles": [
+          "underline",
+        ],
+        "text": "under",
+      },
+      {
+        "text": " and ",
+      },
+      {
+        "styles": [
+          "highlight",
+        ],
+        "text": "marked",
+      },
+      {
+        "break": true,
+        "text": ". Second source line, same block.",
+      },
+      {
+        "text": "After a hard break. “Quoted,” he said—it’s 3–4 pages. See ",
+      },
+      {
+        "link": "https://example.com/a-1-2--b",
+        "text": "https://example.com/a-1-2--b",
+      },
+      {
+        "text": ".",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "styles": [
+          "bold",
+        ],
+        "text": "Tag first",
+      },
+      {
+        "text": " then ",
+      },
+      {
+        "styles": [
+          "code",
+        ],
+        "text": "**raw** <tag>",
+      },
+      {
+        "text": " and ",
+      },
+      {
+        "equation": "E=mc^2",
+        "text": "E=mc²",
+      },
+      {
+        "text": " costing $5 or $6.",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "November 2, 2026",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Ask Wren Oduya or ",
+      },
+      {
+        "link": "https://example.com/p/plan",
+        "text": "The Plan",
+      },
+      {
+        "text": " on November 2 – 4, 2026. Cited",
+      },
+      {
+        "link": "https://example.org/source",
+        "text": " (example.org/source)",
+      },
+      {
+        "text": ".",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Coloured paragraph",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Indented child paragraph",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Lists",
+      },
+    ],
+    "level": 1,
+    "type": "heading",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "one",
+              },
+            ],
+            "type": "paragraph",
+          },
+          {
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "inlines": [
+                      {
+                        "text": "nested one",
+                      },
+                    ],
+                    "type": "paragraph",
+                  },
+                  {
+                    "inlines": [
+                      {
+                        "text": "para in nested",
+                      },
+                    ],
+                    "type": "paragraph",
+                  },
+                ],
+              },
+              {
+                "blocks": [
+                  {
+                    "inlines": [
+                      {
+                        "text": "nested two",
+                      },
+                    ],
+                    "type": "paragraph",
+                  },
+                ],
+              },
+            ],
+            "marker": "bullet",
+            "type": "list",
+          },
+        ],
+      },
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "two",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+      },
+    ],
+    "marker": "bullet",
+    "type": "list",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "third",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+      },
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "fourth",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+      },
+    ],
+    "marker": "number",
+    "start": 3,
+    "type": "list",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "open task",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+        "checked": false,
+      },
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "done task",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+        "checked": true,
+      },
+    ],
+    "marker": "todo",
+    "type": "list",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "red item",
+              },
+            ],
+            "type": "paragraph",
+          },
+          {
+            "items": [
+              {
+                "blocks": [
+                  {
+                    "inlines": [
+                      {
+                        "text": "under red",
+                      },
+                    ],
+                    "type": "paragraph",
+                  },
+                ],
+              },
+            ],
+            "marker": "bullet",
+            "type": "list",
+          },
+        ],
+      },
+    ],
+    "marker": "bullet",
+    "type": "list",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "letter item",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+      },
+    ],
+    "marker": "number",
+    "type": "list",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "green task",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+        "checked": true,
+      },
+    ],
+    "marker": "todo",
+    "type": "list",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Toggle heading",
+      },
+    ],
+    "level": 1,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Inside toggle heading",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "blocks": [
+      {
+        "inlines": [
+          {
+            "text": "Callout title",
+          },
+        ],
+        "type": "paragraph",
+      },
+      {
+        "items": [
+          {
+            "blocks": [
+              {
+                "inlines": [
+                  {
+                    "text": "callout bullet",
+                  },
+                ],
+                "type": "paragraph",
+              },
+            ],
+          },
+        ],
+        "marker": "bullet",
+        "type": "list",
+      },
+      {
+        "language": "js",
+        "text": "const a = "<callout>";
+</callout>",
+        "type": "code",
+      },
+    ],
+    "icon": "💡",
+    "type": "callout",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Plain toggle",
+      },
+    ],
+    "level": 2,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Hidden words",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "blocks": [
+      {
+        "inlines": [
+          {
+            "text": "A quote",
+          },
+        ],
+        "type": "paragraph",
+      },
+      {
+        "inlines": [
+          {
+            "text": "Marlowe Finch",
+          },
+        ],
+        "type": "attribution",
+      },
+    ],
+    "type": "quote",
+  },
+  {
+    "blocks": [
+      {
+        "inlines": [
+          {
+            "text": "Tagged quote",
+          },
+        ],
+        "type": "paragraph",
+      },
+      {
+        "items": [
+          {
+            "blocks": [
+              {
+                "inlines": [
+                  {
+                    "text": "quote child",
+                  },
+                ],
+                "type": "paragraph",
+              },
+            ],
+          },
+        ],
+        "marker": "bullet",
+        "type": "list",
+      },
+    ],
+    "type": "quote",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Left column",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Right heading",
+      },
+    ],
+    "level": 2,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Right column",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "tex": "\\frac{a+b}{2} \\leq \\sqrt{ab}",
+    "text": "(a+b)/2 ≤ √(ab)",
+    "type": "equation",
+  },
+  {
+    "headerRow": true,
+    "rows": [
+      [
+        [
+          {
+            "text": "Name",
+          },
+        ],
+        [
+          {
+            "text": "Tide",
+          },
+        ],
+      ],
+      [
+        [
+          {
+            "text": "Port | Ness",
+          },
+        ],
+        [
+          {
+            "styles": [
+              "bold",
+            ],
+            "text": "2.4",
+          },
+          {
+            "text": " m",
+          },
+        ],
+      ],
+    ],
+    "type": "table",
+  },
+  {
+    "headerColumn": true,
+    "headerRow": true,
+    "rows": [
+      [
+        [
+          {
+            "text": "Cell one",
+          },
+        ],
+        [
+          {
+            "break": true,
+            "text": "Cell",
+          },
+          {
+            "text": "two",
+          },
+        ],
+      ],
+      [
+        [
+          {
+            "text": "Plain three",
+          },
+        ],
+        [],
+      ],
+    ],
+    "type": "table",
+  },
+  {
+    "alt": "A harbour",
+    "caption": [
+      {
+        "text": "A harbour",
+      },
+    ],
+    "src": "https://example.com/harbour.png",
+    "type": "image",
+  },
+  {
+    "caption": [
+      {
+        "text": "A ",
+      },
+      {
+        "styles": [
+          "italic",
+        ],
+        "text": "boat",
+      },
+    ],
+    "src": "https://example.com/boat.png",
+    "type": "image",
+  },
+  {
+    "inlines": [
+      {
+        "text": "PDF: ",
+      },
+      {
+        "link": "https://example.com/files/survey.pdf",
+        "text": "survey.pdf",
+      },
+      {
+        "text": " (example.com)",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "link": "https://example.com/long/path",
+        "text": "example.com/long/path",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "link": "https://maps.example.com/x",
+        "text": "maps.example.com/x",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Video: ",
+      },
+      {
+        "link": "https://example.com/v.mp4",
+        "text": "Film caption",
+      },
+      {
+        "text": " (example.com)",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Page: ",
+      },
+      {
+        "link": "https://example.com/p/child",
+        "text": "Child page",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Database: ",
+      },
+      {
+        "link": "https://example.com/p/db",
+        "text": "Readings",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Synced words",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Harbour sync",
+      },
+    ],
+    "level": 3,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Notes",
+      },
+    ],
+    "level": 3,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Note words",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Summary",
+      },
+    ],
+    "level": 3,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Actions",
+      },
+    ],
+    "level": 3,
+    "type": "heading",
+  },
+  {
+    "items": [
+      {
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "text": "Paint the buoy",
+              },
+            ],
+            "type": "paragraph",
+          },
+        ],
+        "checked": false,
+      },
+    ],
+    "marker": "todo",
+    "type": "list",
+  },
+  {
+    "inlines": [
+      {
+        "text": "First tab",
+      },
+    ],
+    "level": 3,
+    "type": "heading",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Tab words",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "inlines": [
+      {
+        "text": "<notatag> <alsonot> stays.",
+      },
+    ],
+    "type": "paragraph",
+  },
+  {
+    "type": "divider",
+  },
+  {
+    "inlines": [
+      {
+        "text": "Last words.",
+      },
+    ],
+    "type": "paragraph",
+  },
+]
+`;
+
+exports[`the older dialect > is recognised by its mark-up and read line by line 1`] = `
+[
+  "chapter: -",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "list",
+  "list",
+  "list",
+  "h1 Toggle heading",
+  "paragraph",
+  "list",
+  "code",
+  "h2 Plain toggle",
+  "paragraph",
+  "callout",
+  "quote",
+  "paragraph",
+  "paragraph",
+  "equation",
+  "paragraph",
+  "table",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "paragraph",
+  "divider",
+  "paragraph",
+]
+`;
