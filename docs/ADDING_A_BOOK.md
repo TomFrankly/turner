@@ -24,7 +24,7 @@ To use a painting, put the image beside it and add `painting`, as `assets/covers
 front panel is 1392 px wide, so the part of the image you use should be at least that wide. Record its source and licence
 in `docs/CREDITS.md`, and strip its metadata.
 
-**3. Add a manifest**, `apps/reader/public/library/frankenstein.json`:
+**3. Add a manifest**, `library/frankenstein.json`:
 
 ```json
 {

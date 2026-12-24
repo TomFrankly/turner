@@ -3,6 +3,7 @@
 ```sh
 npm install
 npm run dev        # the reader
+npm run dev:library   # the bookshelf
 npm test
 npm run typecheck
 ```

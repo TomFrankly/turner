@@ -1,0 +1,19 @@
+{
+  "name": "@turner/library-app",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@turner/core": "0.1.0",
+    "@turner/experience": "0.1.0",
+    "@turner/library": "0.1.0",
+    "@turner/reading": "0.1.0"
+  }
+}

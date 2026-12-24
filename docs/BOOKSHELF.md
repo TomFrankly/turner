@@ -8,21 +8,23 @@ A collection of books, shown as a real bookcase, or as a room of them when there
 - **Light.** The book leaves the shelf and opens in the air in front of it. No desk is loaded. This suits small frames,
   slower machines and embedding in other pages.
 
-Closing the book returns it to its place on the shelf in both.
+Closing the book returns it to its place on the shelf in both. `npm run dev:library` shows the light way; the full way
+is not built yet.
 
 ## Parts
 
 ```
-source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶ shelf ──take──▶ reader
+source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶ shelf ──take──▶ reading
 ```
 
-| Package           | Responsibility                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| `@turner/library` | Sources (JSON, SQLite, Notion rows), derived book sizes, sorting, grouping, arrangement. No DOM, no three.js |
-| `@turner/shelf`   | Three.js: bookcases, books, browsing and taking a book down                                                  |
-| `apps/reader`     | Opens a book, on the desk or in the air                                                                      |
-| `apps/library`    | The shelf and the reader together                                                                            |
-| `apps/notion`     | The library as a Notion custom block                                                                         |
+| Package              | Responsibility                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@turner/library`    | Sources (JSON, SQLite, Notion rows), derived book sizes, sorting, grouping, arrangement. No DOM, no three.js |
+| `@turner/shelf`      | Three.js: bookcases, books, browsing and taking a book down                                                  |
+| `@turner/reading`    | Opens a book, on the desk or in the air                                                                      |
+| `@turner/experience` | The shelf and the open book together, in any element                                                         |
+| `apps/library`       | The same as a page of its own                                                                                |
+| `apps/notion`        | The library as a Notion custom block                                                                         |
 
 The shelf and an opened book show the same design: `TakenBook.artwork()` composes at reading resolution what the shelf
 paints small. Books of 24 pages or fewer are stapled pamphlets, about 0.3 cm thick. A `BookObject` cannot be as thin, so

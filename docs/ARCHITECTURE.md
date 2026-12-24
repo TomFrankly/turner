@@ -7,19 +7,21 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
                           (meaning)        (glyphs on pages)                (paper, boards)
 ```
 
-| Package             | Responsibility                                                   | Depends on           |
-| ------------------- | ---------------------------------------------------------------- | -------------------- |
-| `@turner/core`      | Shared types and units. No behaviour.                            | –                    |
-| `@turner/prose`     | Runs of styled text: whitespace, quotation marks, dashes         | core                 |
-| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core, prose          |
-| `@turner/notes`     | Notion pages and Markdown → `Book`                               | core, prose          |
-| `@turner/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core                 |
-| `@turner/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core                 |
-| `@turner/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core                 |
-| `@turner/book`      | Three.js book: binding, page blocks, page textures, page turning | core, paper          |
-| `@turner/scene`     | Desk, light, dust, camera, post-processing                       | core                 |
-| `@turner/reading`   | One book being read on a desk or in the air, inside any host     | book, scene, typeset |
-| `@turner/reader`    | The app: one book on a desk, its controls and address            | all                  |
+| Package               | Responsibility                                                   | Depends on                     |
+| --------------------- | ---------------------------------------------------------------- | ------------------------------ |
+| `@turner/core`        | Shared types and units. No behaviour.                            | –                              |
+| `@turner/prose`       | Runs of styled text: whitespace, quotation marks, dashes         | core                           |
+| `@turner/gutenberg`   | Project Gutenberg HTML/text → `Book`                             | core, prose                    |
+| `@turner/notes`       | Notion pages and Markdown → `Book`                               | core, prose                    |
+| `@turner/typeset`     | `Book` → `LaidOutBook`; draws pages to canvas                    | core                           |
+| `@turner/cover`       | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core                           |
+| `@turner/paper`       | Paper simulation. Plain TypeScript, no renderer                  | core                           |
+| `@turner/book`        | Three.js book: binding, page blocks, page textures, page turning | core, paper                    |
+| `@turner/scene`       | Desk, light, dust, camera, post-processing                       | core                           |
+| `@turner/reading`     | One book being read on a desk or in the air, inside any host     | book, scene, typeset           |
+| `@turner/experience`  | Shelves and book in one element, with their controls             | reading, shelf, library, cover |
+| `@turner/reader`      | The app: one book on a desk, and its address                     | experience                     |
+| `@turner/library-app` | The app: a shelf of books to read, and its address               | experience                     |
 
 `typeset` never imports three.js, and `book` never imports `typeset`; they meet at
 `PageRasterizer`. Units and axes are defined in `packages/core/src/physical.ts`.
@@ -142,8 +144,12 @@ A book from a shelf changes hands within one frame:
 
 1. Give the text a `binding`, `(leafCount) => bindingOf(book, leafCount)`, or it will not be the size it was.
 2. Create the session, call `arriveFrom` with the pose and size of the book on the shelf, and only then hide that one.
+   The pose is read in every step, so the book may be taken over while the shelf is still moving it.
 3. To return it, await `leaveTo` with the same kind of pose. If that gives `true`, show the shelf's book and
    `dispose` the session. It gives `false` when something else was asked of the session meanwhile.
+
+With `standIn` set on the host, the two dissolve into each other over the first and last `DISSOLVE` of the way
+(`session.distance`), so the shelf's book has to be shown for that long. `Visit` in `@turner/experience` does all this.
 
 `ClosedBookPose.position` is the middle of the back cover; +x runs to the fore-edge, +y out of the front cover and
 +z to the foot.
@@ -153,6 +159,31 @@ Among other content, set `study.controls.wheelAtDesk = false`, so that the wheel
 Text is set in a worker, or on the page's own thread in slices of a few milliseconds where workers are blocked.
 WebAssembly is needed either way: `requireWebAssembly()` explains itself if it is blocked. Pass `text.loadImage` if
 the pictures in a text are not at plain URLs.
+
+## A library in one element
+
+```ts
+import '@turner/experience/style.css';
+import { LibraryExperience } from '@turner/experience';
+
+const library = new LibraryExperience(element, {
+  books, // ShelfBook[]
+  loadText: (book) => fetchBook(book.id), // Promise<Book | string>, a string being the URL of its JSON
+  canRead: (book) => book.readable, // the others show only their covers
+  loadImage: (book, src) => fetchImage(book.id, src),
+  openPage: (book) => showPage(book.id),
+  setting: 'plain', // or 'room'
+});
+library.setBooks(books); // when they change; waits until no book is in hand
+library.setMood('evening');
+library.open(id);
+library.dispose();
+```
+
+The element needs a size of its own; styles and keys keep to it. There is one canvas and one renderer: the book is
+laid over the shelves. Nothing depends on the address of the page. The text begins to be set the moment a book is
+taken, and the cover opens when the book has arrived and its first pages have been drawn. `take`, `place` and `return`
+events let a host keep an address up to date, as `apps/library` does.
 
 ## Conventions
 

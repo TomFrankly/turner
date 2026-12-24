@@ -14,11 +14,12 @@
   },
   "scripts": {
     "dev": "npm run dev -w @turner/reader",
-    "build": "npm run build -w @turner/reader",
+    "dev:library": "npm run dev -w @turner/library-app",
+    "build": "npm run build -w @turner/reader && npm run build -w @turner/library-app",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "format": "prettier --write .",
-    "smoke": "npm run smoke -w @turner/reader",
+    "smoke": "npm run smoke -w @turner/reader && npm run smoke -w @turner/library-app",
     "ingest": "tsx scripts/ingest.ts"
   },
   "devDependencies": {
