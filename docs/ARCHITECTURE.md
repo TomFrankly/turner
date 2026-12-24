@@ -186,7 +186,8 @@ library.dispose();
 The element needs a size of its own; styles and keys keep to it. There is one canvas and one renderer: the book is
 laid over the shelves. Nothing depends on the address of the page. The text begins to be set the moment a book is
 taken, and the cover opens when the book has arrived and its first pages have been drawn. `take`, `place` and `return`
-events let a host keep an address up to date, as `apps/library` does.
+events let a host keep an address up to date, as `apps/library` does. That app has two collections, the classics listed in
+`books/library.json` and the notes in `notes/`, and changes between them with `setBooks`.
 
 **The full way** has two rooms, the library and the study, on one renderer. Drawing both in one scene would double the
 lights in every material, so they are joined by a turn of the reader's head instead (`Passage`):
