@@ -5,7 +5,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./rig": "./src/rig.ts"
   },
   "dependencies": {
     "n8ao": "^2.1.2",

@@ -14,7 +14,7 @@ import {
 } from 'three';
 import { AdaptiveResolution } from './AdaptiveResolution.ts';
 import { Air } from './Air.ts';
-import { CameraRig } from './CameraRig.ts';
+import { type CameraPose, CameraRig } from './CameraRig.ts';
 import { Desk } from './Desk.ts';
 import { Dust } from './Dust.ts';
 import type { BookExtent, PageSide, StudyView } from './framing.ts';
@@ -183,6 +183,16 @@ export class Study {
     this.rig.setView(view, options.immediate ?? false);
     this.clarity.goal = view === 'desk' ? 0 : 1;
     if (options.immediate || this.rig.still) this.clarity.snap();
+  }
+
+  /** Takes over from another camera: starts exactly at its pose and travels to the current view. */
+  arriveFrom(pose: CameraPose, seconds: number): void {
+    this.rig.arriveFrom(pose, seconds);
+  }
+
+  /** Travels to another camera's pose, and stays there until `arriveFrom` is called again. */
+  leaveTo(pose: CameraPose, seconds: number): void {
+    this.rig.leaveTo(pose, seconds);
   }
 
   /** Reframes the views around a book of another size. */

@@ -1,5 +1,7 @@
+import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { AdaptiveResolution } from '../src/AdaptiveResolution.ts';
+import { CameraRig } from '../src/CameraRig.ts';
 import { Spring } from '../src/spring.ts';
 
 describe('Spring', () => {
@@ -49,5 +51,53 @@ describe('AdaptiveResolution', () => {
     const late = changesIn(120);
     expect(late).toBeLessThan(early / 2);
     expect(resolution.ratio).toBeGreaterThan(0.6);
+  });
+});
+
+describe('CameraRig', () => {
+  const elsewhere = () => ({
+    position: new Vector3(80, 120, 200),
+    quaternion: new Quaternion().setFromEuler(new Euler(-0.2, 0.5, 0)),
+    fov: 31,
+  });
+  const pictured = (camera: PerspectiveCamera) => [
+    ...camera.position.toArray(),
+    ...camera.quaternion.toArray(),
+    camera.fov,
+  ];
+
+  it('takes over from another camera, and hands back to it, without a jump', () => {
+    const camera = new PerspectiveCamera(40, 1.6);
+    const rig = new CameraRig(camera);
+    rig.setView('desk', true);
+    const pose = elsewhere();
+    const there = [...pose.position.toArray(), ...pose.quaternion.toArray(), pose.fov];
+
+    rig.arriveFrom(pose, 1);
+    rig.update(1 / 60);
+    expect(pictured(camera)).toEqual(there);
+    let before = camera.position.clone();
+    let furthest = 0;
+    const run = (seconds: number) => {
+      for (let t = 0; t < seconds; t += 1 / 60) {
+        rig.update(1 / 60);
+        furthest = Math.max(furthest, camera.position.distanceTo(before));
+        before = camera.position.clone();
+      }
+    };
+    run(1.2);
+    const own = new PerspectiveCamera(40, 1.6);
+    const reference = new CameraRig(own);
+    reference.setView('desk', true);
+    reference.update(0);
+    // Breathing keeps the two a hair apart.
+    expect(camera.position.distanceTo(own.position)).toBeLessThan(1);
+
+    rig.leaveTo(pose, 1);
+    run(1.2);
+    expect(pictured(camera)).toEqual(there);
+    // Smootherstep peaks at 1.875 times the mean speed.
+    const distance = own.position.distanceTo(pose.position);
+    expect(furthest).toBeLessThan((distance * 1.95) / 60 + 0.1);
   });
 });

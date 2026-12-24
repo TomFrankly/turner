@@ -1,7 +1,8 @@
-import { MathUtils, type PerspectiveCamera, Vector3 } from 'three';
+import { MathUtils, type PerspectiveCamera, type Quaternion, Vector3 } from 'three';
 import {
   type BookExtent,
   eyeDirection,
+  type Framing,
   frameView,
   type PageSide,
   type StudyView,
@@ -52,6 +53,22 @@ const LIMITS: Record<StudyView, Limits> = {
   },
 };
 
+/** Where a camera is and how wide it sees, in the world. */
+export interface CameraPose {
+  position: Vector3;
+  quaternion: Quaternion;
+  /** Vertical field of view, degrees. */
+  fov: number;
+}
+
+/** A pose for each view of a book, given the frame's width / height. */
+export type FrameView = (
+  view: StudyView,
+  aspect: number,
+  book: BookExtent,
+  side: PageSide,
+) => Framing;
+
 /**
  * The reader's head. A view supplies the pose, the reader's own looking about is an offset from it,
  * and breathing and parallax are laid on top. Everything passes through critically damped springs.
@@ -85,8 +102,25 @@ export class CameraRig {
   private readonly direction = new Vector3();
   private liveliness = new Spring(1);
   private time = 0;
+  /** A pose from outside that the camera is leaving or going to, and how much of it there is, 0 to 1. */
+  private visit: { pose: CameraPose; share: number; rate: number } | null = null;
 
-  constructor(readonly camera: PerspectiveCamera) {}
+  constructor(
+    readonly camera: PerspectiveCamera,
+    private readonly frame: FrameView = frameView,
+  ) {}
+
+  /** Starts at `pose` and travels from there to the current view. */
+  arriveFrom(pose: CameraPose, seconds: number): void {
+    this.settle();
+    this.visit = { pose, share: 1, rate: this.still ? -Infinity : -1 / seconds };
+  }
+
+  /** Travels to `pose` and stays there until another view or arrival is asked for. */
+  leaveTo(pose: CameraPose, seconds: number): void {
+    const share = this.visit?.pose === pose ? this.visit.share : 0;
+    this.visit = { pose, share, rate: this.still ? Infinity : 1 / seconds };
+  }
 
   /** Distance from the eye to what it looks at, cm. */
   get focusDistance(): number {
@@ -103,7 +137,7 @@ export class CameraRig {
 
   /** Recomputes the pose after the frame's shape or the book has changed. */
   reframe(immediate = false): void {
-    const framing = frameView(this.view, this.camera.aspect, this.book, this.side);
+    const framing = this.frame(this.view, this.camera.aspect, this.book, this.side);
     this.pose.x.goal = framing.target.x;
     this.pose.y.goal = framing.target.y;
     this.pose.z.goal = framing.target.z;
@@ -194,10 +228,29 @@ export class CameraRig {
     camera.position.x += sway;
     camera.position.y += breath;
     camera.lookAt(this.target.x + sway * 0.6, this.target.y + breath * 0.5, this.target.z);
-    if (camera.fov !== pose.fov.value) {
-      camera.fov = pose.fov.value;
+    const fov = this.mixVisit(dt, pose.fov.value);
+    if (camera.fov !== fov) {
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
     camera.updateMatrixWorld();
+  }
+
+  /** Draws the camera toward the visited pose; returns the field of view between the two. */
+  private mixVisit(dt: number, fov: number): number {
+    const { visit, camera } = this;
+    if (!visit) return fov;
+    // The picture before the first step is exactly the visited one, so that a cut to it cannot be seen.
+    const w = MathUtils.smootherstep(visit.share, 0, 1);
+    if (w === 1) {
+      camera.position.copy(visit.pose.position);
+      camera.quaternion.copy(visit.pose.quaternion);
+    } else {
+      camera.position.lerp(visit.pose.position, w);
+      camera.quaternion.slerp(visit.pose.quaternion, w);
+    }
+    if (visit.rate < 0 && visit.share === 0) this.visit = null;
+    visit.share = MathUtils.clamp(visit.share + visit.rate * dt || 0, 0, 1);
+    return w === 1 ? visit.pose.fov : MathUtils.lerp(fov, visit.pose.fov, w);
   }
 }

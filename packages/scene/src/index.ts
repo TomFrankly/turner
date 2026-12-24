@@ -1,4 +1,5 @@
 export { Study, type Mood, type StudyOptions } from './Study.ts';
+export type { CameraPose } from './CameraRig.ts';
 export { StudyControls } from './StudyControls.ts';
 export {
   frameView,

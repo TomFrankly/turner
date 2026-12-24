@@ -28,7 +28,7 @@ export function eyeDirection(pitch: number, yaw: number, out = new Vector3()): V
   return out.set(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
 }
 
-interface Rect {
+export interface Rect {
   minX: number;
   maxX: number;
   minZ: number;
@@ -41,7 +41,7 @@ interface Rect {
  * height, by moving the eye at a fixed field of view or by choosing the field of view at a fixed
  * distance. Perspective makes the near edge larger than the far one, so this is solved by iteration.
  */
-function fitRect(
+export function fitRect(
   rect: Rect,
   pose: { pitch: number; yaw: number } & ({ fov: number } | { distance: number }),
   aspect: number,
