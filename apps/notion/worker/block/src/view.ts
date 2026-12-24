@@ -1,11 +1,12 @@
 import type { Book, ShelfBook } from '@turner/core';
-import type { PageIcon } from './rows.ts';
 
 /**
  * What draws the library. The rest of the block knows nothing else about it, so a list and a room full of bookcases are
  * interchangeable.
  */
 export interface LibraryView {
+  /** From the first `setBooks`, whether the library could be drawn. Rejects where another view is needed. */
+  ready?: Promise<void>;
   /** Shows these books, called again whenever a row changes. A book keeps its `id` between calls. */
   setBooks(books: PageBook[]): void;
   setTheme(theme: 'light' | 'dark'): void;
@@ -16,7 +17,6 @@ export type CreateLibraryView = (host: HTMLElement, services: LibraryServices) =
 
 /** A page of the data source as a book. Its title, icon and `coverUrl` are what a jacket can be made from. */
 export interface PageBook extends ShelfBook {
-  icon?: PageIcon;
   /** Whether `loadBook` can be expected to work. */
   readable: boolean;
 }
@@ -37,6 +37,10 @@ export interface LibraryServices {
    * address that failed to get another. `undefined` when the book has no cover that this block can load.
    */
   coverUrl(bookId: string, failed?: string): Promise<string | undefined>;
+  /** The same for the page's icon, where that is a picture. */
+  iconUrl(bookId: string): Promise<string | undefined>;
+  /** Follows a link in a text. Notion does not let a block open windows of its own. */
+  openLink(href: string): void;
   /** Opens the book's page in Notion, beside this one. */
   openPage(bookId: string): void;
 }

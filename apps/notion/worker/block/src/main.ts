@@ -3,18 +3,24 @@ import '@notionhq/custom-blocks/scrollbars.css';
 import './style.css';
 import { getInstance, initCustomBlock } from '@notionhq/custom-blocks';
 import { NotionDataSource } from '@notionhq/custom-blocks/data-sources';
-import { openPage } from '@notionhq/custom-blocks/navigation';
+import { openExternalUrl, openPage } from '@notionhq/custom-blocks/navigation';
 import { subscribeToTheme } from '@notionhq/custom-blocks/preferences';
 import { booksKey } from '../../src/config.ts';
 import { NotionLibrary, rowLimit, type LibraryState } from './library-source.ts';
 import { createListView } from './list-view.ts';
-import type { LibraryView } from './view.ts';
+import type { CreateLibraryView, LibraryServices, LibraryView, PageBook } from './view.ts';
 
 const root = document.getElementById('root')!;
 const shelf = document.createElement('main');
 const notice = document.createElement('p');
 notice.setAttribute('role', 'status');
 root.append(shelf, notice);
+
+// Fetched while Notion is asked for the books.
+const shelves = offersWebGL()
+  ? import('./shelf-view.ts').then(({ createShelfView }) => createShelfView)
+  : Promise.reject(new Error('WebGL 2 is not available'));
+shelves.catch(() => {});
 
 try {
   await initCustomBlock();
@@ -27,23 +33,57 @@ function start(): void {
   const form = getInstance().type === 'block' ? 'block' : 'page';
   root.dataset.form = form;
   const library = new NotionLibrary(NotionDataSource.fromKey(booksKey));
+  const services: LibraryServices = {
+    form,
+    loadBook: (id) => library.loadBook(id),
+    loadImage: (id, src) => library.loadImage(id, src),
+    coverUrl: (id, failed) => library.coverUrl(id, failed),
+    iconUrl: (id) => library.iconUrl(id),
+    openLink: (href) => void openExternalUrl(href),
+    openPage: (id) => void open(id),
+  };
+  let books: PageBook[] = [];
+  let theme: 'light' | 'dark' = 'light';
   let view: LibraryView | undefined;
+  let choosing = false;
 
   library.subscribe((state) => {
+    if (state.kind === 'ready') books = state.books;
+    const stocked = state.kind === 'ready' && books.length > 0;
     notice.textContent = message(state);
-    shelf.hidden = state.kind !== 'ready';
-    if (state.kind !== 'ready') return;
-    view ??= createListView(shelf, {
-      form,
-      loadBook: (id) => library.loadBook(id),
-      loadImage: (id, src) => library.loadImage(id, src),
-      coverUrl: (id, failed) => library.coverUrl(id, failed),
-      openPage: (id) => void open(id),
-    });
-    view.setBooks(state.books);
+    shelf.hidden = !stocked;
+    // The shelves say themselves that they are on their way.
+    root.toggleAttribute('data-stocked', stocked);
+    if (!stocked) return;
+    if (view) view.setBooks(books);
+    else if (!choosing) void choose();
   });
   // The tokens in the style sheet follow the theme by themselves; a scene drawn on a canvas has to be told.
-  subscribeToTheme((theme) => view?.setTheme(theme));
+  subscribeToTheme((next) => {
+    theme = next;
+    view?.setTheme(theme);
+  });
+
+  /** Bookcases, or the plain list where they cannot be drawn. */
+  async function choose(): Promise<void> {
+    choosing = true;
+    root.dataset.view = 'shelves';
+    try {
+      await show(await shelves);
+    } catch (error) {
+      console.warn('Showing a list of the books, since the shelves cannot be drawn.', error);
+      root.dataset.view = 'list';
+      view?.dispose();
+      await show(createListView);
+    }
+  }
+
+  function show(create: CreateLibraryView): Promise<void> | undefined {
+    view = create(shelf, services);
+    view.setTheme(theme);
+    view.setBooks(books);
+    return view.ready;
+  }
 
   async function open(id: string): Promise<void> {
     const page = library.page(id);
@@ -70,4 +110,11 @@ function message(state: LibraryState): string {
         ? `Showing the first ${rowLimit} books by title; Notion does not return more.`
         : '';
   }
+}
+
+function offersWebGL(): boolean {
+  const context = document.createElement('canvas').getContext('webgl2');
+  // Browsers allow only a few at a time.
+  context?.getExtension('WEBGL_lose_context')?.loseContext();
+  return context !== null;
 }

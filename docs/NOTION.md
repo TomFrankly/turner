@@ -5,8 +5,9 @@ Every page is a book: notes and meeting briefs as much as novels. Custom blocks 
 of December 2026.
 
 It is an npm project of its own, outside the workspace, so installing, building and testing the rest of the repository
-needs none of Notion's tools. For now the library is drawn as a plain list; anything that implements `LibraryView`
-(`block/src/view.ts`) can take its place.
+needs none of Notion's tools. The library is drawn by `LibraryExperience` of `@turner/experience`: a book leaves the
+shelf and opens in the air. Where WebGL 2 is missing or fails, a plain list takes its place. Both implement
+`LibraryView` (`block/src/view.ts`).
 
 **Nothing here has been deployed yet.** Commands marked † have not been run; they follow Notion's documentation.
 
@@ -35,12 +36,54 @@ must be these.
 | Book         | Files  | The text and images of the page, written by the Worker. Needed to read pages |
 | Author       | Text   |                                                                              |
 | Year         | Number |                                                                              |
+| Date         | Date   | Shown on the covers of notes                                                 |
 | Pages        | Number | Thickness. Without it, the number of words decides                           |
 | Category     | Select | Groups books on shelves                                                      |
 | Cover        | Files  | An uploaded image. Without one, the page's own cover is used                 |
 | Gutenberg ID | Number | The text of a public-domain book, for a page that has none of its own        |
 | Colour       | Text   | Of the cloth: `#6b2f2a`                                                      |
 | Display      | Select | `Spine` or `Cover`                                                           |
+
+## The shelves
+
+| In the block        | Behaviour                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Size                | On a page, as wide as the block and 300 to 460 px high, or as dragged by an editor. As a full page, all of it |
+| Surroundings        | A bookcase against a bare wall on a page, a panelled room as a full page. A button in the corner changes it   |
+| Theme               | Notion's dark theme is evening light, the light one afternoon light                                           |
+| Spines, sort, group | Under **Shelves**                                                                                             |
+| Open in Notion      | Shown while a book is in hand. Opens its page at the side                                                     |
+| Scrolling           | The wheel scrolls the page until the block is clicked, and again once the pointer has left it                 |
+| Changes to rows     | Appear at once, or when the book in hand has been put back                                                    |
+
+Custom blocks have no settings of their own beyond their data sources, so these choices are made in the block and kept in
+the browser's `localStorage`. All Turner blocks in a browser share them, except that inline blocks and full pages
+remember their surroundings separately.
+
+Covers use the page's cover, icon and date. A cover has to be read to be painted, which a site must allow with CORS
+headers. Uploaded covers work. For others, list the site in `coverHosts` in `src/config.ts`, which adds it to the
+permissions to be approved; `https://images.unsplash.com` allows it. **Covers and icons from Notion's own gallery do
+not**, and such a page gets a designed cover without a picture. Emoji always work.
+
+### What is fetched, and when
+
+Compressed sizes; Notion's own compression is unknown.
+
+| When                  | What                                                                                        | Size    |
+| --------------------- | ------------------------------------------------------------------------------------------- | ------- |
+| At start              | Code and styles 0.46 MB, cover typefaces 0.22 MB, wood 0.17 MB                              | 0.85 MB |
+| As a full page        | The floor                                                                                   | 0.1 MB  |
+| Book taken and opened | Its text and pictures, typesetter and hyphenation 0.23 MB, typeface 0.79 MB, sounds 0.13 MB | 1.15 MB |
+
+The desk is left out of the build.
+
+Workers are blocked, so text is set on the block's own thread, in slices of a few milliseconds. In the dev shell on a
+shared virtual machine, a note was ready 1.8 s after the click and a novel of 100,000 words after 9 s, with about 2.6 s
+of computing spread over that time. The longest single pauses were 0.6 to 0.8 s, at least partly for shaders compiled
+in software. A real graphics card has not been tried.
+
+Nothing is drawn while the shelves are still, nor while the block is out of view. An open book is drawn two or three
+times a second when the reader has done nothing for two seconds.
 
 ## Deploy
 

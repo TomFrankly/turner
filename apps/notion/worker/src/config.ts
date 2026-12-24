@@ -10,6 +10,12 @@ export const booksKey = 'books';
 export const filesHost: string = 'https://prod-files-secure.s3.us-west-2.amazonaws.com';
 
 /**
+ * Other HTTPS origins that page covers may be fetched from. Each needs the approval of a workspace owner and must allow
+ * cross-origin requests, as `https://images.unsplash.com` does. Pages with covers from elsewhere get a designed one.
+ */
+export const coverHosts: readonly string[] = [];
+
+/**
  * An HTTPS origin that serves books prepared with `npm run ingest`, as `/gutenberg/<id>/book.json`, for the Gutenberg IDs
  * that are not bundled with the block. It must allow cross-origin requests. Leave empty to offer the bundled books only.
  */

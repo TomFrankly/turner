@@ -1,5 +1,5 @@
 import { Worker } from '@notionhq/workers';
-import { booksHost, booksKey, filesHost } from './config.ts';
+import { booksHost, booksKey, coverHosts, filesHost } from './config.ts';
 import { addPageBooks } from './pages/index.ts';
 
 const worker = new Worker();
@@ -31,6 +31,11 @@ worker.customBlock('library', {
         title: { name: 'Title', type: 'title' },
         author: { name: 'Author', type: 'rich_text' },
         year: { name: 'Year', type: 'number', description: 'Year of first publication.' },
+        date: {
+          name: 'Date',
+          type: 'date',
+          description: 'The day that a note is about. Shown on its cover.',
+        },
         pages: { name: 'Pages', type: 'number', description: 'Sets the thickness of the book.' },
         category: { name: 'Category', type: 'select', description: 'Groups books on shelves.' },
         cover: {
@@ -61,7 +66,7 @@ worker.customBlock('library', {
   },
   grants: [
     { action: 'page.read', resource: `data_source:${booksKey}` },
-    ...[filesHost, booksHost]
+    ...[filesHost, booksHost, ...coverHosts]
       .filter((host) => host !== '')
       .map((resource) => ({ action: 'network.fetch', resource })),
   ],

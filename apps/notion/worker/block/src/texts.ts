@@ -1,7 +1,7 @@
 import type { Book, ShelfBook } from '@turner/core';
 import bundled from 'virtual:bundled-books';
 import { booksHost } from '../../src/config.ts';
-import { RowFiles } from './row-files.ts';
+import { RowFiles, type RowFile } from './row-files.ts';
 import { bookFiles, wordsIn } from './rows.ts';
 
 /**
@@ -10,6 +10,8 @@ import { bookFiles, wordsIn } from './rows.ts';
  */
 export class Texts {
   readonly pages = new RowFiles(bookFiles);
+  /** The files of the pages opened, as they were then: a reader may still be in a text that has since been replaced. */
+  readonly #opened = new Map<string, RowFile[]>();
   /** The last few books read, by the name or address of the file. A page that changes gets a file of another name. */
   readonly #cache = new Map<string, Promise<Book>>();
 
@@ -27,6 +29,7 @@ export class Texts {
     const url = gutenbergUrl(book);
     const key = file?.name ?? url;
     if (!key) throw new Error(`“${book.title}” has no text`);
+    this.#opened.set(book.id, this.pages.all(book.id));
     let text = this.#cache.get(key);
     if (!text) {
       text = file ? this.#page(book.id) : download(url!).then((response) => response.json());
@@ -42,7 +45,11 @@ export class Texts {
 
   /** An image of a page's text, by the `src` in its block. Rejects when the page no longer has it. */
   async image(id: string, src: string): Promise<Blob> {
-    return (await this.#file(id, src)).blob();
+    const former = this.#opened.get(id)?.find((file) => file.name === src);
+    // The address of a file taken off the page goes on working until it expires.
+    const response =
+      former && !this.pages.known(id, src) ? download(former.url) : this.#file(id, src);
+    return (await response).blob();
   }
 
   async #page(id: string): Promise<Book> {

@@ -15,6 +15,10 @@
       "name": "Year",
       "type": "number"
     },
+    "date": {
+      "name": "Date",
+      "type": "date"
+    },
     "pages": {
       "name": "Pages",
       "type": "number"

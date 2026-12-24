@@ -52,6 +52,10 @@ export class RowFiles {
     return name === undefined ? files?.[0] : files?.find((file) => file.name === name);
   }
 
+  all(rowId: string): RowFile[] {
+    return [...(this.#rows.get(rowId)?.files ?? [])];
+  }
+
   /**
    * A file with an address that can be loaded now, asking Notion for a new one if need be. One answer renews all the
    * files of the row.

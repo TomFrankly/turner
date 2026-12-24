@@ -4,12 +4,15 @@ import type {
   DataSourceState,
 } from '@notionhq/custom-blocks/data-sources';
 import type { Block, Book, ShelfBook } from '@turner/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { problemOf } from '../block/src/library-source.ts';
 import { measureImages } from '../../../../packages/typeset/src/images.ts';
 import { RowFiles } from '../block/src/row-files.ts';
-import { bookFiles, coverFiles, plainValue } from '../block/src/rows.ts';
+import { bookFiles, coverFiles, iconFiles, pageIcon, plainValue } from '../block/src/rows.ts';
+import { sameOrNew } from '../block/src/same-book.ts';
 import { Texts } from '../block/src/texts.ts';
+import type { PageBook } from '../block/src/view.ts';
+import { filesHost } from '../src/config.ts';
 
 vi.mock('virtual:bundled-books', () => ({ default: {} }));
 
@@ -158,6 +161,13 @@ describe('images of a page', () => {
     await expect(texts.image('a', 'page-image-none.png')).rejects.toThrow('not available');
   });
 
+  it('can still be loaded for a reader of the text that they have been taken from', async () => {
+    const { texts, load } = open([name, boats!]);
+    await load();
+    texts.pages.update([]);
+    expect(await (await texts.image('a', boats!)).text()).toContain(boats);
+  });
+
   it('leave their captions behind when they are missing', async () => {
     const { texts, load } = open([name, boats!]);
     const measured = await measureImages(await load(), (src) => texts.image('a', src));
@@ -165,5 +175,50 @@ describe('images of a page', () => {
       image(boats!, 'Boats'),
       { type: 'quote', blocks: [{ type: 'paragraph', inlines: [{ text: 'Low tide' }] }] },
     ]);
+  });
+});
+
+describe('a book on the shelf', () => {
+  const page = (changes: Partial<PageBook> = {}): PageBook => ({
+    id: 'a',
+    title: 'Harbour briefing',
+    author: '',
+    readable: true,
+    coverUrl: `${filesHost}/cover.webp?signature=1`,
+    ...changes,
+  });
+  beforeEach(() => vi.stubGlobal('location', new URL('https://block.example')));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('stays the same when only the signature of its cover is new', () => {
+    const known = sameOrNew(undefined, page());
+    expect(sameOrNew(known, page({ coverUrl: `${filesHost}/cover.webp?signature=2` }))).toBe(known);
+  });
+
+  it('is another when something that can be seen has changed', () => {
+    const known = sameOrNew(undefined, page());
+    for (const change of [
+      { title: 'Harbour report' },
+      { date: '2026-10-01' },
+      { icon: { emoji: '⚓' } },
+      { coverUrl: `${filesHost}/other.webp?signature=1` },
+    ])
+      expect(sameOrNew(known, page(change))).not.toBe(known);
+  });
+
+  it('does without pictures from places that cannot be read', () => {
+    const elsewhere = 'https://pictures.example/a.png';
+    const book = sameOrNew(undefined, page({ coverUrl: elsewhere, icon: { url: elsewhere } }));
+    expect(book).not.toHaveProperty('coverUrl');
+    expect(book).not.toHaveProperty('icon');
+  });
+});
+
+describe('icons and dates of a page', () => {
+  it('are read from its row', () => {
+    const uploaded = { icon: upload('signed', 60 * minute, 'icon.png') } as never;
+    expect(pageIcon({ icon: { type: 'emoji', emoji: '⚓' } } as never)).toEqual({ emoji: '⚓' });
+    expect(iconFiles(uploaded)[0]!.expires).toBe(60 * minute);
+    expect(iconFiles({ icon: null } as never)).toEqual([]);
   });
 });

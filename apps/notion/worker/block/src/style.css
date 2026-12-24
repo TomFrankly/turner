@@ -23,6 +23,40 @@ body {
   min-height: 100dvh;
 }
 
+/* The shelves fill the frame, however tall an editor has made it; this is the height to begin with. */
+#root[data-form='block'][data-view='shelves'][data-stocked] {
+  height: clamp(300px, 57vw, 460px);
+  padding: 0;
+}
+
+#root[data-view='shelves'][data-stocked] > main {
+  position: fixed;
+  inset: 0;
+}
+
+:root:has(#root[data-view='shelves'][data-stocked]) {
+  overflow: hidden;
+}
+
+#root[data-view='shelves'][data-stocked] > [role='status'] {
+  position: fixed;
+  inset: 0 0 auto;
+  padding: 0.5rem 1rem;
+  background: rgb(14 9 6 / 78%);
+  color: #f1e4cc;
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+  animation: withdraw 1s 9s forwards;
+}
+
+@keyframes withdraw {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 [role='status'] {
   margin: 0;
   padding: var(--spacing-12);

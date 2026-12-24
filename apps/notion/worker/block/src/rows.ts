@@ -1,11 +1,9 @@
 import type { NotionFilePropertyItem } from '@notionhq/custom-blocks';
 import type { DataSourceQueryItem } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPageData, NotionPagePropertyValue } from '@notionhq/custom-blocks/pages';
+import type { BookIcon } from '@turner/core';
 import type { ColumnMapping } from '@turner/library';
 import type { RowFile } from './row-files.ts';
-
-/** What stands before a page's title, for use on a cover. */
-export type PageIcon = { emoji: string } | { url: string };
 
 /** Which of `rowValues` says what about a book. */
 export const columns: ColumnMapping = {
@@ -62,6 +60,8 @@ export function plainValue(property: NotionPagePropertyValue | null): string | n
       return property.number ?? undefined;
     case 'select':
       return property.select?.name;
+    case 'date':
+      return property.date?.start;
     default:
       return undefined;
   }
@@ -91,7 +91,7 @@ export function wordsIn(name: string | undefined): number | undefined {
   return words === undefined ? undefined : Number(words);
 }
 
-export function pageIcon({ icon }: NotionPageData): PageIcon | undefined {
+export function pageIcon({ icon }: NotionPageData): BookIcon | undefined {
   switch (icon?.type) {
     case 'emoji':
       return { emoji: icon.emoji };
@@ -106,13 +106,24 @@ export function pageIcon({ icon }: NotionPageData): PageIcon | undefined {
   }
 }
 
+/** The page's icon, if it is a picture. */
+export function iconFiles({ icon }: NotionPageData): RowFile[] {
+  if (icon?.type === 'custom_emoji')
+    return icon.customEmoji.url ? [{ url: icon.customEmoji.url }] : [];
+  return icon?.type === 'file' || icon?.type === 'external'
+    ? [fileLocation(icon) ?? []].flat()
+    : [];
+}
+
 function files(data: NotionPageData, key: string): NotionFilePropertyItem[] {
   const property = data.getPropertyByKey(key);
   return property?.type === 'files' && !property.restricted ? property.files : [];
 }
 
+type FileIcon = Extract<NonNullable<NotionPageData['icon']>, { type: 'file' | 'external' }>;
+
 function fileLocation(
-  file: NotionFilePropertyItem | NonNullable<NotionPageData['cover']>,
+  file: NotionFilePropertyItem | NonNullable<NotionPageData['cover']> | FileIcon,
 ): RowFile | undefined {
   const name = 'name' in file ? file.name : undefined;
   if (file.type === 'external') return { url: file.external.url, name };
