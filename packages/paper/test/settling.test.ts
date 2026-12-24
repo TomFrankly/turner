@@ -4,7 +4,7 @@ import { bookAt, leavesTurned } from './book-profiles.ts';
 import { FRAME, HEIGHT, WIDTH, measure } from './gestures.ts';
 
 const grids = [
-  { columns: 25, rows: 33 },
+  { columns: 21, rows: 29 },
   { columns: 13, rows: 17 },
 ];
 

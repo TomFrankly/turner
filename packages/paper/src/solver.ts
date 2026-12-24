@@ -14,7 +14,7 @@ import type { PaperMaterial, SupportSurface } from './types.ts';
 
 /** Simulation advances in ticks of this length whatever the frame rate. */
 export const TICK = 1 / 120;
-export const SUBSTEPS = 8;
+export const SUBSTEPS = 10;
 const H = TICK / SUBSTEPS;
 const GRAVITY = 981;
 
@@ -41,6 +41,7 @@ const MAX_HAND_POINTS = 128;
  * well below what the eye can see while letting a cell's edges and diagonals be chords of a curve,
  * which are shorter than the paper along them by dx²/24R², up to 0.2 % in the tightest curls.
  */
+const ANTICIPATION = 0.4;
 const EDGE_COMPLIANCE = 1.5e-6;
 const SHEAR_COMPLIANCE = 3e-6;
 
@@ -159,6 +160,10 @@ export class SheetSolver {
   private readonly slopeX: Float64Array;
   private readonly slopeZ: Float64Array;
   private readonly near: Uint8Array;
+  /** Displacement of each point by in-plane forces during the last substep. */
+  private readonly tensionX: Float64Array;
+  private readonly tensionY: Float64Array;
+  private readonly tensionZ: Float64Array;
   /** Where the support was last sampled under each point. */
   private readonly seenX: Float64Array;
   private readonly seenY: Float64Array;
@@ -217,6 +222,9 @@ export class SheetSolver {
     this.pz = array();
     this.slopeX = array();
     this.slopeZ = array();
+    this.tensionX = array();
+    this.tensionY = array();
+    this.tensionZ = array();
     this.seenX = array();
     this.seenY = array();
     this.seenZ = array();
@@ -521,14 +529,53 @@ export class SheetSolver {
   }
 
   solve(): void {
+    this.anticipateTension();
     // External pushes come first, so that the stiff solves that follow spread them over the sheet.
     this.solveHand();
     this.solveBending();
     this.solveTwist();
     this.solveContacts(false);
+    this.markTension();
     this.solveMembrane();
+    this.recordTension();
     this.solveTethers();
     this.solveContacts(true);
+  }
+
+  /**
+   * In-plane forces change little from one substep to the next. Starting each solve from a share of
+   * the displacement they caused last time, the single pass only has to correct the difference. A
+   * share beyond about 0.6 would make the alternating solves overshoot and diverge.
+   */
+  private anticipateTension(): void {
+    const { count, x, y, z, tensionX, tensionY, tensionZ } = this;
+    for (let i = 0; i < count; i++) {
+      x[i] = x[i]! + (tensionX[i] = ANTICIPATION * tensionX[i]!);
+      y[i] = y[i]! + (tensionY[i] = ANTICIPATION * tensionY[i]!);
+      z[i] = z[i]! + (tensionZ[i] = ANTICIPATION * tensionZ[i]!);
+    }
+  }
+  private markTension(): void {
+    const { count, x, y, z, tensionX, tensionY, tensionZ } = this;
+    for (let i = 0; i < count; i++) {
+      tensionX[i] = tensionX[i]! - x[i]!;
+      tensionY[i] = tensionY[i]! - y[i]!;
+      tensionZ[i] = tensionZ[i]! - z[i]!;
+    }
+  }
+  private recordTension(): void {
+    const { count, x, y, z, tensionX, tensionY, tensionZ } = this;
+    for (let i = 0; i < count; i++) {
+      tensionX[i] = tensionX[i]! + x[i]!;
+      tensionY[i] = tensionY[i]! + y[i]!;
+      tensionZ[i] = tensionZ[i]! + z[i]!;
+    }
+  }
+
+  /** Forgets all motion. */
+  still(): void {
+    for (const v of [this.vx, this.vy, this.vz, this.tensionX, this.tensionY, this.tensionZ])
+      v.fill(0);
   }
 
   updateVelocities(): void {

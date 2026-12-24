@@ -81,8 +81,8 @@ export class PaperSheet {
   constructor(options: PaperSheetOptions) {
     this.width = options.width;
     this.height = options.height;
-    this.columns = options.columns ?? 25;
-    this.rows = options.rows ?? 33;
+    this.columns = options.columns ?? 21;
+    this.rows = options.rows ?? 29;
     this.solver = new SheetSolver(
       this.columns,
       this.rows,
@@ -227,9 +227,7 @@ export class PaperSheet {
     this.held = false;
     this.turn.active = false;
     solver.letGo();
-    solver.vx.fill(0);
-    solver.vy.fill(0);
-    solver.vz.fill(0);
+    solver.still();
     for (let r = 0; r < rows; r++) {
       const o = r * columns;
       const z = r * solver.dz - this.height / 2;
@@ -484,9 +482,7 @@ export class PaperSheet {
   private fallAsleep(): void {
     const { solver, restHeights } = this;
     this.resting = true;
-    solver.vx.fill(0);
-    solver.vy.fill(0);
-    solver.vz.fill(0);
+    solver.still();
     for (let k = 0; k < restHeights.length; k++) restHeights[k] = this.probe(k);
   }
 

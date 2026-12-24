@@ -34,9 +34,9 @@ export interface PaperSheetOptions {
   width: number;
   /** Head to foot, cm. */
   height: number;
-  /** Grid points from the spine to the fore-edge. Default 25. */
+  /** Grid points from the spine to the fore-edge. Default 21. */
   columns?: number;
-  /** Grid points from head to foot. Default 33. */
+  /** Grid points from head to foot. Default 29. */
   rows?: number;
   /** Where the bound edge sits, book-local cm. The edge runs parallel to z, centred on z = 0. Default (0, 0). */
   spine?: { x: number; y: number };

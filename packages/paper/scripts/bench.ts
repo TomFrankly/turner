@@ -11,9 +11,9 @@ const { support, spine } = bookAt(94);
 
 for (const [columns, rows] of [
   [25, 33],
-  [19, 25],
+  [21, 29],
   [13, 17],
-  [10, 14],
+  [9, 13],
 ] as const) {
   const best: number[] = [];
   for (let run = 0; run < RUNS; run++) {
