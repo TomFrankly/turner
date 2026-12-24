@@ -86,6 +86,8 @@ export interface Shape {
   /** Largest relative lengthening and shortening of any grid edge. */
   stretch: number;
   compression: number;
+  /** Root mean square strain over all edges. */
+  strain: number;
   /** Largest departure of a cell's corner from a right angle, radians. */
   shear: number;
   /** Total absolute angle deficit over the interior, steradians: 0 for a developable surface. */
@@ -105,6 +107,7 @@ export function measure(sheet: PaperSheet, support: SupportSurface): Shape {
   const shape = {
     stretch: 0,
     compression: 0,
+    strain: 0,
     shear: 0,
     gauss: 0,
     penetration: 0,
@@ -121,6 +124,8 @@ export function measure(sheet: PaperSheet, support: SupportSurface): Shape {
         Math.max(-1, (a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!) / length(a) / length(b)),
       ),
     );
+  let squares = 0;
+  let edges = 0;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < columns; c++) {
       const i = r * columns + c;
@@ -134,6 +139,8 @@ export function measure(sheet: PaperSheet, support: SupportSurface): Shape {
       ] as const) {
         if (!e) continue;
         const strain = length(e) / rest - 1;
+        squares += strain * strain;
+        edges++;
         shape.stretch = Math.max(shape.stretch, strain);
         shape.compression = Math.max(shape.compression, -strain);
       }
@@ -151,5 +158,6 @@ export function measure(sheet: PaperSheet, support: SupportSurface): Shape {
       shape.clearance = Math.max(shape.clearance, gap);
     }
   }
+  shape.strain = Math.sqrt(squares / edges);
   return shape;
 }

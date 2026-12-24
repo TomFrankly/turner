@@ -86,6 +86,21 @@ export class PaperSheet {
   private _progress = 0;
   private progressRate = 0;
 
+  /**
+   * Runs the simulation unseen for a moment (about 0.1 s), so that the engine has compiled it before
+   * the first page is turned. Call it while loading.
+   */
+  static warmUp(): void {
+    for (const [columns, rows] of [
+      [21, 29],
+      [13, 17],
+    ] as const) {
+      const sheet = new PaperSheet({ width: 14, height: 21, columns, rows });
+      sheet.turnTo('left');
+      for (let frame = 0; frame < 40; frame++) sheet.step(1 / 60);
+    }
+  }
+
   constructor(options: PaperSheetOptions) {
     this.width = options.width;
     this.height = options.height;
@@ -493,14 +508,19 @@ export class PaperSheet {
     return Math.min(Math.max((angle - start) / (end - start), 0), 1);
   }
 
+  /** Fastest point, averaged over the tick, so that chatter between substeps does not count. */
   private maxSpeed(): number {
-    const { vx, vy, vz, count } = this.solver;
+    const { solver, previous } = this;
+    const { count, x, y, z } = solver;
     let max = 0;
-    for (let i = 0; i < count; i++) {
-      const s = vx[i]! * vx[i]! + vy[i]! * vy[i]! + vz[i]! * vz[i]!;
-      if (s > max) max = s;
+    for (let i = 0, k = 0; i < count; i++, k += 3) {
+      const dx = x[i]! - previous[k]!;
+      const dy = y[i]! - previous[k + 1]!;
+      const dz = z[i]! - previous[k + 2]!;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > max) max = d2;
     }
-    return Math.sqrt(max);
+    return Math.sqrt(max) / TICK;
   }
 
   private fallAsleep(): void {
