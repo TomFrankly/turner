@@ -114,7 +114,7 @@ export function makeInitial(
     const ink = x0 + inkRight(path, (baseline - 0.12 * fontSize) / scale, top / scale) * scale;
     // The first row may tuck in beside an A or an L, but not so far as to look detached.
     const edge = Math.max(ink, widest - 1.1 * fontSize);
-    const gap = row === 0 ? (alone ? 0.36 : 0.18) : 0.3;
+    const gap = row === 0 ? (alone ? 0.36 : 0.26) : 0.3;
     indents.push(edge + gap * fontSize);
   }
   // The other rows share one edge, never going back under an overhang such as a T's.
