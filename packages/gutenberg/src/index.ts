@@ -39,6 +39,8 @@ export function parseGutenbergHtml(
   const onDrop = options.onDrop ?? (() => {});
   const source = readHtml(document, new Stylesheet(css), onDrop);
   if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
+  if (meta.subtitle && !overrides?.subtitle)
+    meta.subtitle = titleAsPrinted(meta.subtitle, source.flows);
   return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
 }
 
@@ -55,6 +57,8 @@ export function parseGutenbergText(
   for (const part of [header, footer]) if (part.trim()) onDrop('boilerplate', part);
   const source = readText(body, onDrop);
   if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
+  if (meta.subtitle && !overrides?.subtitle)
+    meta.subtitle = titleAsPrinted(meta.subtitle, source.flows);
   return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
 }
 

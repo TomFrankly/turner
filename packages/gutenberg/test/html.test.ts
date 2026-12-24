@@ -159,6 +159,17 @@ describe('structure', () => {
     expect(outline(book)).toEqual(['chapter | I']);
   });
 
+  it('reads “his first book” as a number, and the heading below as a title', () => {
+    const book = parse(
+      `<h2>HIS FIRST BOOK</h2><h3>concerning HIMSELF:</h3><p>One.</p>
+       <h2>THE SECOND BOOK</h2><p>Two.</p>`,
+    );
+    expect(outline(book)).toEqual([
+      'chapter | First Book | Concerning Himself',
+      'chapter | Second Book',
+    ]);
+  });
+
   it('honours overrides', () => {
     const html = '<h2>CHAPTER I</h2><p>A.</p><h2>ADVERT</h2><p>Buy.</p><h2>VALE</h2><p>Z.</p>';
     const dropped: string[] = [];
@@ -169,6 +180,56 @@ describe('structure', () => {
     });
     expect(outline(book)).toEqual(['chapter | I', 'appendix | Vale']);
     expect(dropped).toEqual(['ADVERT', 'Buy.']);
+  });
+});
+
+describe('plays', () => {
+  const speech = (name: string, words: string) => `<p>${name}.<br>${words}</p>`;
+  const play = parse(
+    `<h2>THE SCENES OF THE PLAY</h2>
+     <p><a href="#one">ACT I.</a> A garden</p><p><a href="#two">ACT II.</a> A room</p>
+     <h2 id="one">FIRST ACT</h2><h3>SCENE</h3><p>A garden. Evening.</p>
+     ${speech('LADY MOSS', 'Good evening, Pike.')}
+     ${speech('PIKE', 'Madam. [Bows to <b>Lady Moss</b>, and goes.] Tea?').repeat(12)}
+     <h2 id="two">SECOND ACT</h2>${speech('PIKE', 'Tea, madam.').repeat(12)}`,
+  );
+
+  it('has its acts for chapters and keeps the list of scenes', () => {
+    expect(outline(play)).toEqual([
+      'preface | The Scenes of the Play',
+      'chapter | First Act',
+      'chapter | Second Act',
+    ]);
+    expect(sectionText(play.sections[0]!)).toContain('A room');
+  });
+
+  it('runs the names into the speeches and sets directions apart', () => {
+    const [scene, first, second] = play.sections[1]!.blocks;
+    expect(scene).toMatchObject({
+      inlines: [
+        { text: 'Scene.', styles: ['smallcaps'] },
+        { text: ' ' },
+        { text: 'A garden. Evening.', styles: ['italic'] },
+      ],
+    });
+    expect(first).toMatchObject({
+      inlines: [{ text: 'Lady Moss.', styles: ['smallcaps'] }, { text: ' Good evening, Pike.' }],
+    });
+    expect(second).toMatchObject({
+      inlines: [
+        { text: 'Pike.', styles: ['smallcaps'] },
+        { text: ' Madam. ' },
+        { text: '[Bows to ', styles: ['italic'] },
+        { text: 'Lady Moss', styles: ['smallcaps'] },
+        { text: ', and goes.]', styles: ['italic'] },
+        { text: ' Tea?' },
+      ],
+    });
+  });
+
+  it('leaves other books alone, whoever shouts in them', () => {
+    const blocks = blocksOf('<p>PIKE.<br>He was a butler [of sorts].</p><p>So it began.</p>');
+    expect(blocks[0]).toMatchObject({ inlines: [{ text: 'PIKE.', break: true }, {}] });
   });
 });
 

@@ -18,7 +18,7 @@ const LABELLED = new RegExp(
   'iu',
 );
 const ORDINAL_FIRST = new RegExp(
-  `^(?:the\\s+)?(${WORD_NUMBER})\\s+(${PART_WORDS}|${CHAPTER_WORDS})[\\s.:;,—–-]*([\\s\\S]*)$`,
+  `^(?:(?:the|his|her)\\s+)?(${WORD_NUMBER})\\s+(${PART_WORDS}|${CHAPTER_WORDS})[\\s.:;,—–-]*([\\s\\S]*)$`,
   'i',
 );
 const NUMBERED = new RegExp(`^(${ROMAN}|\\d{1,3})(?:[.:)]|\\s*[—–-])?(?:\\s+([\\s\\S]+))?$`);
@@ -127,7 +127,7 @@ function isPlausibleNumber(number: string, title: string | undefined, line: stri
 
 /** Drops the closing full stop printed after headings, but not that of an abbreviation. */
 function headingTitle(text: string): string {
-  const title = oneLine(text);
+  const title = oneLine(text).replace(/(?<=\p{L}):$/u, '');
   return /[^.]\.$/.test(title) && !/(\b[A-Z]|\b(Mr|Mrs|Dr|St|etc|Esq|Co|Jr|Sr))\.$/.test(title)
     ? title.slice(0, -1)
     : title;

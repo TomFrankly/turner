@@ -1,6 +1,7 @@
 import type { Block, Inline, Section, SectionKind } from '@turner/core';
 import { plainText, typographicInlines, typographicLines, typographicText } from '@turner/prose';
 import { attributionOf } from './blocks.ts';
+import { setPlay } from './drama.ts';
 import type { DropListener, DropReason, Flow, Source } from './flow.ts';
 import {
   ENDING,
@@ -70,8 +71,9 @@ export function buildSections(source: Source, options: StructureOptions): Sectio
   const kept = selectGroups(groups, options, drop);
   const ranks = rankHeadings(kept);
   const sections = assemble(kept, ranks, options, drop);
+  promoteParts(sections);
   numberSections(sections);
-  return sections.map(finishSection);
+  return setPlay(sections.map(finishSection));
 }
 
 /** Older files mark the start and end of the licence with "***" lines instead of markup. */
@@ -135,8 +137,13 @@ function headingText(flow: HeadingFlow, contentsTitles: Map<string, string>): st
   const text = plainText(flow.inlines).replace(/\s+/g, ' ').trim();
   if (!isDisplayCaps(text)) {
     // "EXTRACTS. (Supplied by a Sub-Sub-Librarian)"
-    return text.replace(/^\p{Lu}{4,}(?=[^\p{L}]+\p{Lu}?\p{Ll})/u, (word) =>
-      /^(CHAPTER|BOOK|PART)$/.test(word) ? word : titleCase(word),
+    return (
+      text
+        .replace(/^\p{Lu}{4,}(?=[^\p{L}]+\p{Lu}?\p{Ll})/u, (word) =>
+          /^(CHAPTER|BOOK|PART)$/.test(word) ? word : titleCase(word),
+        )
+        // "concerning HIMSELF"
+        .replace(/(?<=\p{Ll} )\p{Lu}{5,}(?=\W*$)/u, titleCase)
     );
   }
   const { title } = interpretHeading(text);
@@ -196,6 +203,13 @@ function selectGroups(
     const { heading } = group;
     const ending = group.body.findIndex((flow) => ENDING.test(flowText(flow).trim()));
     if (ending >= 0) drop('publisher matter', group.body.splice(ending));
+    if (heading && isListOfScenes(group, heading)) {
+      group.body = group.body.map((flow) =>
+        flow.type === 'contents'
+          ? { type: 'block', block: { type: 'paragraph', inlines: [{ text: flow.text }] } }
+          : flow,
+      );
+    }
     const listed = group.body.filter((flow) => flow.type === 'contents');
     drop('contents', listed);
     group.body = group.body.filter((flow) => flow.type !== 'contents');
@@ -232,6 +246,19 @@ function selectGroups(
     }
   }
   return [...frontMatter(front.body, options, kept.length === 0, drop), ...kept];
+}
+
+/** A few links among other text, under a heading that is not "Contents", are part of that text. */
+function isListOfScenes(group: Group, { meaning }: Heading): boolean {
+  const listed = group.body.filter((flow) => flow.type === 'contents').length;
+  const isNamed = meaning.type === 'named' && !meaning.kind;
+  return (
+    isNamed &&
+    listed > 0 &&
+    listed <= 12 &&
+    hasProse(group) &&
+    /\b(scenes?|play|acts?)\b/i.test(meaning.title ?? '')
+  );
 }
 
 /** The half-title that some books print again after their preliminary matter. */
@@ -448,7 +475,7 @@ function assemble(
     const rank = ranks[i]!;
 
     if (rank === 'title' && current) {
-      current.title = meaning.title;
+      if (meaning.title) current.title = initialCapital(meaning.title);
     } else if (rank === 'sub' && current) {
       if (key(text) === key(current.title ?? '')) drop('title page', [group.heading!]);
       else
@@ -470,7 +497,7 @@ function assemble(
         id: '',
         kind,
         ...(meaning.label && { label: meaning.label }),
-        ...(title && { title: title.charAt(0).toUpperCase() + title.slice(1) }),
+        ...(title && { title: initialCapital(title) }),
         blocks: [],
         flows: [],
       });
@@ -478,10 +505,30 @@ function assemble(
     drafts.at(-1)!.flows.push(...group.body);
   });
 
-  return drafts
-    .map(({ flows, ...section }) => ({ ...section, blocks: joinBlocks(flows) }))
-    .filter((section) => section.blocks.length > 0 || section.label || section.title);
+  const sections = drafts.map(({ flows, ...section }) => ({
+    ...section,
+    blocks: joinBlocks(flows),
+  }));
+  const begun = sections.findIndex(({ blocks, label }) => blocks.length > 0 || label);
+  return sections.filter(({ blocks, label, title }, i) => {
+    if (i < begun && title) {
+      // A heading with nothing under it before the book begins is a line of its title page.
+      options.onDrop('title page', title);
+      return false;
+    }
+    return blocks.length > 0 || label || title;
+  });
 }
+
+/** Where no part has chapters, as in a play of three acts, the parts are what a reader calls chapters. */
+function promoteParts(sections: Section[]): void {
+  const parts = sections.filter(({ kind }) => kind === 'part');
+  if (sections.some(({ kind }) => kind === 'chapter') || parts.some((part) => !part.blocks.length))
+    return;
+  for (const part of parts) part.kind = 'chapter';
+}
+
+const initialCapital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Takes a title set as an ordinary paragraph under "BOOK III" out of the text. */
 function takeUnmarkedTitle(group: Group): string | undefined {

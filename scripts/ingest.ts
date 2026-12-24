@@ -58,7 +58,7 @@ const book = parseSource(source.content, meta, {
 });
 
 if (!source.path) await writeFile(join(out, isHtml ? 'source.html' : 'source.txt'), source.content);
-await writeFile(join(out, 'book.json'), JSON.stringify(book, null, 1) + '\n');
+await writeFile(join(out, 'book.json'), format(book));
 report(book);
 
 /** Fetches once, from the address the site offers for each format, HTML first. */
@@ -69,7 +69,7 @@ async function fromCatalogue(id: string): Promise<{ path?: string; content: stri
   if (cached) return { path: resolve(cached), content: await readFile(cached, 'utf8') };
   for (const format of ['html.images', 'txt.utf-8']) {
     const response = await fetch(`https://www.gutenberg.org/ebooks/${id}.${format}`, {
-      headers: { 'User-Agent': 'turner-ingest/0.1' },
+      headers: { 'User-Agent': 'ebook-ingest/0.1' },
     });
     if (response.ok) return { content: await response.text() };
     if (response.status !== 404)
@@ -77,6 +77,15 @@ async function fromCatalogue(id: string): Promise<{ path?: string; content: stri
     await new Promise((done) => setTimeout(done, 2000));
   }
   throw new Error(`Book ${id} has neither HTML nor text`);
+}
+
+/** One block to a line: half the size of indented JSON, and changes to the text can still be read as a diff. */
+function format({ meta, sections }: Book): string {
+  const text = sections.map(({ blocks, ...section }) => {
+    const lines = blocks.map((block) => `\n   ${JSON.stringify(block)}`).join(',');
+    return `\n  ${JSON.stringify(section).slice(0, -1)},"blocks":[${lines}]}`;
+  });
+  return `{"meta":${JSON.stringify(meta)},\n "sections":[${text.join(',')}\n ]}\n`;
 }
 
 function slugify(title: string): string {
