@@ -14,9 +14,18 @@ import { hingeAngle, pagePoint } from './drag-mapping.ts';
 import type { FlyingLeaf } from './flying-leaf.ts';
 import type { Side } from './leaf-ledger.ts';
 
+/** A place on a page: `x` and `y` run from 0 to 1, from its left and upper edges. */
+export interface PagePlace {
+  page: number;
+  x: number;
+  y: number;
+}
+
 export interface BookInteractionOptions {
   /** Called when the pointer takes hold of the book and when it lets go. */
   onActiveChange?: (active: boolean) => void;
+  /** Places on the pages that lead somewhere: a click there does not turn the page. */
+  links?: { has(at: PagePlace): boolean; follow(at: PagePlace): void };
   /** Lift the corner of a page under a hovering mouse. Default true. */
   cornerLift?: boolean;
 }
@@ -63,6 +72,8 @@ export class BookInteraction {
   private pressX = 0;
   private pressY = 0;
   private moved = false;
+  /** The link under a press that may yet turn out to be a drag. */
+  private pressed: { pointerId: number; link: PagePlace } | null = null;
   /** Smoothed sideways speed of the held point, cm/s, and when it was last measured. */
   private speed = 0;
   private lastX = 0;
@@ -108,15 +119,16 @@ export class BookInteraction {
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (!this.enabled || this.grab || event.button !== 0 || !event.isPrimary) return;
-    this.aim(event);
+    this.pressTime = event.timeStamp;
+    this.pressX = event.clientX;
+    this.pressY = event.clientY;
+    const link = this.linkAt(event.clientX, event.clientY);
+    this.pressed = link && { pointerId: event.pointerId, link };
     const hit = this.pick();
     if (!hit) return;
     this.grab = hit.kind === 'page' ? this.takePage(hit) : this.takeCover(hit);
     if (!this.grab) return;
     this.pointerId = event.pointerId;
-    this.pressTime = event.timeStamp;
-    this.pressX = event.clientX;
-    this.pressY = event.clientY;
     this.moved = false;
     this.speed = 0;
     this.lastX = hit.point.x;
@@ -155,14 +167,26 @@ export class BookInteraction {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    const link = this.pressed?.pointerId === event.pointerId ? this.pressed.link : undefined;
+    this.pressed = null;
+    const distance = Math.hypot(event.clientX - this.pressX, event.clientY - this.pressY);
+    const click =
+      distance < CLICK_DISTANCE &&
+      !(this.grab && this.moved) &&
+      event.timeStamp - this.pressTime < CLICK_TIME;
+    if (click && link) {
+      this.letGo();
+      if (this.enabled) this.options.links?.follow(link);
+      return;
+    }
     if (!this.grab || event.pointerId !== this.pointerId) return;
-    const click = !this.moved && event.timeStamp - this.pressTime < CLICK_TIME;
     if (event.timeStamp - this.lastTime > FLICK_MEMORY) this.speed = 0;
     this.letGo(click);
     if (this.enabled && event.pointerType !== 'touch') this.hover(event);
   };
 
   private readonly onPointerCancel = (event: PointerEvent): void => {
+    this.pressed = null;
     if (this.grab && event.pointerId === this.pointerId) this.letGo();
   };
 
@@ -260,9 +284,9 @@ export class BookInteraction {
   }
 
   private hover(event: PointerEvent): void {
-    this.aim(event);
+    const link = this.linkAt(event.clientX, event.clientY);
     const hit = this.pick();
-    this.setCursor(hit ? 'grab' : '');
+    this.setCursor(link ? 'pointer' : hit ? 'grab' : '');
     const corner =
       hit?.kind === 'page' &&
       hit.u > 0.8 &&
@@ -300,8 +324,21 @@ export class BookInteraction {
     this.element.style.cursor = cursor;
   }
 
+  /** The link at a place in the window, if there is one. */
+  linkAt(clientX: number, clientY: number): PagePlace | null {
+    this.aim({ clientX, clientY });
+    if (!this.options.links) return null;
+    const hit = this.pick(0);
+    if (hit?.kind !== 'page') return null;
+    const { leftPage, rightPage } = this.book.state;
+    const page = hit.side === 'left' ? leftPage : rightPage;
+    if (page === null) return null;
+    const place = { page, x: hit.side === 'left' ? 1 - hit.u : hit.u, y: hit.v };
+    return this.options.links.has(place) ? place : null;
+  }
+
   /** Points the rays through the pointer. */
-  private aim(event: PointerEvent): void {
+  private aim(event: { clientX: number; clientY: number }): void {
     const bounds = this.element.getBoundingClientRect();
     this.pointer.set(
       ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
@@ -314,8 +351,8 @@ export class BookInteraction {
     this.ray.copy(this.raycaster.ray).applyMatrix4(this.toLocal);
   }
 
-  /** What the pointer is over. */
-  private pick(): Hit | null {
+  /** What the pointer is over; pages only from `grabFrom` of their width outward. */
+  private pick(grabFrom = GRAB_FROM): Hit | null {
     const { book } = this;
     const { phase } = book.state;
     const cover = this.first(book.binding);
@@ -333,7 +370,7 @@ export class BookInteraction {
       const block = side === 'left' ? book.leftBlock : book.rightBlock;
       if (phase !== 'open' || nearest.object !== block.page || !nearest.uv) return null;
       const u = side === 'left' ? 1 - nearest.uv.x : nearest.uv.x;
-      return u < GRAB_FROM ? null : { kind: 'page', side, u, v: nearest.uv.y, point };
+      return u < grabFrom ? null : { kind: 'page', side, u, v: nearest.uv.y, point };
     }
     for (const [board, side] of [
       [book.binding.frontBoard, 'front'],

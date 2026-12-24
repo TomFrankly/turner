@@ -237,6 +237,8 @@ export class BookObject extends Group<BookEventMap> {
     };
     this.pose = solvePose(d, start, 0, 1);
     this.applyPose();
+    // Measuring brings the binding's own matrices up to date, but not those above it.
+    this.updateMatrixWorld(true);
     this.closedBounds = new Box3().setFromObject(this.binding, true);
     if (options.initiallyOpen) {
       solvePose(d, start, 1, 1, this.pose, this.cradle);

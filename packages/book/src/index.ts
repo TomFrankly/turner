@@ -5,7 +5,11 @@ export {
   type BookObjectOptions,
   type PageContact,
 } from './book-object.ts';
-export { BookInteraction, type BookInteractionOptions } from './book-interaction.ts';
+export {
+  BookInteraction,
+  type BookInteractionOptions,
+  type PagePlace,
+} from './book-interaction.ts';
 export type { BookPhase, BookState, CoverSide } from './book-model.ts';
 export type { JacketArt } from './binding.ts';
 export type { PageTexturesOptions } from './page-textures.ts';
