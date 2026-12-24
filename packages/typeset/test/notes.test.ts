@@ -47,6 +47,13 @@ describe('page breaks', () => {
     expect(seen).toBeGreaterThan(8);
   });
 
+  it('keeps a small table on one page', () => {
+    for (const { items } of laidOut.pages) {
+      const text = items.map((i) => (i.type === 'glyphs' ? i.text : '')).join('');
+      expect(text.includes('Lunar wheel, 57')).toBe(text.includes('Prices as quoted'));
+    }
+  });
+
   it('never cuts a picture', () => {
     const pictures = laidOut.pages.flatMap((p) => p.items.filter((i) => i.type === 'image'));
     expect(pictures.length).toBeGreaterThan(4);

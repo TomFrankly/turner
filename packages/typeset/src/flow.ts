@@ -43,6 +43,8 @@ const PICTURE_SCALES = [1, 0.88, 0.76, 0.64];
 const PICTURE_REDUCTION_COST = 6e5;
 /** Paragraphs this short, in lines of code or cells of a table, are kept in one piece. */
 const SHORT_BLOCK = 5;
+/** Lines of a table that is kept on one page. */
+const SMALL_TABLE = 10;
 
 export interface FlowContext {
   shaper: TextShaper;
@@ -649,6 +651,7 @@ export class FlowBuilder {
     }
 
     const turned = rows.some((row) => row.lines > 1);
+    const together = sum(rows.map((row) => row.lines)) <= SMALL_TABLE;
     const rule = (x: number, y: number, weight: number, muted = false): DisplayItem => ({
       type: 'rule',
       x: round(x + left),
@@ -670,7 +673,7 @@ export class FlowBuilder {
           minHead: whole ? count : 2,
           minTail: whole ? count : 2,
           whole,
-          ...(heads
+          ...((heads || together) && !last
             ? { keepWithNext: 'firm' as const }
             : near && !last
               ? { keepWithNext: true }
