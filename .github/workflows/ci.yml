@@ -28,3 +28,29 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # A separate npm project, so that the job above proves the rest needs none of Notion's tools.
+  notion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/notion/worker/package-lock.json
+      # It takes the converter, Vite and Vitest from the workspace.
+      - run: npm ci
+      - run: npm ci
+        working-directory: apps/notion/worker
+      - run: npm run typecheck
+        working-directory: apps/notion/worker
+      - run: npm test
+        working-directory: apps/notion/worker
+      - run: npm run site
+        working-directory: apps/notion/worker
