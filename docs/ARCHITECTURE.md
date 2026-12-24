@@ -10,7 +10,9 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 | Package             | Responsibility                                                   | Depends on  |
 | ------------------- | ---------------------------------------------------------------- | ----------- |
 | `@turner/core`      | Shared types and units. No behaviour.                            | –           |
-| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core        |
+| `@turner/prose`     | Runs of styled text: whitespace, quotation marks, dashes         | core        |
+| `@turner/gutenberg` | Project Gutenberg HTML/text → `Book`                             | core, prose |
+| `@turner/notes`     | Notion pages and Markdown → `Book`                               | core, prose |
 | `@turner/typeset`   | `Book` → `LaidOutBook`; draws pages to canvas                    | core        |
 | `@turner/cover`     | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core        |
 | `@turner/paper`     | Paper simulation. Plain TypeScript, no renderer                  | core        |
@@ -27,6 +29,11 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 // @turner/gutenberg — runs in Node and the browser
 parseGutenbergHtml(html: string, overrides?: Partial<BookMeta>): Book;
 parseGutenbergText(text: string, overrides?: Partial<BookMeta>): Book;
+
+// @turner/notes — runs in Node and the browser; makes no requests
+notionToBook(source: { page?: NotionPage; blocks: NotionBlock[] }, overrides?: Partial<BookMeta>, options?: PageOptions): Book;
+markdownToBook(markdown: string, overrides?: Partial<BookMeta>, options?: PageOptions & MarkdownOptions): Book;
+estimateLength(blocks: NotionBlock[]): LengthEstimate;   // for the size of a book that has not been typeset
 
 // @turner/typeset — runs in Node and the browser
 interface FontLoader { (file: string): Promise<ArrayBuffer> }

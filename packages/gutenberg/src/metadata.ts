@@ -1,5 +1,5 @@
 import type { BookMeta } from '@turner/core';
-import { typographicText } from './typography.ts';
+import { typographicText } from '@turner/prose';
 import { attribute, find, isElement, descendants, squash, textOf, type Node } from './dom.ts';
 
 const LANGUAGES: Record<string, string> = {

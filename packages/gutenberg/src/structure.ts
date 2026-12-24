@@ -1,4 +1,5 @@
 import type { Block, Inline, Section, SectionKind } from '@turner/core';
+import { plainText, typographicInlines, typographicLines, typographicText } from '@turner/prose';
 import { attributionOf } from './blocks.ts';
 import type { DropListener, DropReason, Flow, Source } from './flow.ts';
 import {
@@ -8,8 +9,6 @@ import {
   titleCase,
   type HeadingMeaning,
 } from './headings.ts';
-import { plainText } from './inline.ts';
-import { typographicInlines, typographicLines, typographicText } from './typography.ts';
 
 export interface StructureOptions {
   title: string;

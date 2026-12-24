@@ -9,7 +9,7 @@ import { Stylesheet } from './stylesheet.ts';
 import { readText, splitBoilerplate } from './text.ts';
 
 export type { DropListener, DropReason } from './flow.ts';
-export { typographicInlines, typographicLines, typographicText } from './typography.ts';
+export { typographicInlines, typographicLines, typographicText } from '@turner/prose';
 
 export interface ParseOptions {
   /** Headings of sections to leave out, as printed; case and punctuation are ignored. */

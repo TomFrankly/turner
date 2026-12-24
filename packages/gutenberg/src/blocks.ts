@@ -1,5 +1,5 @@
 import type { Block, Inline, VerseLine } from '@turner/core';
-import { collapseInlines, plainText } from './inline.ts';
+import { collapseInlines, plainText } from '@turner/prose';
 
 export const ORNAMENT = '* * *';
 

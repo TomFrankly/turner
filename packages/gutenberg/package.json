@@ -5,11 +5,11 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./prose": "./src/prose.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0",
+    "@turner/prose": "0.1.0",
     "parse5": "^8.1.1"
   }
 }

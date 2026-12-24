@@ -1,4 +1,5 @@
 import type { Block, Inline, InlineStyle, VerseLine } from '@turner/core';
+import { collapseInlines, makeInline, plainText, splitLines } from '@turner/prose';
 import {
   attribute,
   childrenOf,
@@ -13,7 +14,6 @@ import {
   type Node,
 } from './dom.ts';
 import type { DropListener, Flow, Source } from './flow.ts';
-import { collapseInlines, makeInline, plainText, splitLines } from './inline.ts';
 import { looksLikeHeading } from './headings.ts';
 import type { Stylesheet } from './stylesheet.ts';
 import { attributionOf, isOrnament, ORNAMENT, versesFromLines } from './blocks.ts';

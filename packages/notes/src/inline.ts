@@ -1,5 +1,5 @@
 import type { Inline, InlineStyle } from '@turner/core';
-import { collapseInlines, plainText, typographicInlines } from '@turner/gutenberg/prose';
+import { collapseInlines, plainText, typographicInlines } from '@turner/prose';
 import { dateInWords } from './date.ts';
 import type { NotionMention, NotionRichText } from './notion.ts';
 import { texToText } from './tex.ts';

@@ -1,9 +1,9 @@
 import type { Inline, InlineStyle, VerseLine } from '@turner/core';
+import { collapseInlines, makeInline } from '@turner/prose';
 import { isOrnament, ORNAMENT, attributionOf, versesFromLines } from './blocks.ts';
 import type { DropListener, Flow, Source } from './flow.ts';
 import { mostCommon } from './structure.ts';
 import { interpretHeading, looksLikeHeading } from './headings.ts';
-import { collapseInlines, makeInline } from './inline.ts';
 
 interface Chunk {
   lines: string[];
