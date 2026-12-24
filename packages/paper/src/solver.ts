@@ -309,7 +309,8 @@ export class SheetSolver {
 
   /**
    * Shape taken by a line of paper from the spine lying on the support on one side: `outX`, `outY`
-   * receive a point per column. Unless the support knows better, each strip goes in the lowest direction that keeps it off the ground.
+   * receive a point per column. Unless the support knows better, each strip goes in the lowest
+   * direction that keeps it off the ground.
    */
   drape(direction: 1 | -1, z: number, outX: Float64Array, outY: Float64Array): void {
     const { columns, dx, contactOffset, support, point } = this;
@@ -392,21 +393,19 @@ export class SheetSolver {
     const { loadX, loadY, across, restX, restY } = this;
     loadX.fill(0);
     loadY.fill(0);
-    const blend = (rest: Float64Array[], c: number) =>
-      rest[0]![c]! * (1 - left) + rest[1]![c]! * left;
     // Where the leaf curves tightly, the straight strips of the grid are shorter than the paper.
     let reach = 0;
     for (let c = 0; c < this.columns - 1; c++) {
       this.reach[c] = reach;
-      this.strip[c] = blend(this.restLength, c);
+      this.strip[c] = mix(this.restLength, c, left);
       reach += this.strip[c]!;
     }
     this.reach[this.columns - 1] = reach;
-    loadX[1] = this.hinge * blend(restX, 0);
-    loadY[1] = this.hinge * blend(restY, 0);
+    loadX[1] = this.hinge * mix(restX, 0, left);
+    loadY[1] = this.hinge * mix(restY, 0, left);
     for (let c = 1; c < this.columns - 1; c++) {
-      const bx = across.stiffness[c - 1]! * blend(restX, c);
-      const by = across.stiffness[c - 1]! * blend(restY, c);
+      const bx = across.stiffness[c - 1]! * mix(restX, c, left);
+      const by = across.stiffness[c - 1]! * mix(restY, c, left);
       if (c > 1) {
         loadX[c - 1] = loadX[c - 1]! + bx;
         loadY[c - 1] = loadY[c - 1]! + by;
@@ -642,8 +641,12 @@ export class SheetSolver {
 
   /** Forgets all motion. */
   still(): void {
-    for (const v of [this.vx, this.vy, this.vz, this.tensionX, this.tensionY, this.tensionZ])
-      v.fill(0);
+    this.vx.fill(0);
+    this.vy.fill(0);
+    this.vz.fill(0);
+    this.tensionX.fill(0);
+    this.tensionY.fill(0);
+    this.tensionZ.fill(0);
   }
 
   updateVelocities(): void {
@@ -1088,4 +1091,9 @@ export class SheetSolver {
 /** One-sided difference that ignores cliffs, such as the edge of a page stack. */
 function gentler(a: number, b: number): number {
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
+}
+
+/** Blend at column `c` between the values for the right side and those for the left. */
+function mix(rest: Float64Array[], c: number, left: number): number {
+  return rest[0]![c]! * (1 - left) + rest[1]![c]! * left;
 }
