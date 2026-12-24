@@ -229,6 +229,8 @@ describe('blocks', () => {
       src: 'kept/a.png',
       caption: [{ text: 'Boats' }],
     });
+    const measured = { src: 'a.png', width: 40, height: 30 };
+    expect(only(image, { imageSource: () => measured })).toMatchObject(measured);
     const { blocks, dropped } = convert([
       block('image', { type: 'file_upload', caption: [run('Lost boats')] }),
     ]);
@@ -455,8 +457,9 @@ describe('estimateLength', () => {
   it('counts words and makes room for the rest', () => {
     const plainText = estimateLength([p(prose(1000))]);
     expect(plainText).toMatchObject({ words: 1000, images: 0, complete: true });
-    expect(plainText.proseWords).toBeGreaterThan(950);
-    expect(plainText.proseWords).toBeLessThan(1050);
+    // Solid text: about 2.7 pages, where a novel would have 280 words on each.
+    expect(plainText.proseWords).toBeGreaterThan(700);
+    expect(plainText.proseWords).toBeLessThan(800);
     const image = estimateLength([block('image', external('https://example.com/x.png'))]);
     expect(image).toMatchObject({ words: 0, images: 1 });
     expect(image.proseWords).toBeGreaterThan(80);

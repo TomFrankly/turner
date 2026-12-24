@@ -12,7 +12,7 @@ export { estimateLength, type LengthEstimate } from './length.ts';
 export { markdownToBlocks, type MarkdownOptions } from './markdown.ts';
 export { propertyText, readPage, type PageDetails, type PropertyNames } from './properties.ts';
 export { texToText } from './tex.ts';
-export type { DropListener, DropReason, Labels, NoteOptions } from './options.ts';
+export type { DropListener, DropReason, ImageSource, Labels, NoteOptions } from './options.ts';
 export type { NotionBlock, NotionPage, NotionProperty, NotionRichText } from './notion.ts';
 
 export interface PageOptions extends NoteOptions {

@@ -422,8 +422,8 @@ export class Converter {
       return words.length > 0 ? this.#reference('image', words) : [];
     }
     const { imageSource } = this.#options;
-    const src = imageSource ? imageSource(url, block) : url;
-    if (src === null) {
+    const source = imageSource ? imageSource(url, block) : url;
+    if (source === null) {
       this.#drop('image', oneLine(caption) || alt, block);
       return caption.length > 0 ? this.#reference('image', caption) : [];
     }
@@ -432,7 +432,7 @@ export class Converter {
         kind: 'block',
         block: {
           type: 'image',
-          src,
+          ...(typeof source === 'string' ? { src: source } : source),
           ...(alt && { alt }),
           ...(caption.length > 0 && { caption }),
         },

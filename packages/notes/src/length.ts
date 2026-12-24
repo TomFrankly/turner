@@ -7,8 +7,9 @@ export interface LengthEstimate {
   /** Words of text, code and tables included. */
   words: number;
   /**
-   * Words of plain prose that would fill the same pages, pictures and white space included. Use this as
-   * `ShelfBook.wordCount`.
+   * Words of an ordinary novel that would fill the same pages, pictures and white space included. Use this as
+   * `ShelfBook.wordCount`. Solid text has more words to the page than a novel with its dialogue, so for an essay
+   * this is less than `words`.
    */
   proseWords: number;
   images: number;
@@ -16,7 +17,9 @@ export interface LengthEstimate {
   complete: boolean;
 }
 
-/** An ordinary line of the text page, and the lines on a page of 280 words. */
+/** Words in a full line of the typesetter's usual page. */
+const FULL_LINE = 12.2;
+/** Words of a novel for each line of the page: 280 on 31 lines. */
 const LINE = 9;
 
 const CJK =
@@ -46,8 +49,9 @@ const total = (weights: Weight[], extraLines = 0): Weight => ({
 
 /** Text of `words` words that starts on a new line, `width` of the full measure wide. */
 const text = (words: number, extraLines = 0, width = 1): Weight => {
+  const full = words / FULL_LINE / width;
   // The last line of a paragraph is half empty on average.
-  const lines = words === 0 ? 0 : Math.max(1, words / LINE / width + 0.5);
+  const lines = words === 0 ? 0 : full < 0.8 ? 1 : full + 0.5;
   return { words, prose: (lines + extraLines) * LINE, images: 0 };
 };
 
@@ -63,7 +67,7 @@ export function weigh(block: Block, width = 1): Weight {
     case 'callout':
       return total(
         block.blocks.map((inner) => weigh(inner, width * 0.88)),
-        2,
+        1,
       );
     case 'verse':
       return total(block.lines.map((line) => text(wordsIn(line.inlines), -0.5)));
@@ -75,19 +79,19 @@ export function weigh(block: Block, width = 1): Weight {
     case 'code': {
       const lines = block.text.split('\n').length;
       const words = countWords(block.text) + wordsIn(block.caption);
-      return { words, prose: (lines * 0.85 + 2) * LINE, images: 0 };
+      return { words, prose: (lines + 2) * LINE, images: 0 };
     }
     case 'table': {
       const columns = Math.max(1, ...block.rows.map((row) => row.length));
       const lines = block.rows.map((row) =>
-        Math.max(1, ...row.map((cell) => (wordsIn(cell) * columns) / (LINE * 1.1))),
+        Math.max(1, ...row.map((cell) => (wordsIn(cell) * columns) / (FULL_LINE * 1.1))),
       );
       const words = block.rows.flat().reduce((sum, cell) => sum + wordsIn(cell), 0);
-      return { words, prose: (lines.reduce((a, b) => a + b, 0) * 1.15 + 2) * LINE, images: 0 };
+      return { words, prose: (lines.reduce((a, b) => a + b, 0) * 1.25 + 2) * LINE, images: 0 };
     }
     case 'image':
-      // A picture takes about two fifths of a page with its caption.
-      return { words: wordsIn(block.caption), prose: 13 * LINE, images: 1 };
+      // A photograph as wide as the text takes half a page with its caption.
+      return { words: wordsIn(block.caption), prose: 16 * LINE, images: 1 };
     case 'equation':
       return { words: 0, prose: 3 * LINE, images: 0 };
     case 'break':

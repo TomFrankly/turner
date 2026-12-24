@@ -58,6 +58,12 @@ export const ENGLISH: Labels = {
   video: 'Video',
 };
 
+export interface ImageSource {
+  src: string;
+  width?: number;
+  height?: number;
+}
+
 export interface NoteOptions {
   onDrop?: DropListener;
   /**
@@ -75,8 +81,9 @@ export interface NoteOptions {
   transcripts?: boolean;
   /**
    * Where to load an image from. Addresses of images uploaded to Notion expire after an hour, so a book that is
-   * kept needs its own copies. Return `null` to leave the image out and keep its caption.
+   * kept needs its own copies. Return `null` to leave the image out and keep its caption. With the dimensions in
+   * pixels, the typesetter need not load the image before it lays out the page.
    */
-  imageSource?: (url: string, block: NotionBlock) => string | null;
+  imageSource?: (url: string, block: NotionBlock) => string | ImageSource | null;
   labels?: Partial<Labels>;
 }
