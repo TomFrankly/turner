@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./places": "./src/places.ts",
+    "./reading": "./src/reading.ts",
     "./style": "./src/style.ts"
   },
   "dependencies": {

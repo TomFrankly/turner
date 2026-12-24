@@ -108,12 +108,7 @@ export class PagePainter {
     const { x, y, width, height } = item;
     ctx.setTransform(k, 0, 0, k, 0, 0);
     const image = this.#decoded.get(item.src);
-    if (!image) {
-      ctx.strokeStyle = this.#ink.muted;
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(x + 0.25, y + 0.25, width - 0.5, height - 0.5);
-      return;
-    }
+    if (!image) return this.#absence(ctx, item, k);
     // Ink on paper can only darken it. The picture keeps its proportions within the box.
     const scale = Math.min(width / image.width, height / image.height);
     const w = image.width * scale;
@@ -122,6 +117,36 @@ export class PagePainter {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, x + (width - w) / 2, y + (height - h) / 2, w, h);
     ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** In place of a picture that is gone: what it showed, if the book says, on a faint wash. */
+  #absence(ctx: Context2D, { x, y, width, height, alt }: ImageItem, k: number): void {
+    ctx.fillStyle = this.#ink.muted;
+    ctx.globalAlpha = 0.09;
+    ctx.fillRect(x, y, width, height);
+    ctx.globalAlpha = 1;
+    const size = 9.5;
+    ctx.setTransform(1, 0, 0, 1, x * k, y * k);
+    ctx.font = cssFont({ family: 'serif', italic: true }, size * k);
+    ctx.textBaseline = 'middle';
+    const room = (width - 2 * size) * k;
+    const most = Math.max(0, Math.floor(height / (1.35 * size)) - 1);
+    const lines: string[] = [];
+    for (const word of (alt ?? '').split(/\s+/)) {
+      const longer = lines.length > 0 ? `${lines.at(-1)} ${word}` : word;
+      if (lines.length > 0 && ctx.measureText(longer).width <= room) {
+        lines[lines.length - 1] = longer;
+      } else lines.push(word);
+    }
+    if (lines.length > most) {
+      lines.length = most;
+      if (most > 0) lines[most - 1] += ' …';
+    }
+    lines.forEach((line, i) => {
+      const indent = Math.max(0, width * k - ctx.measureText(line).width) / 2;
+      const middle = height / 2 + (i - (lines.length - 1) / 2) * 1.35 * size;
+      ctx.fillText(line, indent, middle * k, width * k);
+    });
   }
 
   #systemText(ctx: Context2D, item: SystemTextItem, k: number): void {
