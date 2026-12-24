@@ -30,11 +30,12 @@ class FinishEffect extends Effect {
           vec2 d = (uv - 0.5) * vec2(1.0, 0.92);
           float shade = 1.0 - vignette * smoothstep(0.16, 0.62, dot(d, d) * 1.6);
           vec3 color = inputColor.rgb * shade;
-          // Triangular noise; strongest in the mid-tones, and enough to dither the dark gradients.
-          vec2 seed = gl_FragCoord.xy + fract(time * 7.13) * 61.7;
-          float n = hash(seed) + hash(seed + 17.3) - 1.0;
+          // Triangular noise, about one step of an 8-bit display at any brightness: enough to dither dark
+          // gradients. It stands still, because frames are drawn only when something moves, and a pattern
+          // that changed with them would set the whole picture shimmering whenever anything did.
+          float n = hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 17.3) - 1.0;
           float level = sqrt(max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.0));
-          color += n * (0.0012 + grain * level * (1.0 - 0.75 * level));
+          color += n * (0.0003 + grain * level * (1.0 - 0.5 * level));
           outputColor = vec4(max(color, 0.0), inputColor.a);
         }`,
       {

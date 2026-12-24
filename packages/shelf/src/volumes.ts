@@ -199,8 +199,10 @@ export class Volumes extends Group {
     const boxes = instanced(new BoxGeometry(1, 1, 1), capacity);
     const all = boxes.getAttribute('book') as InstancedBufferAttribute;
     for (let i = 0; i < capacity; i++) all.setX(i, i);
+    // Two materials, because the shadow pass sets the side of the one according to that of the other: were
+    // they the same, it would draw the fronts of the boxes one time and their backs the next.
     this.casters = new Mesh(boxes, bookShadowMaterial(this.uniforms.books));
-    this.casters.customDepthMaterial = this.casters.material as never;
+    this.casters.customDepthMaterial = bookShadowMaterial(this.uniforms.books);
     this.casters.castShadow = true;
     this.casters.frustumCulled = false;
     // Present for the shadow pass, absent from the picture.
@@ -384,6 +386,7 @@ export class Volumes extends Group {
     for (const mesh of [this.near, this.far, this.casters]) {
       mesh.geometry.dispose();
       (mesh.material as MeshStandardMaterial).dispose();
+      mesh.customDepthMaterial?.dispose();
     }
   }
 
