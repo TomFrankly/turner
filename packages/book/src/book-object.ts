@@ -1,5 +1,5 @@
 import type { BookDimensions, PageRasterizer } from '@octavo/core';
-import { SheetGroup, type Side as PaperSide, type SupportSurface } from '@octavo/paper';
+import { PaperSheet, SheetGroup, type Side as PaperSide, type SupportSurface } from '@octavo/paper';
 import {
   Color,
   DataTexture,
@@ -121,6 +121,7 @@ export class BookObject extends Group<BookEventMap> {
         `${options.rasterizer.pageCount} pages do not fit on ${d.leafCount} leaves`,
       );
     }
+    PaperSheet.warmUp();
     this.maxSheets = options.maxSheets ?? 6;
     const start = spreadOfPage(options.initialPage ?? 0, d.leafCount);
     this.model = new BookModel(
@@ -199,6 +200,8 @@ export class BookObject extends Group<BookEventMap> {
         const height = side.profile.heightAt(x);
         return height === -Infinity ? 0 : height;
       },
+      restPoint: (side, u, out) =>
+        (side === 'left' ? this.leftBlock : this.rightBlock).profile.pointAt(u, out),
     };
     this.pose = solvePose(d, start, 0, 1);
     this.applyPose();

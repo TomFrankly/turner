@@ -16,22 +16,22 @@ import { gutterShade } from './page-block.ts';
 import type { StackProfile } from './stack-profile.ts';
 
 /** Seconds in which a sheet taken off a stack passes from the stack's shape to the simulation's. */
-const LIFT_BLEND = 0.12;
-/** The same on landing: the time the last air takes to escape from under the page. */
-const LANDING_BLEND = 0.38;
-/** A free sheet lands when it is nearly there and its edge is slower than this, cm/s. */
+const LIFT_BLEND = 0.05;
+/** The same on landing. */
+const LANDING_BLEND = 0.1;
+/** A free sheet has landed, though not quite come to rest, when its edge is slower than this, cm/s. */
 const LANDING_SPEED = 14;
-const LANDING_PROGRESS = 0.9;
-/** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs under half as much. */
-const GRIDS = { fine: [25, 33], coarse: [17, 21] } as const;
-const SUBDIVISIONS = { fine: 3, coarse: 4 } as const;
+const LANDING_PROGRESS = 0.985;
+/** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs a quarter as much. */
+export const GRIDS = { fine: [21, 29], coarse: [13, 17] } as const;
+const SUBDIVISIONS = { fine: 4, coarse: 5 } as const;
 export type LeafDetail = keyof typeof GRIDS;
 
 /**
  * A leaf off its stack: the simulated sheet and the mesh that shows it.
  *
  * Leaves at rest are drawn by the stacks, whose shape is exact. The blend at either end of a
- * flight hides the small difference between that shape and the one the simulation settles into.
+ * flight hides the hair's breadth by which the simulation differs from it.
  */
 export class FlyingLeaf {
   readonly sheet: PaperSheet;

@@ -147,11 +147,17 @@ export class SheetSolver {
    */
   private readonly restX: Float64Array[];
   private readonly restY: Float64Array[];
+  private readonly restLength: Float64Array[];
+  /** Current length of each strip between two columns, and their sum from the spine to a column. */
+  private readonly strip: Float64Array;
+  private readonly reach: Float64Array;
+  private readonly stripAlong: Float64Array;
   /** Force that this rest shape puts on each column of a row. */
   private readonly loadX: Float64Array;
   private readonly loadY: Float64Array;
   /** Spine and support heights for which the rest shape was last computed. */
   private readonly profile = new Float64Array(22).fill(NaN);
+  private readonly point = { x: 0, y: 0 };
   private readonly drapeX: Float64Array;
   private readonly drapeY: Float64Array;
 
@@ -255,12 +261,16 @@ export class SheetSolver {
 
     this.restX = [scratch(), scratch()];
     this.restY = [scratch(), scratch()];
+    this.restLength = [scratch(), scratch()];
+    this.strip = scratch();
+    this.reach = scratch();
     this.loadX = scratch();
     this.loadY = scratch();
     this.drapeX = scratch();
     this.drapeY = scratch();
 
     const { dx, dz } = this;
+    this.stripAlong = scratch().fill(dz);
     const mass = material.density * dx * dz;
     this.hinge = (material.gutter * dz) / (dx * dx);
     const stiffAcross = new Float64Array(columns - 2);
@@ -299,10 +309,22 @@ export class SheetSolver {
 
   /**
    * Shape taken by a line of paper from the spine lying on the support on one side: `outX`, `outY`
-   * receive a point per column. Each strip goes in the lowest direction that keeps it off the ground.
+   * receive a point per column. Unless the support knows better, each strip goes in the lowest direction that keeps it off the ground.
    */
   drape(direction: 1 | -1, z: number, outX: Float64Array, outY: Float64Array): void {
-    const { columns, dx, contactOffset } = this;
+    const { columns, dx, contactOffset, support, point } = this;
+    if (support.restPoint) {
+      const side = direction > 0 ? 'right' : 'left';
+      support.restPoint(side, 0, point);
+      const offsetX = this.spineX - point.x;
+      const offsetY = this.spineY - point.y;
+      for (let c = 0; c < columns; c++) {
+        support.restPoint(side, c / (columns - 1), point);
+        outX[c] = point.x + offsetX;
+        outY[c] = point.y + offsetY;
+      }
+      return;
+    }
     let x = this.spineX;
     let y = this.spineY;
     for (let c = 0; c < columns; c++) {
@@ -348,6 +370,10 @@ export class SheetSolver {
       const outY = this.restY[side]!;
       outX[0] = drapeX[1]! - drapeX[0]!;
       outY[0] = drapeY[1]! - drapeY[0]!;
+      const lengths = this.restLength[side]!;
+      for (let c = 0; c < columns - 1; c++) {
+        lengths[c] = Math.hypot(drapeX[c + 1]! - drapeX[c]!, drapeY[c + 1]! - drapeY[c]!);
+      }
       for (let c = 1; c < columns - 1; c++) {
         outX[c] = drapeX[c - 1]! - 2 * drapeX[c]! + drapeX[c + 1]!;
         outY[c] = drapeY[c - 1]! - 2 * drapeY[c]! + drapeY[c + 1]!;
@@ -368,6 +394,14 @@ export class SheetSolver {
     loadY.fill(0);
     const blend = (rest: Float64Array[], c: number) =>
       rest[0]![c]! * (1 - left) + rest[1]![c]! * left;
+    // Where the leaf curves tightly, the straight strips of the grid are shorter than the paper.
+    let reach = 0;
+    for (let c = 0; c < this.columns - 1; c++) {
+      this.reach[c] = reach;
+      this.strip[c] = blend(this.restLength, c);
+      reach += this.strip[c]!;
+    }
+    this.reach[this.columns - 1] = reach;
     loadX[1] = this.hinge * blend(restX, 0);
     loadY[1] = this.hinge * blend(restY, 0);
     for (let c = 1; c < this.columns - 1; c++) {
@@ -778,12 +812,12 @@ export class SheetSolver {
   }
 
   private solveMembrane(): void {
-    const { columns, rows, dx, dz, stripOrder } = this;
+    const { columns, rows, stripOrder, strip, stripAlong } = this;
     for (let q = 0; q < rows - 1; q++) {
       this.shearStrip(stripOrder[q]! * columns);
     }
-    for (let c = 1; c < columns; c++) this.stretchLine(c, columns, rows - 1, dz);
-    for (let r = 0; r < rows; r++) this.stretchLine(r * columns, 1, columns - 1, dx);
+    for (let c = 1; c < columns; c++) this.stretchLine(c, columns, rows - 1, stripAlong);
+    for (let r = 0; r < rows; r++) this.stretchLine(r * columns, 1, columns - 1, strip);
   }
 
   /**
@@ -792,7 +826,7 @@ export class SheetSolver {
    * from one end to the other in a single pass, where edge-by-edge relaxation would leave the sheet
    * rubbery.
    */
-  private stretchLine(start: number, stride: number, edges: number, rest: number): void {
+  private stretchLine(start: number, stride: number, edges: number, rest: Float64Array): void {
     const { x, y, z, w, lineX, lineY, lineZ, lineUpper, lineLambda } = this;
     const alpha = EDGE_COMPLIANCE / (this.h * this.h);
     let xi = x[start]!;
@@ -820,7 +854,7 @@ export class SheetSolver {
       const coupling = -wi * (nx * ex + ny * ey + nz * ez);
       const upper = coupling * pivot;
       pivot = 1 / (wi + wj + alpha - coupling * upper);
-      lambda = (length - rest - coupling * lambda) * pivot;
+      lambda = (length - rest[e]! - coupling * lambda) * pivot;
       // Belongs to the previous edge; stored one place later.
       lineUpper[e] = upper;
       lineLambda[e] = lambda;
@@ -973,7 +1007,7 @@ export class SheetSolver {
    * than the paper between them. This carries tension across the sheet in a single pass.
    */
   private solveTethers(): void {
-    const { columns, rows, dx, x, y, z } = this;
+    const { columns, rows, x, y, z } = this;
     for (let r = 0; r < rows; r++) {
       const o = r * columns;
       const ox = x[o]!;
@@ -985,7 +1019,7 @@ export class SheetSolver {
         const ey = y[i]! - oy;
         const ez = z[i]! - oz;
         const d2 = ex * ex + ey * ey + ez * ez;
-        const reach = c * dx;
+        const reach = this.reach[c]!;
         if (d2 <= reach * reach) continue;
         const s = reach / Math.sqrt(d2);
         x[i] = ox + ex * s;

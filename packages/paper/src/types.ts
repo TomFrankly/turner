@@ -9,6 +9,12 @@ export type Side = 'left' | 'right';
 export interface SupportSurface {
   /** Height of the topmost solid thing at (x, z). */
   heightAt(x: number, z: number): number;
+  /**
+   * Where a leaf lying on this side has its point at `u` (0 spine, 1 fore-edge), if the owner knows.
+   * Otherwise the sheet is draped over `heightAt`, which cannot describe leaves that lean back over
+   * the gutter before they come down, as they do near the beginning and end of a thick book.
+   */
+  restPoint?(side: Side, u: number, out: { x: number; y: number }): void;
 }
 
 /** Physical constants of the paper, in centimetres, grams and seconds. */
