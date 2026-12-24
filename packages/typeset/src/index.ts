@@ -1,1 +1,31 @@
-export {};
+import type { Book, LaidOutBook } from '@octavo/core';
+import { PagePainter, type Context2D } from './raster.ts';
+import { BookTypesetter, type TypesetterOptions } from './typesetter.ts';
+
+export interface Typesetter {
+  layout(book: Book): LaidOutBook;
+  /** Draws one page, `widthPx` wide, at the origin of the context. */
+  drawPage(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void;
+}
+
+/** Loads fonts and hyphenation patterns; everything after that is synchronous. */
+export async function createTypesetter(options: TypesetterOptions): Promise<Typesetter> {
+  const typesetter = await BookTypesetter.create(options);
+  let painter: PagePainter | undefined;
+  return {
+    layout: (book) => typesetter.layout(book),
+    drawPage(ctx, book, pageIndex, widthPx) {
+      painter ??= new PagePainter(typesetter.faces());
+      painter.draw(ctx, book, pageIndex, widthPx);
+    },
+  };
+}
+
+export { createPageRasterizer, defaultInk } from './raster.ts';
+export type { PageInk, PageRasterizerOptions } from './raster.ts';
+export { defaultStyle, resolveStyle } from './style.ts';
+export type { BookStyle, FaceSpec, RunningHead, StyleOverrides, TypeFamily } from './style.ts';
+export type { FontLoader, TypesetFontRef } from './fonts.ts';
+export type { TypesetterOptions } from './typesetter.ts';
+export { createTypesetWorker } from './worker-client.ts';
+export type { TypesetWorker, TypesetWorkerOptions } from './worker-client.ts';

@@ -1,0 +1,121 @@
+import type { InkColor, LaidOutBook, PageImage, PageRasterizer } from '@octavo/core';
+import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
+
+export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+export interface PageInk extends Record<InkColor, string> {
+  paper: string;
+}
+
+/** Warm book paper and an ink that is not quite black. */
+export const defaultInk: PageInk = {
+  paper: '#f4ecdc',
+  text: '#211c18',
+  muted: '#6d6257',
+  accent: '#7c2a20',
+};
+
+/** Draws laid-out pages. Outlines are converted to `Path2D` once and shared by all pages. */
+export class PagePainter {
+  readonly #faces: ReadonlyMap<string, Face>;
+  readonly #glyphs = new Map<string, Map<number, Path2D | null>>();
+  readonly #paths = new Map<string, Path2D>();
+  readonly #ink: PageInk;
+
+  constructor(faces: ReadonlyMap<string, Face>, ink: Partial<PageInk> = {}) {
+    this.#faces = faces;
+    this.#ink = { ...defaultInk, ...ink };
+  }
+
+  /** Outlines for the fonts a book uses, which is all that drawing it takes. */
+  static async forBook(
+    book: LaidOutBook,
+    loadFont: FontLoader,
+    ink?: Partial<PageInk>,
+  ): Promise<PagePainter> {
+    const refs = book.fonts as TypesetFontRef[];
+    return new PagePainter(await loadFaces(refs, loadFont, book.meta.language), ink);
+  }
+
+  #glyph(font: string, glyph: number): Path2D | null {
+    let cache = this.#glyphs.get(font);
+    if (!cache) this.#glyphs.set(font, (cache = new Map()));
+    let path = cache.get(glyph);
+    if (path === undefined) {
+      const face = this.#faces.get(font);
+      if (!face) throw new Error(`The layout uses a font that is not loaded: "${font}"`);
+      const outline = face.outline(glyph);
+      cache.set(glyph, (path = outline ? new Path2D(outline) : null));
+    }
+    return path;
+  }
+
+  /** Fills the whole page, `widthPx` wide, from the origin of the context. */
+  draw(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void {
+    const page = book.pages[pageIndex];
+    if (!page) throw new RangeError(`No page ${pageIndex}`);
+    const k = widthPx / book.trim.width;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = this.#ink.paper;
+    ctx.fillRect(0, 0, widthPx, Math.round(book.trim.height * k));
+
+    for (const item of page.items) {
+      ctx.fillStyle = this.#ink[item.color ?? 'text'];
+      if (item.type === 'rule') {
+        ctx.setTransform(k, 0, 0, k, 0, 0);
+        ctx.fillRect(item.x, item.y, item.width, item.height);
+      } else if (item.type === 'path') {
+        let path = this.#paths.get(item.d);
+        if (!path) this.#paths.set(item.d, (path = new Path2D(item.d)));
+        const s = item.scale * k;
+        ctx.setTransform(s, 0, 0, s, item.x * k, item.y * k);
+        ctx.fill(path);
+      } else {
+        const s = (item.size / this.#faces.get(item.font)!.unitsPerEm) * k;
+        const sx = s * (item.scaleX ?? 1);
+        for (let i = 0; i < item.glyphs.length; i++) {
+          const path = this.#glyph(item.font, item.glyphs[i]!);
+          if (!path) continue;
+          ctx.setTransform(sx, 0, 0, -s, item.xs[i]! * k, (item.y - (item.dys?.[i] ?? 0)) * k);
+          ctx.fill(path);
+        }
+      }
+    }
+    ctx.restore();
+  }
+}
+
+export interface PageRasterizerOptions {
+  loadFont: FontLoader;
+  ink?: Partial<PageInk>;
+}
+
+/** Works wherever there is a canvas: in a page, or in a worker through `OffscreenCanvas`. */
+export async function createPageRasterizer(
+  book: LaidOutBook,
+  options: PageRasterizerOptions,
+): Promise<PageRasterizer> {
+  const painter = await PagePainter.forBook(book, options.loadFont, options.ink);
+  const aspect = book.trim.height / book.trim.width;
+  return {
+    pageCount: book.pages.length,
+    aspect,
+    async rasterize(pageIndex, widthPx) {
+      const canvas = createCanvas(widthPx, Math.round(widthPx * aspect));
+      // Pages are uploaded as textures and never read back.
+      const ctx = canvas.getContext('2d', { alpha: false }) as Context2D | null;
+      if (!ctx) throw new Error('No 2D canvas context');
+      painter.draw(ctx, book, pageIndex, widthPx);
+      return canvas;
+    },
+  };
+}
+
+function createCanvas(width: number, height: number): Exclude<PageImage, ImageBitmap> {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}

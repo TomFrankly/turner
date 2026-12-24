@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "harfbuzzjs": "^1.6.4",
-    "hyphen": "^1.14.1",
-    "tex-linebreak": "^0.9.0"
+    "hyphen": "^1.14.1"
   }
 }

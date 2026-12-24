@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Typesetter</title>
+    <style>
+      body {
+        margin: 0;
+        background: #3b3732;
+        color: #e9e0d0;
+        font: 14px system-ui;
+      }
+      nav {
+        padding: 12px;
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+        align-items: center;
+      }
+      #spread {
+        display: flex;
+        justify-content: center;
+      }
+      canvas {
+        display: block;
+      }
+      input {
+        width: 5em;
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <button id="back">←</button>
+      <label>Page <input id="page" type="number" min="0" /></label>
+      <button id="next">→</button>
+      <span id="status">Setting…</span>
+    </nav>
+    <div id="spread"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
