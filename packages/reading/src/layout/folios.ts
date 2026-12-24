@@ -1,4 +1,4 @@
-import type { LaidOutBook, TocEntry } from '@turner/core';
+import type { LaidOutBook, PageStarts, TocEntry } from '@turner/core';
 
 /** What the interface needs to know about a layout: everything but the glyphs. */
 export interface LayoutSummary {
@@ -7,6 +7,8 @@ export interface LayoutSummary {
   folios: (string | null)[];
   toc: TocEntry[];
   trim: LaidOutBook['trim'];
+  /** Where in the text every page starts. Layouts made elsewhere may not say. */
+  starts?: PageStarts;
 }
 
 export function summarize(book: LaidOutBook): LayoutSummary {
@@ -15,6 +17,7 @@ export function summarize(book: LaidOutBook): LayoutSummary {
     folios: book.pages.map((page) => page.folio),
     toc: book.toc,
     trim: book.trim,
+    ...(book.starts ? { starts: book.starts } : {}),
   };
 }
 

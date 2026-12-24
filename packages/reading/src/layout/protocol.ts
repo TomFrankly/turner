@@ -1,4 +1,4 @@
-import type { Book, LaidOutBook, PageImage } from '@turner/core';
+import type { Book, LaidOutBook, LinkItem, PageImage } from '@turner/core';
 import type { StyleOverrides } from '@turner/typeset';
 import type { LayoutSummary } from './folios.ts';
 
@@ -10,13 +10,8 @@ export interface OpenRequest {
   style?: StyleOverrides | undefined;
   /** The finished layout of this text in this style, or the URL of its JSON, if there is one. */
   layout?: LaidOutBook | string | undefined;
-}
-
-/** A place in the text, whatever page it falls on. */
-export interface TextPlace {
-  sectionId: string;
-  /** Share of the section that comes before it. */
-  offset: number;
+  /** Pictures come from the page's own loader rather than straight from their URLs. */
+  picturesFromPage?: boolean;
 }
 
 /**
@@ -29,9 +24,8 @@ export interface LayoutCalls {
   rasterize(layout: number, pageIndex: number, widthPx: number): Promise<PageImage>;
   /** The words on each page, for assistive technology. */
   read(layout: number, pageIndices: number[]): Promise<string[]>;
-  /** Where in the text a page begins, and the page on which that is in another layout. */
-  placeOf(layout: number, pageIndex: number): Promise<TextPlace | undefined>;
-  pageOf(layout: number, place: TextPlace): Promise<number>;
+  /** The parts of each page that lead somewhere. */
+  links(layout: number, pageIndices: number[]): Promise<LinkItem[][]>;
   close(layout: number): Promise<void>;
 }
 
@@ -45,6 +39,18 @@ export interface Request {
 }
 
 export type Reply = { id: number; result: unknown } | { id: number; error: string };
+
+/** A picture that the page has to fetch for the worker, which answers with a `PictureReply`. */
+export interface PictureRequest {
+  picture: number;
+  layout: number;
+  src: string;
+}
+
+export interface PictureReply {
+  picture: number;
+  image: Blob | ImageBitmap | null;
+}
 
 /**
  * Id of the message a worker sends unasked once it can hear, or once it knows it never will. Its modules

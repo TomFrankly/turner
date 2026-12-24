@@ -1,14 +1,20 @@
+import { pageOfAnchor } from '@turner/typeset/places';
+import type { PageStarts, TextAnchor } from '@turner/core';
+
 export interface Place {
   pageIndex: number;
   /** Length of the layout that `pageIndex` refers to; a different setting shifts every page. */
   pageCount: number;
+  /** The words at the top of the page, by which it is found in any setting. */
+  anchor?: TextAnchor | undefined;
 }
 
 /** Small things kept between visits. Reading or writing never throws, whatever the browser allows. */
 export const memory = {
-  recallPlace(bookId: string, pageCount: number): number | undefined {
+  recallPlace(bookId: string, pageCount: number, starts?: PageStarts): number | undefined {
     const place = read<Place>(`turner:place:${bookId}`);
     if (!place || !(place.pageCount > 0) || !(place.pageIndex >= 0)) return undefined;
+    if (place.anchor && starts) return pageOfAnchor(starts, place.anchor);
     if (place.pageCount === pageCount) return place.pageIndex;
     return Math.min(pageCount - 1, Math.round((place.pageIndex / place.pageCount) * pageCount));
   },

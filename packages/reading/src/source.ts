@@ -1,5 +1,5 @@
 import type { Book, BookDimensions, BookText, LaidOutBook } from '@turner/core';
-import type { StyleOverrides } from '@turner/typeset';
+import type { ImageLoader, StyleOverrides } from '@turner/typeset';
 
 /** A text that can be opened: what a session needs to know, whatever its host found it in. */
 export interface ReadingText {
@@ -9,6 +9,8 @@ export interface ReadingText {
   author: string;
   /** The text itself, or the URL of its JSON. */
   book: Book | string;
+  /** Fetches the pictures in the text, where their `src` is not simply a URL. */
+  loadImage?: ImageLoader;
   /** Overrides for the typesetter's defaults. */
   style?: StyleOverrides;
   /**

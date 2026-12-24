@@ -37,9 +37,12 @@ export class Slicer {
   async #work(): Promise<void> {
     this.#running = true;
     while (this.#next()) {
+      const left = performance.now();
       await pause();
+      // A job may have been waiting behind a frame that took far longer than its share.
+      const waited = performance.now() - left;
       const job = this.#next()!;
-      const until = performance.now() + this.#budget;
+      const until = performance.now() + sliceAfter(waited, this.#budget);
       try {
         job.signal?.throwIfAborted();
         let step;
@@ -66,6 +69,19 @@ export class Slicer {
       if (at >= 0) jobs.splice(at, 1);
     }
   }
+}
+
+/** Length of a frame at 60 Hz, ms. */
+const FRAME = 16.7;
+/** Longest slice, ms: still short of what is felt as a delay. */
+const LONGEST = 45;
+
+/**
+ * Where the thread is given back within a frame's time, slices keep to their budget. Where frames take
+ * longer, short slices would not make them smooth, only keep the reader waiting; so they grow in step.
+ */
+export function sliceAfter(waited: number, budget: number): number {
+  return Math.min(Math.max(budget, LONGEST), budget + 0.5 * Math.max(0, waited - FRAME));
 }
 
 const channel = new MessageChannel();

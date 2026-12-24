@@ -4,6 +4,8 @@ export interface PageGestureHandlers {
   /** Whether going this way from the page in view turns a leaf, rather than looks at the facing page. */
   turnsLeaf(direction: 1 | -1): boolean;
   advance(direction: 1 | -1): void;
+  /** Offered a tap before it is taken to mean onward or back. True if it was for something else. */
+  tap(x: number, y: number): boolean;
 }
 
 /** Movement that tells a drag from a tap, px. */
@@ -89,6 +91,7 @@ export class PageGestures {
     if (!press || event.pointerId !== press.pointerId) return;
     this.#press = undefined;
     event.stopImmediatePropagation();
+    if (this.handlers.tap(press.clientX, press.clientY)) return;
     const { left, width } = this.canvas.getBoundingClientRect();
     this.handlers.advance(press.clientX > left + width / 2 ? 1 : -1);
   };

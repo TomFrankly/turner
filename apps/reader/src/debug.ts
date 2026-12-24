@@ -1,4 +1,5 @@
 import { FEEL } from '@turner/book';
+import * as reading from '@turner/reading';
 import type { Reader } from './reader.ts';
 
 /** A handle for automated tests, present only with `?debug`. */
@@ -21,6 +22,8 @@ export function exposeForTests(reader: Reader): void {
       /** How paper behaves in the hand and on landing. Values can be changed as pages turn. */
       feel: FEEL,
       reader,
+      /** For opening further books beside this one. */
+      reading,
     },
   });
 }

@@ -1,4 +1,5 @@
-import type { PageRasterizer } from '@turner/core';
+import type { LinkItem, PageRasterizer } from '@turner/core';
+import type { ImageLoader } from '@turner/typeset';
 import type { LayoutSummary } from './folios.ts';
 import {
   LISTENING,
@@ -7,7 +8,8 @@ import {
   type OpenRequest,
   type Reply,
   type Request,
-  type TextPlace,
+  type PictureReply,
+  type PictureRequest,
 } from './protocol.ts';
 
 export type LayoutThread = 'auto' | 'worker' | 'main';
@@ -19,10 +21,8 @@ export interface Layout {
   rasterizer(pageCount: number, aspect: number): PageRasterizer;
   /** The words on each page, for assistive technology. */
   read(pageIndices: number[]): Promise<string[]>;
-  /** Where in the text a page begins; undefined for pages that belong to no section. */
-  placeOf(pageIndex: number): Promise<TextPlace | undefined>;
-  /** The page on which a place in the text falls. */
-  pageOf(place: TextPlace): Promise<number>;
+  /** The parts of each page that lead somewhere, in points. */
+  links(pageIndices: number[]): Promise<LinkItem[][]>;
   /** Stops any work on this layout and forgets it. */
   close(): void;
 }
@@ -39,10 +39,16 @@ const PATIENCE = 20_000;
 export class LayoutService {
   readonly #calls: Promise<LayoutCalls & { dispose(): void }>;
   #lastLayout = 0;
+  readonly #loaders = new Map<number, ImageLoader>();
   #thread: Exclude<LayoutThread, 'auto'> | undefined;
 
   constructor({ thread = 'auto' }: { thread?: LayoutThread } = {}) {
-    const worker = thread === 'main' ? Promise.reject() : WorkerCalls.start();
+    const loadPicture = async (layout: number, src: string) => {
+      const load = this.#loaders.get(layout);
+      if (!load) throw new DOMException('This layout has been closed.', 'AbortError');
+      return load(src);
+    };
+    const worker = thread === 'main' ? Promise.reject() : WorkerCalls.start(loadPicture);
     this.#calls = worker.then(
       (calls) => {
         this.#thread = 'worker';
@@ -53,7 +59,7 @@ export class LayoutService {
         requireWebAssembly();
         this.#thread = 'main';
         const { LayoutEngine } = await import('./engine.ts');
-        return new LayoutEngine(SLICE);
+        return new LayoutEngine(SLICE, loadPicture);
       },
     );
     this.#calls.catch(() => {}); // Reported by whichever call is made first.
@@ -64,9 +70,12 @@ export class LayoutService {
     return this.#thread;
   }
 
-  open(request: OpenRequest): Layout {
+  /** `loadImage` fetches pictures where their `src` is not simply a URL that can be read from here. */
+  open(request: Omit<OpenRequest, 'picturesFromPage'>, loadImage?: ImageLoader): Layout {
     const id = ++this.#lastLayout;
-    const ready = this.#calls.then((calls) => calls.open(id, request));
+    if (loadImage) this.#loaders.set(id, loadImage);
+    const picturesFromPage = loadImage !== undefined;
+    const ready = this.#calls.then((calls) => calls.open(id, { ...request, picturesFromPage }));
     ready.catch(() => {}); // The caller may not be listening yet.
     return {
       ready,
@@ -77,9 +86,9 @@ export class LayoutService {
           (await this.#calls).rasterize(id, pageIndex, widthPx),
       }),
       read: async (pageIndices) => (await this.#calls).read(id, pageIndices),
-      placeOf: async (pageIndex) => (await this.#calls).placeOf(id, pageIndex),
-      pageOf: async (place) => (await this.#calls).pageOf(id, place),
+      links: async (pageIndices) => (await this.#calls).links(id, pageIndices),
       close: () => {
+        this.#loaders.delete(id);
         this.#calls.then((calls) => calls.close(id)).catch(() => {});
       },
     };
@@ -102,7 +111,8 @@ export class WebAssemblyBlockedError extends Error {
   }
 }
 
-function requireWebAssembly(): void {
+/** Throws `WebAssemblyBlockedError` where books cannot be set. */
+export function requireWebAssembly(): void {
   try {
     // The smallest valid module: the magic number and the version.
     new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
@@ -110,6 +120,8 @@ function requireWebAssembly(): void {
     throw new WebAssemblyBlockedError({ cause });
   }
 }
+
+type PictureLoader = (layout: number, src: string) => ReturnType<ImageLoader>;
 
 class WorkerCalls implements LayoutCalls {
   readonly #worker: Worker;
@@ -119,9 +131,16 @@ class WorkerCalls implements LayoutCalls {
   >();
   #lastId = LISTENING;
 
-  private constructor(worker: Worker) {
+  private constructor(worker: Worker, loadPicture: PictureLoader) {
     this.#worker = worker;
-    worker.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
+    worker.addEventListener('message', ({ data }: MessageEvent<Reply | PictureRequest>) => {
+      if ('picture' in data) {
+        const { picture, layout, src } = data;
+        const reply = (image: PictureReply['image']) =>
+          worker.postMessage({ picture, image } satisfies PictureReply);
+        loadPicture(layout, src).then(reply, () => reply(null));
+        return;
+      }
       const waiting = this.#waiting.get(data.id);
       this.#waiting.delete(data.id);
       if ('error' in data) waiting?.reject(new Error(data.error));
@@ -133,9 +152,10 @@ class WorkerCalls implements LayoutCalls {
   }
 
   /** Rejects where workers are blocked, which browsers report in different ways and some not at all. */
-  static async start(): Promise<WorkerCalls> {
+  static async start(loadPicture: PictureLoader): Promise<WorkerCalls> {
     const calls = new WorkerCalls(
       new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'layout' }),
+      loadPicture,
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -164,12 +184,8 @@ class WorkerCalls implements LayoutCalls {
     return this.#ask('read', args);
   }
 
-  placeOf(...args: Parameters<LayoutCalls['placeOf']>) {
-    return this.#ask('placeOf', args);
-  }
-
-  pageOf(...args: Parameters<LayoutCalls['pageOf']>) {
-    return this.#ask('pageOf', args);
+  links(...args: Parameters<LayoutCalls['links']>) {
+    return this.#ask('links', args);
   }
 
   close(...args: Parameters<LayoutCalls['close']>) {

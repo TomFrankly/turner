@@ -6,6 +6,7 @@ import {
   LayoutService,
   openText,
   readTypeChoices,
+  requireWebAssembly,
   type JacketSize,
 } from '@turner/reading';
 import { Study } from '@turner/scene';
@@ -50,6 +51,7 @@ async function begin(): Promise<void> {
     return;
   }
 
+  requireWebAssembly();
   const manifest = await findBook(location.search);
   document.title = `${manifest.title} · ${manifest.author}`;
   frontispiece.setTitle(manifest.title, manifest.author);

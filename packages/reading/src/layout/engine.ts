@@ -1,8 +1,11 @@
-import type { Book, LaidOutBook, PageImage } from '@turner/core';
+import type { Book, LaidOutBook, LinkItem, PageImage } from '@turner/core';
 import {
   createTypesetter,
+  fetchImage,
+  measureImages,
   PagePainter,
   type Context2D,
+  type ImageLoader,
   type Steps,
   type StyleOverrides,
 } from '@turner/typeset';
@@ -10,7 +13,7 @@ import { fingerprint, readCachedLayout, writeCachedLayout } from './cache.ts';
 import { summarize, type LayoutSummary } from './folios.ts';
 import { loadFont } from './fonts.ts';
 import { pageText } from './page-text.ts';
-import type { LayoutCalls, OpenRequest, TextPlace } from './protocol.ts';
+import type { LayoutCalls, OpenRequest } from './protocol.ts';
 import { Slicer } from './slicer.ts';
 
 /**
@@ -38,13 +41,20 @@ export class LayoutEngine implements LayoutCalls {
   readonly #slicer: Slicer;
   readonly #entries = new Map<number, Entry>();
 
-  constructor(budget: number) {
+  /** `loadPicture` is for layouts whose pictures come from the page. */
+  constructor(
+    budget: number,
+    private readonly loadPicture: (layout: number, src: string) => ReturnType<ImageLoader>,
+  ) {
     this.#slicer = new Slicer(budget);
   }
 
   async open(layout: number, request: OpenRequest): Promise<LayoutSummary> {
     const abort = new AbortController();
-    const setting = this.#set(request, abort.signal);
+    const loadImage: ImageLoader = request.picturesFromPage
+      ? (src) => this.loadPicture(layout, src)
+      : fetchImage;
+    const setting = this.#set(request, loadImage, abort.signal);
     this.#entries.set(layout, { setting, abort });
     return summarize((await setting).book);
   }
@@ -52,6 +62,7 @@ export class LayoutEngine implements LayoutCalls {
   async rasterize(layout: number, pageIndex: number, widthPx: number): Promise<PageImage> {
     const { setting, abort } = this.#entry(layout);
     const { book, painter } = await setting;
+    await painter.prepare(book, pageIndex);
     return this.#slicer.run(draw(book, painter, pageIndex, widthPx), 'now', abort.signal);
   }
 
@@ -63,18 +74,11 @@ export class LayoutEngine implements LayoutCalls {
     });
   }
 
-  async placeOf(layout: number, pageIndex: number): Promise<TextPlace | undefined> {
+  async links(layout: number, pageIndices: number[]): Promise<LinkItem[][]> {
     const { book } = await this.#entry(layout).setting;
-    const sectionId = book.pages[pageIndex]?.sectionId;
-    if (!sectionId) return undefined;
-    const pages = book.pages.filter((page) => page.sectionId === sectionId);
-    return { sectionId, offset: (pageIndex - pages[0]!.index) / pages.length };
-  }
-
-  async pageOf(layout: number, { sectionId, offset }: TextPlace): Promise<number> {
-    const { book } = await this.#entry(layout).setting;
-    const pages = book.pages.filter((page) => page.sectionId === sectionId);
-    return pages[Math.floor(offset * pages.length)]?.index ?? 0;
+    return pageIndices.map((index) =>
+      (book.pages[index]?.items ?? []).filter((item) => item.type === 'link'),
+    );
   }
 
   async close(layout: number): Promise<void> {
@@ -93,37 +97,53 @@ export class LayoutEngine implements LayoutCalls {
     return entry;
   }
 
-  async #set(request: OpenRequest, signal: AbortSignal): Promise<Setting> {
+  async #set(request: OpenRequest, loadImage: ImageLoader, signal: AbortSignal): Promise<Setting> {
     const book =
       typeof request.layout === 'string'
         ? await fetchJson<LaidOutBook>(request.layout, signal)
-        : (request.layout ?? (await this.#layOut(request, signal)));
+        : (request.layout ?? (await this.#layOut(request, loadImage, signal)));
     signal.throwIfAborted();
-    return { book, painter: await PagePainter.forBook(book, loadFont) };
+    return { book, painter: await PagePainter.forBook(book, loadFont, undefined, loadImage) };
   }
 
-  async #layOut(request: OpenRequest, signal: AbortSignal): Promise<LaidOutBook> {
+  async #layOut(
+    request: OpenRequest,
+    loadImage: ImageLoader,
+    signal: AbortSignal,
+  ): Promise<LaidOutBook> {
     const { bookId, style = {} } = request;
     const source =
       typeof request.book === 'string'
         ? await fetchText(request.book, signal)
         : JSON.stringify(request.book);
-    if (!VERSION) return this.#typeset(source, style, signal);
+    const typeset = async () => {
+      const book = await measureImages(JSON.parse(source) as Book, loadImage);
+      signal.throwIfAborted();
+      return this.#typeset(book, style, signal);
+    };
+    if (!VERSION) return typeset();
 
     const print = fingerprint(source, JSON.stringify(style), VERSION);
     const key = await this.#slicer.run(print, 'soon', signal);
     const cached = await readCachedLayout(bookId, key);
     if (cached) return cached;
-    const layout = await this.#typeset(source, style, signal);
-    void writeCachedLayout(bookId, key, layout);
+    const layout = await typeset();
+    // A picture that could not be loaded may yet be another time; do not make its absence permanent.
+    const wanted = source.match(/"type":\s*"image"/g)?.length ?? 0;
+    if (wanted === 0 || wanted <= picturesIn(layout)) void writeCachedLayout(bookId, key, layout);
     return layout;
   }
 
-  async #typeset(source: string, style: StyleOverrides, signal: AbortSignal): Promise<LaidOutBook> {
-    const book = JSON.parse(source) as Book;
-    const typesetter = await createTypesetter({ loadFont, style, languages: [book.meta.language] });
+  async #typeset(book: Book, style: StyleOverrides, signal: AbortSignal): Promise<LaidOutBook> {
+    const typesetter = await createTypesetter({ loadFont, style, book });
     return this.#slicer.run(typesetter.layoutSteps(book), 'soon', signal);
   }
+}
+
+function picturesIn({ pages }: LaidOutBook): number {
+  let count = 0;
+  for (const { items } of pages) for (const { type } of items) if (type === 'image') count++;
+  return count;
 }
 
 function* draw(

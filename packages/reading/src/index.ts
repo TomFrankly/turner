@@ -11,8 +11,9 @@ export { bookDimensions, closedThickness, jacketSize, type JacketSize } from './
 export { copyPose, deskPose, newPose, transformPose, type ClosedBookPose } from './pose.ts';
 export {
   changeType,
+  keepTypeChoices,
   readTypeChoices,
-  STANDARD_TYPE,
+  stepOf,
   TYPE_OPTIONS,
   type TypeChoices,
   type TypeOption,
@@ -20,6 +21,7 @@ export {
 export { memory, type Place } from './memory.ts';
 export {
   LayoutService,
+  requireWebAssembly,
   WebAssemblyBlockedError,
   type Layout,
   type LayoutThread,

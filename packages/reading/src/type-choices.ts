@@ -1,109 +1,114 @@
-import { resolveStyle, type BookStyle, type StyleOverrides } from '@turner/typeset/style';
+import {
+  defaultReadingSize,
+  readingSizes,
+  readingStyle,
+  typefaces,
+  type ReadingChoices,
+} from '@turner/typeset/reading';
 import { memory } from './memory.ts';
 
-/** How a reader likes their type, as positions on the scales in `TYPE_OPTIONS`. */
-export interface TypeChoices {
-  size: number;
-  spacing: number;
-  margins: number;
-  weight: number;
-}
+/** How a reader likes their type. What is left out is as the book was designed. */
+export type TypeChoices = ReadingChoices;
 
 export interface TypeOption {
-  key: keyof TypeChoices;
+  key: Exclude<keyof TypeChoices, 'hyphenation'>;
   label: string;
-  /** What each position is called, from least to most. */
-  steps: readonly string[];
-  /** The book as its designer left it. */
+  /** From least to most, or in no particular order. */
+  steps: readonly { value: string | number; name: string }[];
+  /** Position of the book as designed. */
   standard: number;
+  /** The steps go round, being alternatives rather than a scale. */
+  round: boolean;
 }
 
-/** Multiples of the book's own size: about a sixth more each time. */
-const SIZES = [0.87, 1, 1.17, 1.37, 1.6, 1.87, 2.2];
-const SPACINGS = [0.92, 1, 1.12, 1.26];
-const MARGINS = [0.55, 1, 1.3];
-/** Added to the weight of every face, on a scale where regular is 400 and bold 700. */
-const WEIGHTS = [0, 100, 200];
-/** The typesetter makes no page shorter than this. */
-const FEWEST_LINES = 12;
+const steps = (names: Record<string, string>) =>
+  Object.entries(names).map(([value, name]) => ({ value, name }));
 
 export const TYPE_OPTIONS: readonly TypeOption[] = [
   {
     key: 'size',
     label: 'Size',
-    steps: SIZES.map((size) => `${Math.round(size * 100)}%`),
-    standard: 1,
+    steps: readingSizes.map((size, value) => ({ value, name: `${Math.round(size * 100)}%` })),
+    standard: defaultReadingSize,
+    round: false,
   },
-  { key: 'spacing', label: 'Lines', steps: ['Close', 'Standard', 'Open', 'Wide'], standard: 1 },
-  { key: 'margins', label: 'Margins', steps: ['Narrow', 'Standard', 'Wide'], standard: 1 },
-  { key: 'weight', label: 'Weight', steps: ['Regular', 'Medium', 'Strong'], standard: 0 },
+  {
+    key: 'spacing',
+    label: 'Lines',
+    steps: steps({ close: 'Close', normal: 'Standard', open: 'Open' }),
+    standard: 1,
+    round: false,
+  },
+  {
+    key: 'margins',
+    label: 'Margins',
+    steps: steps({ narrow: 'Narrow', normal: 'Standard', wide: 'Wide' }),
+    standard: 1,
+    round: false,
+  },
+  {
+    key: 'weight',
+    label: 'Weight',
+    steps: steps({ normal: 'Standard', medium: 'Medium', heavy: 'Heavy' }),
+    standard: 0,
+    round: false,
+  },
+  {
+    key: 'typeface',
+    label: 'Face',
+    steps: typefaces.map(({ id, name }) => ({ value: id, name })),
+    standard: 0,
+    round: true,
+  },
+  {
+    key: 'align',
+    label: 'Edges',
+    steps: steps({ auto: 'Standard', justified: 'Straight', ragged: 'Ragged' }),
+    standard: 0,
+    round: true,
+  },
 ];
 
-/** Every book as it was designed. */
-export const STANDARD_TYPE = Object.fromEntries(
-  TYPE_OPTIONS.map(({ key, standard }) => [key, standard]),
-) as unknown as TypeChoices;
+/** Position of a choice among its option's steps. */
+export function stepOf(choices: TypeChoices, { key, steps, standard }: TypeOption): number {
+  const at = steps.findIndex(({ value }) => value === choices[key]);
+  return at < 0 ? standard : at;
+}
+
+/** Whether these choices leave a book as it was designed. */
+export function isStandard(choices: TypeChoices): boolean {
+  return (
+    choices.hyphenation !== false &&
+    TYPE_OPTIONS.every((option) => stepOf(choices, option) === option.standard)
+  );
+}
+
+/** Moves one choice by so many steps, or as far as its scale goes. */
+export function changeType(choices: TypeChoices, key: TypeOption['key'], by: number): TypeChoices {
+  const option = TYPE_OPTIONS.find((candidate) => candidate.key === key)!;
+  const { length } = option.steps;
+  const to = stepOf(choices, option) + by;
+  const step = option.round ? (to + length) % length : Math.max(0, Math.min(length - 1, to));
+  return { ...choices, [key]: option.steps[step]!.value };
+}
 
 /** The reader's choices, which hold for every book. */
 export function readTypeChoices(): TypeChoices {
-  const kept = memory.recall<Partial<Record<keyof TypeChoices, unknown>>>('type') ?? {};
-  let choices = STANDARD_TYPE;
-  for (const { key } of TYPE_OPTIONS) {
-    const value = kept[key];
-    if (typeof value === 'number') choices = changeType(choices, key, value);
+  const kept = memory.recall<unknown>('type');
+  if (typeof kept !== 'object' || kept === null) return {};
+  const choices: TypeChoices = {};
+  // Only what makes sense today, whatever was written by another version.
+  for (const option of TYPE_OPTIONS) {
+    const step = stepOf(kept as TypeChoices, option);
+    if (step !== option.standard)
+      Object.assign(choices, { [option.key]: option.steps[step]!.value });
   }
+  if ('hyphenation' in kept && kept.hyphenation === false) choices.hyphenation = false;
   return choices;
 }
 
-/** Moves one choice to `value`, or as near as its scale goes. */
-export function changeType(
-  choices: TypeChoices,
-  key: keyof TypeChoices,
-  value: number,
-): TypeChoices {
-  const { steps } = TYPE_OPTIONS.find((option) => option.key === key)!;
-  const step = Math.max(0, Math.min(steps.length - 1, Math.round(value)));
-  return { ...choices, [key]: step };
+export function keepTypeChoices(choices: TypeChoices): void {
+  memory.keep('type', choices);
 }
 
-/** A book's own style, adjusted. Standard choices leave it exactly as it was. */
-export function styleWith(
-  choices: TypeChoices,
-  own: StyleOverrides | undefined,
-): StyleOverrides | undefined {
-  if (TYPE_OPTIONS.every(({ key, standard }) => choices[key] === standard)) return own;
-  const book = resolveStyle(own);
-  const scale = SIZES[choices.size]!;
-  const fontSize = book.fontSize * scale;
-  // Large type fills the page better with less white around it.
-  const white = MARGINS[choices.margins]! / Math.max(1, Math.sqrt(scale));
-  const margins: BookStyle['margins'] = {
-    // The gutter swallows some of the inner margin, and heads and folios need theirs.
-    inner: Math.max(34, book.margins.inner * white),
-    outer: Math.max(26, book.margins.outer * white),
-    top: Math.max(46, book.margins.top * white),
-    bottom: Math.max(48, book.margins.bottom * white),
-  };
-  const depth = book.trim.height - margins.top - margins.bottom - 0.7 * fontSize;
-  const wished = (book.leading / book.fontSize) * fontSize * SPACINGS[choices.spacing]!;
-  const leading = Math.min(wished, depth / (FEWEST_LINES - 1));
-  return {
-    ...own,
-    margins,
-    fontSize,
-    leading,
-    family: heavier(book.family, WEIGHTS[choices.weight]!),
-    // A chapter begins as far down the page as before, in lines that are now deeper.
-    chapterSink: Math.round((book.chapterSink * book.leading) / leading),
-  };
-}
-
-function heavier(family: BookStyle['family'], by: number): BookStyle['family'] {
-  if (by === 0) return family;
-  const faces = Object.entries(family.faces).map(([name, face]) => [
-    name,
-    // 800 is the most that the bundled text faces go to.
-    face.weight === undefined ? face : { ...face, weight: Math.min(800, face.weight + by) },
-  ]);
-  return { ...family, faces: Object.fromEntries(faces) as BookStyle['family']['faces'] };
-}
+export { readingStyle };

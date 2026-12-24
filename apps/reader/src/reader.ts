@@ -2,6 +2,7 @@ import { spreadOfPage } from '@turner/book';
 import type { TocEntry } from '@turner/core';
 import {
   changeType,
+  keepTypeChoices,
   memory,
   ReadingSession,
   type ReadingOptions,
@@ -20,7 +21,10 @@ import { TypePanel } from './ui/type-panel.ts';
 /** Longest step given to the simulation, s. Slower frames than this play in slow motion. */
 const MAX_STEP = 0.1;
 
-export interface ReaderOptions extends Omit<ReadingOptions, 'host' | 'startAt' | 'type'> {
+export interface ReaderOptions extends Omit<
+  ReadingOptions,
+  'host' | 'onLink' | 'startAt' | 'type'
+> {
   canvas: HTMLCanvasElement;
   root: HTMLElement;
   study: Study;
@@ -34,9 +38,7 @@ export class Reader {
   readonly #hints = new Hints('turner:learned');
   readonly #controls: Controls;
   readonly #contents = new Contents((entry) => this.#choose(entry));
-  readonly #typePanel = new TypePanel((key, step) =>
-    this.#setType(changeType(this.#type, key, step)),
-  );
+  readonly #typePanel = new TypePanel((key, by) => this.#setType(changeType(this.#type, key, by)));
   readonly #presence: Presence;
   readonly #spoken = element('div', {
     class: 'spoken',
@@ -68,6 +70,7 @@ export class Reader {
         views: study,
       },
       startAt: () => this.#linkedPage(),
+      onLink: (href) => window.open(href, '_blank', 'noopener'),
     });
     const { session } = this;
 
@@ -94,8 +97,8 @@ export class Reader {
         this.#presence.show(2500);
       },
       type: () => this.#showType(!this.#typePanel.open),
-      larger: () => this.#setType(changeType(this.#type, 'size', this.#type.size + 1)),
-      smaller: () => this.#setType(changeType(this.#type, 'size', this.#type.size - 1)),
+      larger: () => this.#setType(changeType(this.#type, 'size', 1)),
+      smaller: () => this.#setType(changeType(this.#type, 'size', -1)),
     };
     this.#controls = new Controls({
       ...commands,
@@ -257,7 +260,7 @@ export class Reader {
   /** Any setting may be changed again before the last change has been carried out. */
   #setType(type: TypeChoices): void {
     this.#type = type;
-    memory.keep('type', type);
+    keepTypeChoices(type);
     this.#typePanel.setChoices(type);
     this.#typePanel.setStatus('Setting the type…');
     const done = (message: string) => {

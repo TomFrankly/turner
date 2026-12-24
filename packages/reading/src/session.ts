@@ -1,13 +1,15 @@
 import {
   BookInteraction,
   BookObject,
+  type PagePlace,
   type BookMotion,
   type BookPhase,
   type JacketArt,
   type PageContact,
   type PageTexturesOptions,
 } from '@turner/book';
-import type { BookDimensions, TocEntry } from '@turner/core';
+import type { BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
+import { anchorOfPage, pageOfAnchor } from '@turner/typeset/places';
 import type { BookExtent, CameraPose, PageSide, StudyView } from '@turner/scene/rig';
 import { EventDispatcher, Matrix4, Vector3, type Vector3Like } from 'three';
 import { AirStage } from './air/AirStage.ts';
@@ -20,7 +22,6 @@ import {
 } from './dimensions.ts';
 import { Flight } from './flight.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
-import type { TextPlace } from './layout/protocol.ts';
 import { LayoutService, type Layout } from './layout/service.ts';
 import { memory } from './memory.ts';
 import { PageGestures } from './page-gestures.ts';
@@ -34,11 +35,17 @@ import {
   type ClosedBookPose,
 } from './pose.ts';
 import type { ReadingText } from './source.ts';
-import { STANDARD_TYPE, styleWith, type TypeChoices } from './type-choices.ts';
+import { isStandard, readingStyle, type TypeChoices } from './type-choices.ts';
 import { DeskStage, type ReadingHost, type ReadingStage } from './stage.ts';
 
 /** Frames narrower than this, width over height, show one page at a time. */
 const SINGLE_PAGE_BELOW = 0.8;
+/** Addresses worth handing to a host, whatever a text may contain. */
+const FOLLOWED = /^(https?|mailto):/i;
+/** Room for error around a link, points. */
+const NEAR = 2;
+/** Changes of type closer together than this are taken as one, ms. */
+const SECOND_THOUGHTS = 250;
 /** A cover this near to shut no longer keeps the book from being carried off. */
 const NEARLY_SHUT = 0.04;
 
@@ -61,6 +68,11 @@ export interface ReadingOptions {
   layout?: Layout;
   /** Resolution and number of page pictures. */
   textures?: Partial<PageTexturesOptions>;
+  /**
+   * Opens a link in the text; only `http`, `https` and `mailto` addresses get here. Without it the links
+   * are plain words. A sandboxed frame may not open windows, so this is for the host to do.
+   */
+  onLink?: (href: string) => void;
   /**
    * A page to open at, once the printed numbers are known, as from a link. Without one the closed book
    * keeps the reader's last place for when it is opened.
@@ -122,6 +134,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Page being read when only one fits. */
   #side: PageSide = 'right';
   #lastSpread = 0;
+  /** Where the reader is in the text, as of `page`. Kept through changes of type, lest they add up. */
+  #anchor: { page: number; pageCount: number; words: TextAnchor } | undefined;
+  /** Links on the open pages. */
+  #links = new Map<number, LinkItem[]>();
   #journey: Journey | undefined;
   /** Closing before it is carried off. */
   #departure: (() => void) | undefined;
@@ -141,7 +157,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#options = options;
     const { host, text } = options;
     this.text = text;
-    this.#type = options.type ?? STANDARD_TYPE;
+    this.#type = options.type ?? {};
     this.#cover = options.cover;
     this.stage = options.stage === 'air' ? new AirStage(host) : new DeskStage(host);
     this.#ownsLayouts = !options.layouts;
@@ -150,6 +166,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       claims: (y) => this.singlePage && this.book.state.phase === 'open' && this.#isOverBook(y),
       turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
       advance: (direction) => this.advance(direction),
+      tap: (x, y) => {
+        const link = this.#interaction.linkAt(x, y);
+        if (link) this.#follow(link);
+        return link !== null;
+      },
     });
 
     const layout = this.#openFirstLayout();
@@ -274,22 +295,26 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   async setType(type: TypeChoices): Promise<void> {
     const turn = ++this.#restyling;
     this.#dropProof();
-    const layout = openText(this.#layouts, this.text, type);
     const stale = () => this.#disposed || turn !== this.#restyling;
+    await new Promise((resolve) => setTimeout(resolve, SECOND_THOUGHTS));
+    if (stale()) return;
+    const layout = openText(this.#layouts, this.text, type);
     try {
       // The first setting may itself still be in progress.
       const summary = await layout.ready;
       await this.ready;
       // The same paper, more or less of it.
-      const dimensions = { ...this.book.dimensions, leafCount: summary.pageCount / 2 };
+      const dimensions = bookDimensions(this.text, summary.pageCount, isStandard(type));
       const cover = await this.#options.coverFor?.(jacketSize(dimensions));
       if (stale()) return layout.close();
       this.#cover = cover ?? this.#cover;
       for (;;) {
         const page = this.page;
-        const place = await this.#volume.layout.placeOf(page);
-        const target = place ? await layout.pageOf(place) : 0;
-        if (stale()) return layout.close();
+        const words = this.#words;
+        const target =
+          words && summary.starts
+            ? pageOfAnchor(summary.starts, words)
+            : Math.round((page / this.pageCount) * summary.pageCount);
         const { phase } = this.book.state;
         const open = phase === 'open' || phase === 'opening';
         const volume = this.#bind(layout, dimensions, target, open);
@@ -308,7 +333,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         volume.book.dispose();
       }
       this.#type = type;
+      const words = this.#words;
       this.#swap();
+      if (words) this.#anchor = { page: this.page, pageCount: this.pageCount, words };
+      this.#announcePlace();
     } catch (error) {
       layout.close();
       if (!stale()) throw error;
@@ -446,15 +474,17 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#folios = new Folios(summary.folios);
     const { layout } = this.#volume;
     const asked = this.#options.startAt?.(this.#folios);
+    const recalled = memory.recallPlace(this.text.id, summary.pageCount, summary.starts);
     const wasOpen = this.book.state.phase !== 'closed';
-    const dimensions = bookDimensions(this.text, summary.pageCount);
+    const dimensions = bookDimensions(this.text, summary.pageCount, isStandard(this.#type));
     if (this.pageCount !== summary.pageCount) {
-      const page = asked ?? memory.recallPlace(this.text.id, summary.pageCount) ?? 0;
+      const page = asked ?? recalled ?? 0;
       this.#replace(this.#bind(layout, dimensions, page), page);
       if (wasOpen) this.open();
-    } else if (asked !== undefined && !wasOpen) {
+    } else if (!wasOpen && (asked ?? recalled) !== undefined) {
       // The closed book looks the same from outside wherever its marker lies.
-      this.#replace(this.#bind(layout, dimensions, asked), asked);
+      const page = asked ?? recalled!;
+      this.#replace(this.#bind(layout, dimensions, page), page);
     }
     if (asked !== undefined) this.goToPage(asked);
     this.#announceLayout();
@@ -509,6 +539,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const { element } = this.#options.host;
     const interaction = new BookInteraction(book, this.stage.camera, element, {
       onActiveChange: (active) => this.dispatchEvent({ type: 'hold', active }),
+      links: { has: (at) => this.#linkAt(at) !== undefined, follow: (at) => this.#follow(at) },
     });
     return [volume, interaction];
   }
@@ -535,7 +566,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#folios = new Folios(summary.folios);
     this.#announceLayout();
     if (this.#phase === 'open') this.#lookAtBook();
-    this.#announcePlace();
+    void this.#readLinks();
   }
 
   #dropProof(): void {
@@ -611,11 +642,53 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     if (phase === 'closed') this.dispatchEvent({ type: 'place', page: null });
   }
 
+  /** The words at the top of the present page. */
+  get #words(): TextAnchor | undefined {
+    const { page, pageCount } = this;
+    const kept = this.#anchor;
+    if (kept?.page === page && kept.pageCount === pageCount) return kept.words;
+    const starts = this.#summary?.starts;
+    return starts && anchorOfPage(starts, page);
+  }
+
+  async #readLinks(): Promise<void> {
+    if (!this.#options.onLink || !this.#summary) return;
+    const { leftPage, rightPage, spread } = this.book.state;
+    const pages = [leftPage, rightPage].filter((page) => page !== null);
+    const { layout } = this.#volume;
+    const links = await layout.links(pages).catch(() => []);
+    if (layout !== this.#volume.layout || this.book.state.spread !== spread) return;
+    this.#links = new Map(pages.map((page, i) => [page, links[i] ?? []]));
+  }
+
+  #linkAt({ page, x, y }: PagePlace): LinkItem | undefined {
+    const { trim } = this.#summary ?? {};
+    if (!trim) return undefined;
+    const [atX, atY] = [x * trim.width, y * trim.height];
+    return this.#links
+      .get(page)
+      ?.find(
+        (link) =>
+          FOLLOWED.test(link.href) &&
+          atX >= link.x - NEAR &&
+          atX <= link.x + link.width + NEAR &&
+          atY >= link.y - NEAR &&
+          atY <= link.y + link.height + NEAR,
+      );
+  }
+
+  #follow(at: PagePlace): void {
+    const link = this.#linkAt(at);
+    if (link) this.#options.onLink?.(link.href);
+  }
+
   #announcePlace(): void {
     const { phase } = this.book.state;
     if (!this.#summary || phase === 'closed' || phase === 'closing') return;
     const { page } = this;
-    memory.keepPlace(this.text.id, { pageIndex: page, pageCount: this.#summary.pageCount });
+    void this.#readLinks();
+    const { pageCount } = this.#summary;
+    memory.keepPlace(this.text.id, { pageIndex: page, pageCount, anchor: this.#words });
     this.dispatchEvent({ type: 'place', page });
   }
 
@@ -687,13 +760,14 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 export function openText(
   layouts: LayoutService,
   text: ReadingText,
-  type: TypeChoices = STANDARD_TYPE,
+  type: TypeChoices = {},
 ): Layout {
-  const { id, book, layout } = text;
-  const own = styleOf(text);
-  const style = styleWith(type, own);
-  // A finished layout is of the book in its own style.
-  return layouts.open({ bookId: id, book, style, layout: style === own ? layout : undefined });
+  const { id, book, loadImage } = text;
+  const designed = isStandard(type);
+  const style = styleOf(text, designed ? undefined : readingStyle(type));
+  // A finished layout is of the book as designed.
+  const layout = designed ? text.layout : undefined;
+  return layouts.open({ bookId: id, book, style, layout }, loadImage);
 }
 
 function extentOf(dimensions: BookDimensions): BookExtent {
