@@ -137,6 +137,35 @@ describe('binding', () => {
   });
 });
 
+it('keeps the title of a callout with its text, wherever the page ends', async () => {
+  const typesetter = await createTypesetter({ loadFont: loadBundledFont });
+  const paragraph = (text: string, bold = false): Block => ({
+    type: 'paragraph',
+    inlines: [{ text, ...(bold && { styles: ['bold'] }) }],
+  });
+  const callout: Block = {
+    type: 'callout',
+    blocks: [paragraph('Warning', true), paragraph('Mind the step.')],
+  };
+  for (let lines = 12; lines < 32; lines++) {
+    const before = Array.from({ length: lines }, () => paragraph('So.'));
+    const { pages } = typesetter.layout(blocks(...before, callout));
+    const pageOf = (word: string) =>
+      pages.findIndex(({ items }) => items.some((i) => 'text' in i && i.text.includes(word)));
+    expect(pageOf('Warning'), `after ${lines} lines`).toBe(pageOf('Mind'));
+  }
+});
+
+it('does not list text that comes before the first heading, but calls it by the title', async () => {
+  const { title: _, ...opening } = short(1).sections[0]!;
+  const book = { ...short(4), sections: [opening, ...short(4).sections.slice(1)] };
+  const laidOut = await lay(book);
+  const contents = laidOut.pages.find((page) => page.kind === 'contents')!;
+  const listed = contents.items.map((i) => ('text' in i ? i.text : '')).join('');
+  expect(listed.replace(/\s/g, '').toLowerCase()).toBe('contentspart22part33part44');
+  expect(laidOut.toc.map(({ label }) => label)).toEqual(['Minutes', 'Part 2', 'Part 3', 'Part 4']);
+});
+
 it('puts the description in place of a picture that cannot be loaded', async () => {
   const book = blocks({ type: 'image', src: 'gone', alt: 'A tide table' });
   const measured = await measureImages(book, () => Promise.reject(new Error('gone')));

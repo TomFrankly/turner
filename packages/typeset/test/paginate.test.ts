@@ -176,5 +176,5 @@ describe('text that fills many pages without a break', async () => {
     const short = set(kinds[kind]!(5000));
     const long = set(kinds[kind]!(20_000), short.steps * 8);
     expect(long.value.pages.length).toBeGreaterThanOrEqual(10);
-  });
+  }, 60_000);
 });

@@ -154,7 +154,8 @@ export class BookTypesetter {
       this.style.frontMatter === 'auto'
         ? textLength(book) <= SLIM_LENGTH
         : this.style.frontMatter === 'slim';
-    const entered = listed.filter((s) => s.kind !== 'part').length;
+    const headed = listed.filter((s) => s.label || s.title);
+    const entered = headed.filter((s) => s.kind !== 'part').length;
     const wantsContents =
       this.style.contents === 'auto' ? entered > (slim ? 2 : 1) : this.style.contents;
 
@@ -186,7 +187,7 @@ export class BookTypesetter {
       return drafts;
     }.bind(this);
     const describe = (folios: Map<string, string>): ContentsEntry[] =>
-      listed.map((s) => ({
+      headed.map((s) => ({
         kind: s.kind,
         label: s.label,
         title: s.title,
@@ -230,7 +231,7 @@ export class BookTypesetter {
       trim: { ...this.style.trim },
       fonts: this.#usedFonts(pages),
       pages,
-      toc: contentsTree(listed, pages),
+      toc: contentsTree(listed, pages, meta.title),
       starts: pageStarts(drafts),
     };
     const missing = missingCharacters(pages);
@@ -493,7 +494,8 @@ function shorten(text: string, room: number, width: (text: string) => number): s
   return `${words.join(' ')}…`;
 }
 
-function contentsTree(listed: Section[], pages: Page[]): TocEntry[] {
+/** Text without a heading of its own goes by the title of the book. */
+function contentsTree(listed: Section[], pages: Page[], title: string): TocEntry[] {
   const firstPage = new Map<string, Page>();
   for (const p of pages) {
     if (p.sectionId && !firstPage.has(p.sectionId)) firstPage.set(p.sectionId, p);
@@ -505,7 +507,7 @@ function contentsTree(listed: Section[], pages: Page[]): TocEntry[] {
     if (!page) return [];
     return {
       sectionId: s.id,
-      label: [s.label, s.title].filter(Boolean).join(' · ') || s.id,
+      label: [s.label, s.title].filter(Boolean).join(' · ') || title,
       depth: s.kind === 'chapter' && inPart ? 1 : 0,
       pageIndex: page.index,
       folio: page.folio,

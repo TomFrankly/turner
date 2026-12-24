@@ -342,7 +342,15 @@ export class FlowBuilder {
         return line.items();
       });
     }
-    for (const child of block.blocks) yield* this.#block(child, inner);
+    for (const [i, child] of block.blocks.entries()) {
+      yield* this.#block(child, inner);
+      const heads =
+        child.type === 'paragraph' && child.inlines.every(({ styles }) => styles?.includes('bold'));
+      if (i === 0 && heads && block.blocks.length > 1) {
+        this.#keepWithPrevious('firm');
+        this.#flush = true;
+      }
+    }
     this.#markers = [];
     this.#trimSpace();
     this.#keepWithPrevious('firm');
@@ -617,7 +625,8 @@ export class FlowBuilder {
           .trim(),
       );
       return (
-        texts.some(Boolean) && texts.every((t) => /^([\p{Sc}+−–-]?[\d.,\s]+[%\p{Sc}]?)?$/u.test(t))
+        texts.some(Boolean) &&
+        texts.every((t) => /^(—|[\p{Sc}+−–-]?[\d.,\s]+[%\p{Sc}]?)?$/u.test(t))
       );
     });
 
