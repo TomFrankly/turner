@@ -14,7 +14,7 @@ import type { PaperMaterial, SupportSurface } from './types.ts';
 
 /** Simulation advances in ticks of this length whatever the frame rate. */
 export const TICK = 1 / 120;
-export const SUBSTEPS = 10;
+export const SUBSTEPS = 8;
 const H = TICK / SUBSTEPS;
 const GRAVITY = 981;
 
@@ -26,11 +26,65 @@ const HAND_RADIUS = 1.5;
 const MAX_HAND_POINTS = 96;
 
 /**
- * An edge may shorten slightly, because the chord of a bent strip is shorter than the paper along it
- * (by dx²/24R², 0.2 % for the tightest curls). It resists with this fraction of a rigid correction.
+ * In-plane compliances, cm/dyn. Real paper is some thousand times stiffer still; these keep strain
+ * well below what the eye can see while letting a cell's edges and diagonals be chords of a curve,
+ * which are shorter than the paper along them by dx²/24R², up to 0.2 % in the tightest curls.
  */
-const COMPRESSION_STIFFNESS = 0.35;
-const SHEAR_STIFFNESS = 0.6;
+const EDGE_COMPLIANCE = 1.5e-6;
+const SHEAR_COMPLIANCE = 3e-6;
+
+/** LDLᵀ factors of M/h² + K for a line of points under three-point bending; unit lower bands l1, l2. */
+interface BendingLine {
+  size: number;
+  /** Interior mass over h², g/s². The ends of the line that are free carry half of it. */
+  inertia: number;
+  /** Energy ½·stiffness·|x₀ − 2x₁ + x₂|² per triple. */
+  stiffness: number;
+  l1: Float64Array;
+  l2: Float64Array;
+  /** Reciprocals of the diagonal D. */
+  pivot: Float64Array;
+}
+
+/**
+ * @param size number of moving points
+ * @param clamp when given, a fixed point precedes the line, joined to it by a hinge of this stiffness
+ */
+function factorBendingLine(
+  size: number,
+  inertia: number,
+  stiffness: number,
+  clamp?: number,
+): BendingLine {
+  const d0 = new Float64Array(size).fill(inertia);
+  const d1 = new Float64Array(size);
+  const d2 = new Float64Array(size);
+  d0[size - 1]! /= 2;
+  if (clamp === undefined) d0[0]! /= 2;
+  else d0[0]! += clamp;
+  const coefficients = [1, -2, 1];
+  for (let first = clamp === undefined ? 0 : -1; first + 2 < size; first++) {
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b <= a; b++) {
+        const row = first + a;
+        if (first + b < 0) continue;
+        const band = a === b ? d0 : a - b === 1 ? d1 : d2;
+        band[row]! += stiffness * coefficients[a]! * coefficients[b]!;
+      }
+    }
+  }
+  const l1 = new Float64Array(size);
+  const l2 = new Float64Array(size);
+  const pivot = new Float64Array(size);
+  for (let k = 0; k < size; k++) {
+    const p1 = k > 0 ? 1 / pivot[k - 1]! : 0;
+    const p2 = k > 1 ? 1 / pivot[k - 2]! : 0;
+    if (k > 1) l2[k] = d2[k]! / p2;
+    if (k > 0) l1[k] = (d1[k]! - (k > 1 ? l2[k]! * p2 * l1[k - 1]! : 0)) / p1;
+    pivot[k] = 1 / (d0[k]! - l1[k]! * l1[k]! * p1 - l2[k]! * l2[k]! * p2);
+  }
+  return { size, inertia, stiffness, l1, l2, pivot };
+}
 
 export class SheetSolver {
   readonly count: number;
@@ -64,6 +118,20 @@ export class SheetSolver {
   handZ = 0;
   private readonly handIndex = new Int32Array(MAX_HAND_POINTS);
   private readonly handWeight = new Float64Array(MAX_HAND_POINTS);
+
+  private readonly across: BendingLine;
+  private readonly along: BendingLine;
+  private readonly hinge: number;
+
+  /** Scratch for the direct solves along one grid line. */
+  private readonly lineX: Float64Array;
+  private readonly lineY: Float64Array;
+  private readonly lineZ: Float64Array;
+  private readonly lineBX: Float64Array;
+  private readonly lineBY: Float64Array;
+  private readonly lineBZ: Float64Array;
+  private readonly lineUpper: Float64Array;
+  private readonly lineLambda: Float64Array;
 
   private readonly slopeX: Float64Array;
   private readonly slopeZ: Float64Array;
@@ -119,7 +187,27 @@ export class SheetSolver {
     this.slopeX = array();
     this.slopeZ = array();
     this.near = new Uint8Array(n);
-    const mass = material.density * this.dx * this.dz;
+    const longest = Math.max(columns, rows);
+    const scratch = () => new Float64Array(longest);
+    this.lineX = scratch();
+    this.lineY = scratch();
+    this.lineZ = scratch();
+    this.lineBX = scratch();
+    this.lineBY = scratch();
+    this.lineBZ = scratch();
+    this.lineUpper = scratch();
+    this.lineLambda = scratch();
+
+    const { dx, dz } = this;
+    const mass = material.density * dx * dz;
+    this.hinge = (material.gutter * dz) / (dx * dx);
+    this.across = factorBendingLine(
+      columns - 1,
+      mass / (H * H),
+      (material.bendAcross * dz) / dx ** 3,
+      this.hinge,
+    );
+    this.along = factorBendingLine(rows, mass / (H * H), (material.bendAlong * dx) / dz ** 3);
     for (let r = 0; r < rows; r++) {
       for (let c = 1; c < columns; c++) {
         const share = (c === columns - 1 ? 0.5 : 1) * (r === 0 || r === rows - 1 ? 0.5 : 1);
@@ -157,7 +245,8 @@ export class SheetSolver {
     }
     if (count === 0) {
       // Coarse grid or the very spine: hold the nearest free point.
-      handIndex[0] = Math.round(v * (rows - 1)) * columns + Math.max(1, Math.round(u * (columns - 1)));
+      handIndex[0] =
+        Math.round(v * (rows - 1)) * columns + Math.max(1, Math.round(u * (columns - 1)));
       handWeight[0] = total = 1;
       count = 1;
     }
@@ -272,7 +361,14 @@ export class SheetSolver {
     this.dampAxis(this.vz, a, i, b, k, free);
   }
 
-  private dampAxis(v: Float64Array, a: number, i: number, b: number, k: number, free: number): void {
+  private dampAxis(
+    v: Float64Array,
+    a: number,
+    i: number,
+    b: number,
+    k: number,
+    free: number,
+  ): void {
     const d = v[a]! - 2 * v[i]! + v[b]!;
     v[a] = v[a]! - free * d;
     v[i] = v[i]! + 2 * k * d;
@@ -297,6 +393,7 @@ export class SheetSolver {
   solve(): void {
     this.substepIndex++;
     this.solveBending();
+    this.solveTwist();
     this.solveHand();
     this.solveMembrane();
     this.solveTethers();
@@ -340,36 +437,85 @@ export class SheetSolver {
     }
   }
 
+  /**
+   * Bending along each line from the spine to the fore-edge, then along each line from head to foot.
+   * Every line obeys (M/h² + K) x = (M/h²) x̃ with the same constant five-band matrix, so one LDLᵀ
+   * factorisation, computed at construction, solves them all exactly however stiff the paper is.
+   */
   private solveBending(): void {
-    const { columns, rows, dx, dz, material, x, y, z, w } = this;
-    const h2 = H * H;
-    const forward = (this.substepIndex & 1) === 0;
-
-    // The glued hinge: a virtual point below the spine makes the leaf want to leave it upright.
-    // The hinge is weak, so gravity and the hand decide the angle and the leaf curves away smoothly.
-    const hinge = (dx * dx) / (material.gutter * dz * h2);
+    const { columns, rows, dx, x, y, z, across, along, hinge } = this;
+    const inertia = across.inertia;
     for (let r = 0; r < rows; r++) {
-      const i = r * columns + 1;
-      const s = -w[i]! / (w[i]! + hinge);
-      x[i] = x[i]! + s * (x[i]! - x[i - 1]!);
-      y[i] = y[i]! + s * (y[i]! - y[i - 1]! - dx);
-      z[i] = z[i]! + s * (z[i]! - z[i - 1]!);
+      const spine = r * columns;
+      // Known positions move to the right-hand side: the bound edge, and the glued hinge, which
+      // wants the leaf to leave the spine upright but is weak enough for the leaf to lean over.
+      const pull = across.stiffness;
+      this.solveRow(x, spine, inertia, hinge * x[spine]!, pull * x[spine]!);
+      this.solveRow(y, spine, inertia, hinge * (y[spine]! + dx), pull * y[spine]!);
+      this.solveRow(z, spine, inertia, hinge * z[spine]!, pull * z[spine]!);
     }
+    this.solveColumns(x, along);
+    this.solveColumns(y, along);
+    this.solveColumns(z, along);
+  }
 
-    const across = (dx * dx * dx) / (material.bendAcross * dz * h2);
-    const along = (dz * dz * dz) / (material.bendAlong * dx * h2);
-    const twist = (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * h2);
-    for (let q = 0; q < rows; q++) {
-      const r = forward ? q : rows - 1 - q;
-      const row = r * columns;
-      const alpha = r === 0 || r === rows - 1 ? 2 * across : across;
-      for (let c = 1; c < columns - 1; c++) this.bend(row + c, 1, alpha);
-      if (r > 0 && r < rows - 1) {
-        for (let c = 1; c < columns; c++) {
-          this.bend(row + c, columns, c === columns - 1 ? 2 * along : along);
-        }
+  private solveRow(
+    q: Float64Array,
+    spine: number,
+    inertia: number,
+    hinge: number,
+    pull: number,
+  ): void {
+    const { l1, l2, pivot, size } = this.across;
+    // The outermost point carries half the mass of the others.
+    q[spine + 1] = inertia * q[spine + 1]! + hinge + 2 * pull;
+    q[spine + 2] = inertia * q[spine + 2]! - pull - l1[1]! * q[spine + 1]!;
+    for (let k = 2; k < size; k++) {
+      const i = spine + 1 + k;
+      const m = k === size - 1 ? inertia / 2 : inertia;
+      q[i] = m * q[i]! - l1[k]! * q[i - 1]! - l2[k]! * q[i - 2]!;
+    }
+    const last = spine + size;
+    q[last] = q[last]! * pivot[size - 1]!;
+    q[last - 1] = q[last - 1]! * pivot[size - 2]! - l1[size - 1]! * q[last]!;
+    for (let k = size - 3; k >= 0; k--) {
+      const i = spine + 1 + k;
+      q[i] = q[i]! * pivot[k]! - l1[k + 1]! * q[i + 1]! - l2[k + 2]! * q[i + 2]!;
+    }
+  }
+
+  private solveColumns(q: Float64Array, line: BendingLine): void {
+    const { columns } = this;
+    const { l1, l2, pivot, size, inertia } = line;
+    for (let k = 0; k < size; k++) {
+      const m = k === 0 || k === size - 1 ? inertia / 2 : inertia;
+      const a = k > 0 ? l1[k]! : 0;
+      const b = k > 1 ? l2[k]! : 0;
+      const up1 = k > 0 ? columns : 0;
+      const up2 = k > 1 ? 2 * columns : 0;
+      for (let i = k * columns + 1, end = (k + 1) * columns; i < end; i++) {
+        q[i] = m * q[i]! - a * q[i - up1]! - b * q[i - up2]!;
       }
-      if (r === rows - 1) continue;
+    }
+    for (let k = size - 1; k >= 0; k--) {
+      const d = pivot[k]!;
+      const a = k < size - 1 ? l1[k + 1]! : 0;
+      const b = k < size - 2 ? l2[k + 2]! : 0;
+      const down1 = k < size - 1 ? columns : 0;
+      const down2 = k < size - 2 ? 2 * columns : 0;
+      for (let i = k * columns + 1, end = (k + 1) * columns; i < end; i++) {
+        q[i] = d * q[i]! - a * q[i + down1]! - b * q[i + down2]!;
+      }
+    }
+  }
+
+  /** The mixed term of the plate energy, 2D|x_uv|²: resistance to twisting a cell. */
+  private solveTwist(): void {
+    const { columns, rows, dx, dz, material, x, y, z, w } = this;
+    const forward = (this.substepIndex & 1) === 0;
+    const alpha = (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * H * H);
+    for (let q = 0; q < rows - 1; q++) {
+      const row = (forward ? q : rows - 2 - q) * columns;
       for (let c = 0; c < columns - 1; c++) {
         const i = row + c;
         const j = i + 1;
@@ -379,7 +525,7 @@ export class SheetSolver {
         const wj = w[j]!;
         const wk = w[k]!;
         const wl = w[l]!;
-        const s = -1 / (wi + wj + wk + wl + twist);
+        const s = -1 / (wi + wj + wk + wl + alpha);
         const ex = s * (x[i]! - x[j]! - x[k]! + x[l]!);
         const ey = s * (y[i]! - y[j]! - y[k]! + y[l]!);
         const ez = s * (z[i]! - z[j]! - z[k]! + z[l]!);
@@ -399,95 +545,150 @@ export class SheetSolver {
     }
   }
 
-  private bend(i: number, stride: number, alpha: number): void {
-    const { x, y, z, w } = this;
-    const a = i - stride;
-    const b = i + stride;
-    const wa = w[a]!;
-    const wi = w[i]!;
-    const wb = w[b]!;
-    const s = -1 / (wa + 4 * wi + wb + alpha);
-    const ex = s * (x[a]! - 2 * x[i]! + x[b]!);
-    const ey = s * (y[a]! - 2 * y[i]! + y[b]!);
-    const ez = s * (z[a]! - 2 * z[i]! + z[b]!);
-    x[a] = x[a]! + wa * ex;
-    y[a] = y[a]! + wa * ey;
-    z[a] = z[a]! + wa * ez;
-    x[i] = x[i]! - 2 * wi * ex;
-    y[i] = y[i]! - 2 * wi * ey;
-    z[i] = z[i]! - 2 * wi * ez;
-    x[b] = x[b]! + wb * ex;
-    y[b] = y[b]! + wb * ey;
-    z[b] = z[b]! + wb * ez;
-  }
-
   private solveMembrane(): void {
     const { columns, rows, dx, dz } = this;
     const forward = (this.substepIndex & 1) === 0;
-    for (let q = 0; q < rows; q++) {
-      const r = forward ? q : rows - 1 - q;
-      const row = r * columns;
-      for (let c = 0; c < columns - 1; c++) this.edge(row + c, row + c + 1, dx);
-      if (r === rows - 1) continue;
-      for (let c = 1; c < columns; c++) this.edge(row + c, row + c + columns, dz);
-      for (let c = 0; c < columns - 1; c++) this.shear(row + c);
-    }
-  }
-
-  private edge(i: number, j: number, rest: number): void {
-    const { x, y, z, w } = this;
-    const ex = x[j]! - x[i]!;
-    const ey = y[j]! - y[i]!;
-    const ez = z[j]! - z[i]!;
-    const length = Math.sqrt(ex * ex + ey * ey + ez * ez);
-    const wi = w[i]!;
-    const wj = w[j]!;
-    let s = (length - rest) / (length * (wi + wj));
-    if (s < 0) s *= COMPRESSION_STIFFNESS;
-    x[i] = x[i]! + wi * s * ex;
-    y[i] = y[i]! + wi * s * ey;
-    z[i] = z[i]! + wi * s * ez;
-    x[j] = x[j]! - wj * s * ex;
-    y[j] = y[j]! - wj * s * ey;
-    z[j] = z[j]! - wj * s * ez;
+    if (forward)
+      for (let r = 0; r < rows - 1; r++) this.shearStrip(r * columns, 1, columns, columns - 1);
+    else for (let c = columns - 2; c >= 0; c--) this.shearStrip(c, columns, 1, rows - 1);
+    for (let c = 1; c < columns; c++) this.stretchLine(c, columns, rows - 1, dz);
+    for (let r = 0; r < rows; r++) this.stretchLine(r * columns, 1, columns - 1, dx);
   }
 
   /**
-   * Keeps a cell's two diagonals equally long. Fixing each diagonal instead would, together with the
-   * edges, make every cell a rigid plane that can only fold along grid lines.
+   * Restores the length of all edges on a grid line at once. Neighbouring edges share a point, which
+   * makes the system for the Lagrange multipliers tridiagonal; solving it directly carries tension
+   * from one end to the other in a single pass, where edge-by-edge relaxation would leave the sheet
+   * rubbery.
    */
-  private shear(i: number): void {
-    const { x, y, z, w, columns } = this;
-    const j = i + 1;
-    const k = i + columns;
-    const l = k + 1;
-    const ax = x[l]! - x[i]!;
-    const ay = y[l]! - y[i]!;
-    const az = z[l]! - z[i]!;
-    const bx = x[k]! - x[j]!;
-    const by = y[k]! - y[j]!;
-    const bz = z[k]! - z[j]!;
-    const a = Math.sqrt(ax * ax + ay * ay + az * az);
-    const b = Math.sqrt(bx * bx + by * by + bz * bz);
-    const wi = w[i]!;
-    const wj = w[j]!;
-    const wk = w[k]!;
-    const wl = w[l]!;
-    const s = (SHEAR_STIFFNESS * (a - b)) / (wi + wj + wk + wl);
-    const sa = s / a;
-    const sb = s / b;
-    x[i] = x[i]! + wi * sa * ax;
-    y[i] = y[i]! + wi * sa * ay;
-    z[i] = z[i]! + wi * sa * az;
-    x[l] = x[l]! - wl * sa * ax;
-    y[l] = y[l]! - wl * sa * ay;
-    z[l] = z[l]! - wl * sa * az;
-    x[j] = x[j]! - wj * sb * bx;
-    y[j] = y[j]! - wj * sb * by;
-    z[j] = z[j]! - wj * sb * bz;
-    x[k] = x[k]! + wk * sb * bx;
-    y[k] = y[k]! + wk * sb * by;
-    z[k] = z[k]! + wk * sb * bz;
+  private stretchLine(start: number, stride: number, edges: number, rest: number): void {
+    const { x, y, z, w, lineX, lineY, lineZ, lineUpper, lineLambda } = this;
+    const alpha = EDGE_COMPLIANCE / (H * H);
+    let pivotBefore = 0;
+    let lambda = 0;
+    for (let e = 0, i = start; e < edges; e++, i += stride) {
+      const j = i + stride;
+      let ex = x[j]! - x[i]!;
+      let ey = y[j]! - y[i]!;
+      let ez = z[j]! - z[i]!;
+      const length = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      ex /= length;
+      ey /= length;
+      ez /= length;
+      let coupling = 0;
+      let upper = 0;
+      if (e > 0) {
+        coupling = -w[i]! * (lineX[e - 1]! * ex + lineY[e - 1]! * ey + lineZ[e - 1]! * ez);
+        upper = lineUpper[e - 1] = coupling * pivotBefore;
+      }
+      const pivot = 1 / (w[i]! + w[j]! + alpha - coupling * upper);
+      lambda = (length - rest - coupling * lambda) * pivot;
+      lineLambda[e] = lambda;
+      lineX[e] = ex;
+      lineY[e] = ey;
+      lineZ[e] = ez;
+      pivotBefore = pivot;
+    }
+    let next = 0;
+    for (let e = edges - 1; e >= 0; e--) {
+      next = e === edges - 1 ? lineLambda[e]! : lineLambda[e]! - lineUpper[e]! * next;
+      const j = start + (e + 1) * stride;
+      const k = j - stride;
+      const px = next * lineX[e]!;
+      const py = next * lineY[e]!;
+      const pz = next * lineZ[e]!;
+      const wj = w[j]!;
+      const wk = w[k]!;
+      x[j] = x[j]! - wj * px;
+      y[j] = y[j]! - wj * py;
+      z[j] = z[j]! - wj * pz;
+      x[k] = x[k]! + wk * px;
+      y[k] = y[k]! + wk * py;
+      z[k] = z[k]! + wk * pz;
+    }
+  }
+
+  /**
+   * Keeps the two diagonals of every cell in a strip equally long, all at once like `stretchLine`.
+   * Fixing each diagonal separately would, with the edges, make every cell a rigid plane that could
+   * only fold along grid lines.
+   *
+   * Cells run along `stride`; `side` leads to the strip's other rail. With a = unit(p_l − p_i) and
+   * b = unit(p_k − p_j) the gradients are −a at i, +a at l, +b at j, −b at k.
+   */
+  private shearStrip(start: number, stride: number, side: number, cells: number): void {
+    const { x, y, z, w, lineX, lineY, lineZ, lineBX, lineBY, lineBZ, lineUpper, lineLambda } = this;
+    const alpha = SHEAR_COMPLIANCE / (H * H);
+    let pivotBefore = 0;
+    let lambda = 0;
+    for (let e = 0, i = start; e < cells; e++, i += stride) {
+      const j = i + stride;
+      const k = i + side;
+      const l = k + stride;
+      let ax = x[l]! - x[i]!;
+      let ay = y[l]! - y[i]!;
+      let az = z[l]! - z[i]!;
+      let bx = x[k]! - x[j]!;
+      let by = y[k]! - y[j]!;
+      let bz = z[k]! - z[j]!;
+      const a = Math.sqrt(ax * ax + ay * ay + az * az);
+      const b = Math.sqrt(bx * bx + by * by + bz * bz);
+      ax /= a;
+      ay /= a;
+      az /= a;
+      bx /= b;
+      by /= b;
+      bz /= b;
+      // The previous cell shares i (its j: gradient +b₋₁) and k (its l: gradient +a₋₁).
+      let coupling = 0;
+      if (e > 0) {
+        coupling =
+          -w[i]! * (lineBX[e - 1]! * ax + lineBY[e - 1]! * ay + lineBZ[e - 1]! * az) -
+          w[k]! * (lineX[e - 1]! * bx + lineY[e - 1]! * by + lineZ[e - 1]! * bz);
+        lineUpper[e - 1] = coupling * pivotBefore;
+      }
+      const upper = e > 0 ? lineUpper[e - 1]! : 0;
+      const pivot = 1 / (w[i]! + w[j]! + w[k]! + w[l]! + alpha - coupling * upper);
+      lambda = (a - b - coupling * lambda) * pivot;
+      lineLambda[e] = lambda;
+      lineX[e] = ax;
+      lineY[e] = ay;
+      lineZ[e] = az;
+      lineBX[e] = bx;
+      lineBY[e] = by;
+      lineBZ[e] = bz;
+      pivotBefore = pivot;
+    }
+    let next = 0;
+    for (let e = cells - 1; e >= 0; e--) {
+      next = e === cells - 1 ? lineLambda[e]! : lineLambda[e]! - lineUpper[e]! * next;
+      const i = start + e * stride;
+      const j = i + stride;
+      const k = i + side;
+      const l = k + stride;
+      const ax = next * lineX[e]!;
+      const ay = next * lineY[e]!;
+      const az = next * lineZ[e]!;
+      const bx = next * lineBX[e]!;
+      const by = next * lineBY[e]!;
+      const bz = next * lineBZ[e]!;
+      const wi = w[i]!;
+      const wj = w[j]!;
+      const wk = w[k]!;
+      const wl = w[l]!;
+      x[i] = x[i]! + wi * ax;
+      y[i] = y[i]! + wi * ay;
+      z[i] = z[i]! + wi * az;
+      x[l] = x[l]! - wl * ax;
+      y[l] = y[l]! - wl * ay;
+      z[l] = z[l]! - wl * az;
+      x[j] = x[j]! - wj * bx;
+      y[j] = y[j]! - wj * by;
+      z[j] = z[j]! - wj * bz;
+      x[k] = x[k]! + wk * bx;
+      y[k] = y[k]! + wk * by;
+      z[k] = z[k]! + wk * bz;
+    }
   }
 
   /**

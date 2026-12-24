@@ -110,11 +110,15 @@ export class SheetSurface {
         positions[o + k + 2] =
           w0 * p[a + k + 2]! + w1 * p[b + k + 2]! + w2 * p[c + k + 2]! + w3 * p[d + k + 2]!;
         const vx = d0 * p[a + k]! + d1 * p[b + k]! + d2 * p[c + k]! + d3 * p[d + k]!;
-        const vy = d0 * p[a + k + 1]! + d1 * p[b + k + 1]! + d2 * p[c + k + 1]! + d3 * p[d + k + 1]!;
-        const vz = d0 * p[a + k + 2]! + d1 * p[b + k + 2]! + d2 * p[c + k + 2]! + d3 * p[d + k + 2]!;
+        const vy =
+          d0 * p[a + k + 1]! + d1 * p[b + k + 1]! + d2 * p[c + k + 1]! + d3 * p[d + k + 1]!;
+        const vz =
+          d0 * p[a + k + 2]! + d1 * p[b + k + 2]! + d2 * p[c + k + 2]! + d3 * p[d + k + 2]!;
         const ux = w0 * t[a + k]! + w1 * t[b + k]! + w2 * t[c + k]! + w3 * t[d + k]!;
-        const uy = w0 * t[a + k + 1]! + w1 * t[b + k + 1]! + w2 * t[c + k + 1]! + w3 * t[d + k + 1]!;
-        const uz = w0 * t[a + k + 2]! + w1 * t[b + k + 2]! + w2 * t[c + k + 2]! + w3 * t[d + k + 2]!;
+        const uy =
+          w0 * t[a + k + 1]! + w1 * t[b + k + 1]! + w2 * t[c + k + 1]! + w3 * t[d + k + 1]!;
+        const uz =
+          w0 * t[a + k + 2]! + w1 * t[b + k + 2]! + w2 * t[c + k + 2]! + w3 * t[d + k + 2]!;
         const nx = vy * uz - vz * uy;
         const ny = vz * ux - vx * uz;
         const nz = vx * uy - vy * ux;
@@ -154,7 +158,10 @@ export class SheetSurface {
           outP[o] =
             weights[w]! * p0 + weights[w + 1]! * p1 + weights[w + 2]! * p2 + weights[w + 3]! * p3;
           outT[o] =
-            weights[w + 4]! * p0 + weights[w + 5]! * p1 + weights[w + 6]! * p2 + weights[w + 7]! * p3;
+            weights[w + 4]! * p0 +
+            weights[w + 5]! * p1 +
+            weights[w + 6]! * p2 +
+            weights[w + 7]! * p3;
         }
       }
     }

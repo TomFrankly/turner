@@ -1,5 +1,11 @@
 import { SheetSolver, SUBSTEPS, TICK } from './solver.ts';
-import type { PaperMaterial, PaperSheetOptions, Side, SupportSurface, TurnOptions } from './types.ts';
+import type {
+  PaperMaterial,
+  PaperSheetOptions,
+  Side,
+  SupportSurface,
+  TurnOptions,
+} from './types.ts';
 
 /** Book paper of 100 gsm with its grain running head to foot, as in any properly made book. */
 export const PAPER_100GSM: Readonly<PaperMaterial> = {
