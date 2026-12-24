@@ -1,0 +1,214 @@
+{
+  "type": "worker",
+  "name": "Books",
+  "icon": "📚",
+  "schema": {
+    "title": {
+      "name": "Title",
+      "type": "title"
+    },
+    "author": {
+      "name": "Author",
+      "type": "rich_text"
+    },
+    "year": {
+      "name": "Year",
+      "type": "number"
+    },
+    "pages": {
+      "name": "Pages",
+      "type": "number"
+    },
+    "category": {
+      "name": "Category",
+      "type": "select",
+      "options": [
+        {
+          "id": "fiction",
+          "name": "Fiction"
+        },
+        {
+          "id": "essays",
+          "name": "Essays"
+        },
+        {
+          "id": "science",
+          "name": "Science"
+        },
+        {
+          "id": "poetry",
+          "name": "Poetry"
+        },
+        {
+          "id": "history",
+          "name": "History"
+        }
+      ]
+    },
+    "cover": {
+      "name": "Cover",
+      "type": "files"
+    },
+    "book": {
+      "name": "Book",
+      "type": "files"
+    },
+    "gutenberg": {
+      "name": "Gutenberg ID",
+      "type": "number"
+    },
+    "colour": {
+      "name": "Colour",
+      "type": "rich_text"
+    },
+    "display": {
+      "name": "Display",
+      "type": "select",
+      "options": [
+        {
+          "id": "spine",
+          "name": "Spine"
+        },
+        {
+          "id": "cover",
+          "name": "Cover"
+        }
+      ]
+    }
+  },
+  "rows": [
+    {
+      "id": "page-1",
+      "title": "Notes on Bookbinding",
+      "author": "An Apprentice",
+      "category": "Essays",
+      "colour": "#4a3b52",
+      "book": [
+        {
+          "type": "external",
+          "name": "page-0123456789abcdef-1840.json",
+          "external": {
+            "url": "https://prod-files-secure.s3.us-west-2.amazonaws.com/sample/page.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "book-1",
+      "title": "The Age of Innocence",
+      "author": "Edith Wharton",
+      "year": 1920,
+      "pages": 362,
+      "category": "Fiction",
+      "gutenberg": 541,
+      "colour": "#23405c",
+      "display": "Cover",
+      "cover": [
+        {
+          "type": "unavailable",
+          "name": "cover.webp"
+        }
+      ]
+    },
+    {
+      "id": "book-2",
+      "title": "Middlemarch",
+      "author": "George Eliot",
+      "year": 1871,
+      "pages": 880,
+      "category": "Fiction",
+      "gutenberg": 145,
+      "colour": "#5b2a2a"
+    },
+    {
+      "id": "book-3",
+      "title": "Pride and Prejudice",
+      "author": "Jane Austen",
+      "year": 1813,
+      "pages": 400,
+      "category": "Fiction",
+      "gutenberg": 1342,
+      "colour": "#7a5a2f"
+    },
+    {
+      "id": "book-4",
+      "title": "Moby-Dick; or, The Whale",
+      "author": "Herman Melville",
+      "year": 1851,
+      "pages": 635,
+      "category": "Fiction",
+      "gutenberg": 2701,
+      "colour": "#1f3b3f",
+      "display": "Cover"
+    },
+    {
+      "id": "book-5",
+      "title": "Walden",
+      "author": "Henry David Thoreau",
+      "year": 1854,
+      "pages": 352,
+      "category": "Essays",
+      "gutenberg": 205,
+      "colour": "#3f5a3a"
+    },
+    {
+      "id": "book-6",
+      "title": "The Souls of Black Folk",
+      "author": "W. E. B. Du Bois",
+      "year": 1903,
+      "pages": 264,
+      "category": "Essays",
+      "gutenberg": 408,
+      "colour": "#2d2a33"
+    },
+    {
+      "id": "book-7",
+      "title": "On the Origin of Species",
+      "author": "Charles Darwin",
+      "year": 1859,
+      "pages": 502,
+      "category": "Science",
+      "gutenberg": 1228,
+      "colour": "#2f5a43"
+    },
+    {
+      "id": "book-8",
+      "title": "The Voyage of the Beagle",
+      "author": "Charles Darwin",
+      "year": 1839,
+      "pages": 524,
+      "category": "Science",
+      "gutenberg": 944
+    },
+    {
+      "id": "book-9",
+      "title": "Leaves of Grass",
+      "author": "Walt Whitman",
+      "year": 1855,
+      "pages": 438,
+      "category": "Poetry",
+      "gutenberg": 1322,
+      "colour": "#6f7a3a"
+    },
+    {
+      "id": "book-10",
+      "title": "Songs of Innocence and of Experience",
+      "author": "William Blake",
+      "year": 1794,
+      "pages": 58,
+      "category": "Poetry",
+      "gutenberg": 1934
+    },
+    {
+      "id": "book-11",
+      "title": "The Histories",
+      "author": "Herodotus",
+      "category": "History",
+      "colour": "#8a4b2a"
+    },
+    {
+      "id": "book-12",
+      "title": "An Untranslated Manuscript"
+    }
+  ]
+}

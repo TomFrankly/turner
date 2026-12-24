@@ -1,0 +1,190 @@
+# Notion block
+
+`apps/notion/worker` shows a Notion data source as a library, in a [custom block](https://developers.notion.com/custom-blocks/overview).
+Every page is a book: notes and meeting briefs as much as novels. Custom blocks are in beta, and this describes them as
+of December 2026.
+
+It is an npm project of its own, outside the workspace, so installing, building and testing the rest of the repository
+needs none of Notion's tools. For now the library is drawn as a plain list; anything that implements `LibraryView`
+(`block/src/view.ts`) can take its place.
+
+**Nothing here has been deployed yet.** Commands marked † have not been run; they follow Notion's documentation.
+
+## Try it locally
+
+You need Node 22.23.4 or newer. No Notion account is involved: the rows come from `data/worker_books.json`.
+
+```sh
+npm ci                       # in the root of the repository
+cd apps/notion/worker
+npm ci
+npm run dev                  # http://localhost:5323, built from source
+npm run preview              # the same with the files that are deployed
+npm test
+npm run typecheck
+```
+
+## Set up the data source
+
+Only a title is required. Properties can have any name, as they are matched up in the block's settings, but their types
+must be these.
+
+| Property     | Type   | Use                                                                   |
+| ------------ | ------ | --------------------------------------------------------------------- |
+| Title        | Title  |                                                                       |
+| Book         | Files  | The text of the page, written by the Worker. Needed to read pages     |
+| Author       | Text   |                                                                       |
+| Year         | Number |                                                                       |
+| Pages        | Number | Thickness. Without it, the number of words decides                    |
+| Category     | Select | Groups books on shelves                                               |
+| Cover        | Files  | An uploaded image. Without one, the page's own cover is used          |
+| Gutenberg ID | Number | The text of a public-domain book, for a page that has none of its own |
+| Colour       | Text   | Of the cloth: `#6b2f2a`                                               |
+| Display      | Select | `Spine` or `Cover`                                                    |
+
+## Deploy
+
+Notion builds a Worker from its own directory, where the packages of this repository are out of reach. `npm run deploy`
+therefore builds the block first and uploads the result, passing `--no-git` because that result is not committed. That
+option uploads what is in the directory, so keep no secrets there; the script stops if it finds a `.env`.
+
+```sh
+npm install --global ntn
+ntn login                    # †
+npm run deploy -- --name turner   # † the name is for the first time only
+```
+
+In Notion, type `/bookshelf` on a page, then choose the data source and match its properties under **Data access**.†
+
+The block asks for two permissions, to read the pages of that data source and to fetch from Notion's file store. A
+workspace owner has to allow the file store under **Settings → Workers → Workspace-approved domains**, and each viewer
+approves the block once.†
+
+`src/config.ts` names the file store of workspaces hosted in the United States. For another region, change `filesHost`
+before deploying:
+
+| Region        | `filesHost`                                                       |
+| ------------- | ----------------------------------------------------------------- |
+| United States | `https://prod-files-secure.s3.us-west-2.amazonaws.com`            |
+| Europe        | `https://prod-files-secure-euc1.s3.eu-central-1.amazonaws.com`    |
+| Japan         | `https://prod-files-secure-apne1.s3.ap-northeast-1.amazonaws.com` |
+| Korea         | `https://prod-files-secure-apne2.s3.ap-northeast-2.amazonaws.com` |
+
+## Pages as books
+
+A block is given the properties of a page but not its body, which takes an API token to read. A token must not reach the
+block, because whoever can open the block can inspect it. Nor can a block call its Worker: tools are for agents and the
+command line, and webhooks answer before their work is done.
+
+So the text travels through the page:
+
+1. Notion tells the Worker's webhook, `pageChanged`, that a page was created or edited.
+2. The Worker reads the page's blocks with its token, a Worker secret, and turns them into a book.
+3. It attaches the book to the page as a file, in the **Book** property.
+4. The block receives a temporary address for that file with the rest of the row, and fetches it.
+
+### Set up †
+
+1. Create an internal connection in Notion's developer settings with the capabilities to read, insert and update
+   content, and none for users. Give it access to the data source of books and to nothing else.
+2. Store its token. See `.env.example` for all settings.
+
+   ```sh
+   ntn workers env set NOTION_API_TOKEN=ntn_...
+   ntn workers webhooks list          # prints the address of pageChanged
+   ```
+
+3. In the connection's **Webhooks** tab, subscribe that address to `page.created`, `page.content_updated` and
+   `page.undeleted`. Notion sends a verification token, which the Worker writes to its log. Store it, and enter it in
+   the **Webhooks** tab.
+
+   ```sh
+   ntn workers runs list
+   ntn workers runs logs <run>
+   ntn workers env set WEBHOOK_VERIFICATION_TOKEN=secret_...
+   ```
+
+4. Publish the pages that exist already. Repeat with the returned cursor until it is `null`.
+
+   ```sh
+   ntn workers exec bindPages -d '{"dataSource":"<data source id>","cursor":null}'
+   ```
+
+Shell history keeps what is typed on the command line; clear it after setting secrets.
+
+### Who can read what
+
+The Worker's token may read more than a viewer can, and a Worker has no means of knowing who is looking: the block can
+state a user ID, but Notion does not sign it. This design needs no such check. **Notion hands out the file under the
+viewer's own access to the page**, and the Worker answers no requests for text. What remains:
+
+- The address of a file works for anyone who has it, for up to an hour.
+- The text is a copy. It lags behind the page by a minute or two, and earlier versions may stay in Notion's storage.
+- If a page is shared publicly or duplicated, its copy goes along. Text on the page that some readers may not see is
+  left out: blocks synced from elsewhere, child pages and databases, and the titles of mentioned pages.
+- The Worker writes to the data source, though only to the **Book** property. Other files there are kept.
+
+The alternatives are worse or larger:
+
+| Instead                                             | Exposes                                                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| A server of your own that signs each viewer in      | Nothing more: Notion checks each viewer. Needs hosting, an OAuth app and a sign-in per viewer |
+| A server that accepts a secret key kept in each row | A row's text, to anyone who ever read its key, until the key is changed                       |
+| A server with one token, limited to one data source | Every page of that data source, to anyone who finds the address                               |
+
+### How it behaves
+
+- A page is written only when its text has changed. The file's name carries a fingerprint of the text, since attaching
+  a file changes the page's last-edited time and would otherwise never settle.
+- Blocks are read 100 at a time, nested ones included, up to 20,000 a page. When Notion asks for a pause (it allows 180
+  requests a minute on most plans), the client waits and tries again.
+- File addresses expire after an hour. The block asks for a new one when it needs it.
+- The largest heading in use starts a chapter. Lists, tables, code, equations, callouts and links are kept. Of pictures,
+  video and attachments only the captions are, because their addresses would expire inside the book.
+- Every book is hyphenated as English.
+
+## Where the text comes from
+
+| Source                                  | Verdict                                                                                                   |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **The page itself**, through the Worker | **First choice.** Works for any page and keeps to its permissions. Needs a token and a webhook            |
+| **Public-domain books in the block**    | **Second choice.** Nothing to approve or host. Each book is a file of 0.8 MB, added by deploying          |
+| Public-domain books on another host     | Set `booksHost` in `src/config.ts`. The host must send CORS headers, as GitHub Pages does; needs approval |
+| gutenberg.org                           | Impossible from a block: it sends no CORS headers                                                         |
+| A text property                         | Works without a Worker, but loses structure and is awkward to fill in                                     |
+
+Page text wins over a Gutenberg ID. To bundle another book, run `npm run ingest` as described in
+[ADDING_A_BOOK.md](ADDING_A_BOOK.md), then deploy again. Every `books/<name>/book.json` with a Gutenberg ID is included.
+
+## What a block can do
+
+_Tested_ means in Chromium, in the dev shell's sandboxed frame with its production-like headers. Notion itself may
+differ.
+
+| Need                                             | Result                                                                                                                           |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| WebGL 2                                          | Tested, with software rendering                                                                                                  |
+| WebAssembly                                      | Tested, HarfBuzz included. `eval` is blocked                                                                                     |
+| Workers                                          | **Blocked**, module and `blob:` alike. The constructor succeeds; an `error` event without a message follows                      |
+| Own `.glb` `.wasm` `.ttf` `.json` `.webp` `.mp3` | Tested, served with the right types                                                                                              |
+| Images                                           | `data:` tested. **`blob:` is blocked**, also for `fetch`. `createImageBitmap` on fetched data works                              |
+| Textures inside a `.glb`                         | **Lost without an error**: three's `GLTFLoader` reads them through `blob:`. Decoding them with `createImageBitmap` instead works |
+| Notion's images as textures                      | Tested with a stand-in. The real file store allows cross-origin reads                                                            |
+| Fonts from data, `OffscreenCanvas`               | Tested                                                                                                                           |
+| Sound                                            | Decoding tested. Playback waits for a click, as on any page                                                                      |
+| `localStorage`, IndexedDB, caches                | Tested. Notion warns that browsers may partition or refuse them. Shared by all instances of the block                            |
+| Full screen, pop-ups, downloads                  | Blocked                                                                                                                          |
+| Mouse wheel                                      | Scrolls the block, then the page around it. The page stops scrolling only if the block calls `preventDefault`                    |
+| Keyboard                                         | Reaches the block after a click in it                                                                                            |
+| `requestAnimationFrame`                          | Stops while the block is scrolled out of view                                                                                    |
+| Height                                           | Documented: follows the content between 100 and 10,000 px, or as dragged by an editor                                            |
+| Full page                                        | Documented: as a custom page or view. Tested in the dev shell                                                                    |
+| Size of the bundle or of one file                | **Unknown**: no limit is documented                                                                                              |
+| Memory, mobile apps, real GPU speed              | **Unknown** until deployed                                                                                                       |
+
+## Limits
+
+- Notion returns at most 999 rows to a block, with no way to ask for more. The first 999 by title are shown, with a note.
+- Deploying is limited to 10 builds in 5 minutes and 100 a day.
+- The keys in `src/index.ts` tie a block to the settings people made for it. Renaming one loses them.
+- Reading progress is not saved. Doing so would need permission to update pages, and a property to hold it.

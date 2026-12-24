@@ -1,0 +1,119 @@
+import type { NotionFilePropertyItem } from '@notionhq/custom-blocks';
+import type { DataSourceQueryItem } from '@notionhq/custom-blocks/data-sources';
+import type { NotionPageData, NotionPagePropertyValue } from '@notionhq/custom-blocks/pages';
+import type { ColumnMapping } from '@turner/library';
+import type { RowFile } from './row-files.ts';
+
+/** What stands before a page's title, for use on a cover. */
+export type PageIcon = { emoji: string } | { url: string };
+
+/** Which of `rowValues` says what about a book. */
+export const columns: ColumnMapping = {
+  id: 'id',
+  title: 'title',
+  author: 'author',
+  year: 'year',
+  pageCount: 'pages',
+  wordCount: 'words',
+  category: 'category',
+  coverUrl: 'cover',
+  color: 'colour',
+  display: 'display',
+  gutenbergId: 'gutenberg',
+  url: 'url',
+};
+
+/** The plain values of a row, by the property keys declared in the Worker. */
+export function rowValues({ page, data }: DataSourceQueryItem): Record<string, unknown> {
+  const value = (key: string) => plainValue(data.getPropertyByKey(key));
+  return {
+    id: page.target.pageId,
+    title: value('title') ?? 'Untitled',
+    author: value('author'),
+    year: value('year'),
+    pages: value('pages'),
+    category: value('category'),
+    gutenberg: value('gutenberg'),
+    colour: value('colour'),
+    display: value('display'),
+    url: data.url ?? undefined,
+  };
+}
+
+/** `undefined` for a property that is empty, not mapped to a column, or hidden from the viewer. */
+export function plainValue(property: NotionPagePropertyValue | null): string | number | undefined {
+  if (!property || property.restricted) return undefined;
+  switch (property.type) {
+    case 'title':
+      return (
+        property.title
+          .map((item) => item.plainText)
+          .join('')
+          .trim() || undefined
+      );
+    case 'rich_text':
+      return (
+        property.richText
+          .map((item) => item.plainText)
+          .join('')
+          .trim() || undefined
+      );
+    case 'number':
+      return property.number ?? undefined;
+    case 'select':
+      return property.select?.name;
+    default:
+      return undefined;
+  }
+}
+
+/** The first usable file of the Cover property, or else the page's own cover. */
+export function coverFile(data: NotionPageData): RowFile | undefined {
+  for (const file of [...files(data, 'cover'), data.cover]) {
+    const found = file && fileLocation(file);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The text that the Worker attached to the page. */
+export function textFile(data: NotionPageData): RowFile | undefined {
+  const file = files(data, 'book').find((file) => wordsIn(file.name) !== undefined);
+  return file && fileLocation(file);
+}
+
+/** The number of words that `src/pages/publish.ts` put in the name of a page's text; `undefined` for other files. */
+export function wordsIn(name: string | undefined): number | undefined {
+  const words = name?.match(/^page-[0-9a-f]+-(\d+)\.json$/)?.[1];
+  return words === undefined ? undefined : Number(words);
+}
+
+export function pageIcon({ icon }: NotionPageData): PageIcon | undefined {
+  switch (icon?.type) {
+    case 'emoji':
+      return { emoji: icon.emoji };
+    case 'custom_emoji':
+      return icon.customEmoji.url ? { url: icon.customEmoji.url } : undefined;
+    case 'external':
+      return { url: icon.external.url };
+    case 'file':
+      return { url: icon.file.url };
+    default:
+      return undefined;
+  }
+}
+
+function files(data: NotionPageData, key: string): NotionFilePropertyItem[] {
+  const property = data.getPropertyByKey(key);
+  return property?.type === 'files' && !property.restricted ? property.files : [];
+}
+
+function fileLocation(
+  file: NotionFilePropertyItem | NonNullable<NotionPageData['cover']>,
+): RowFile | undefined {
+  const name = 'name' in file ? file.name : undefined;
+  if (file.type === 'external') return { url: file.external.url, name };
+  if (file.type !== 'file') return undefined;
+  const { url, expiryTime } = file.file;
+  return expiryTime ? { url, name, expires: Date.parse(expiryTime) } : { url, name };
+}

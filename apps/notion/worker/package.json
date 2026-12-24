@@ -1,0 +1,30 @@
+{
+  "name": "turner-notion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The library as a Notion custom block. A separate npm project: its dependencies stay out of the workspace.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "build": "tsc",
+    "site": "vite build block",
+    "dev": "TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
+    "preview": "npm run site && custom-blocks-dev-shell --port 5323",
+    "typecheck": "tsc --noEmit && tsc -p block",
+    "test": "vitest run",
+    "deploy": "test ! -e .env && npm run site && ntn workers deploy --no-git"
+  },
+  "dependencies": {
+    "@notionhq/client": "5.35.2",
+    "@notionhq/workers": "0.9.15"
+  },
+  "devDependencies": {
+    "@notionhq/custom-blocks": "0.10.3",
+    "@notionhq/custom-blocks-dev-shell": "0.8.0",
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}
