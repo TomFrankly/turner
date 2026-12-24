@@ -190,3 +190,25 @@ describe('turning', () => {
     expect(events).toContain('spread 9');
   });
 });
+
+describe('two covers', () => {
+  it('shuts one of them, however quickly both are clicked', () => {
+    model.open();
+    run(3);
+    const click = (side: 'front' | 'back') => {
+      if (!model.holdCover(side, 1)) return;
+      model.releaseCover();
+      model.close(side);
+    };
+    click('back');
+    click('front');
+    model.close('front');
+    expect(model.front.target).toBe(1);
+    run(3);
+    expect(model.state).toMatchObject({ phase: 'closed', cover: 'back' });
+    model.goToSpread(20);
+    run(4);
+    expect(model.state.phase).toBe('open');
+    expect([model.front.value, model.back.value]).toEqual([1, 1]);
+  });
+});

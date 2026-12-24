@@ -116,7 +116,8 @@ export class BookModel {
   /** Shuts the book once all pages are down, by default over whichever cover is nearer. */
   close(side: CoverSide = this.target >= this.ledger.leafCount ? 'back' : 'front'): void {
     if (this.phase === 'closed') return;
-    if (this.phase === 'opening') side = this.side;
+    // With one cover on the move, that is the one to shut; the other has to stay down.
+    if (this.phase !== 'open') side = this.side;
     this.closeRequest = side;
     this.tryClose();
   }
@@ -149,7 +150,9 @@ export class BookModel {
   holdCover(side: CoverSide, value: number): boolean {
     if (this.ledger.flights.length > 0 || this.hand) return false;
     const other = side === 'front' ? this.back : this.front;
-    if (other.value < 1) return false;
+    // It may have been told to shut without having stirred yet.
+    if (other.value < 1 || other.target < 1) return false;
+    this.closeRequest = null;
     if (!this.coverOf(side).held) {
       this.side = side;
       this.setPhase(this.coverOf(side).value < 0.5 ? 'opening' : 'closing');
