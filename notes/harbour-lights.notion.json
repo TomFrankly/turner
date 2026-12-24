@@ -1,0 +1,652 @@
+{
+  "page": {
+    "properties": {
+      "Name": {
+        "type": "title",
+        "title": [
+          {
+            "type": "text",
+            "text": { "content": "Harbour Lights: Last Meeting Before the Festival" },
+            "plain_text": "Harbour Lights: Last Meeting Before the Festival"
+          }
+        ]
+      },
+      "Date": { "type": "date", "date": { "start": "2026-08-20", "end": null } },
+      "Owner": {
+        "type": "people",
+        "people": [{ "object": "user", "type": "person", "name": "Philippa Wrenfield" }]
+      },
+      "Category": { "type": "select", "select": { "name": "Meetings" } }
+    },
+    "icon": { "type": "emoji", "emoji": "🏮" },
+    "cover": null
+  },
+  "blocks": [
+    {
+      "type": "callout",
+      "callout": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Decide today: " },
+            "plain_text": "Decide today: ",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": {
+              "content": "the wet-weather plan, the order of the lantern boats, and who tells the brass band."
+            },
+            "plain_text": "the wet-weather plan, the order of the lantern boats, and who tells the brass band."
+          }
+        ],
+        "icon": { "type": "emoji", "emoji": "⚓" },
+        "color": "blue_background"
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "The essentials" },
+            "plain_text": "The essentials"
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "table": {
+        "table_width": 2,
+        "has_column_header": false,
+        "has_row_header": true,
+        "children": [
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [{ "type": "text", "text": { "content": "When" }, "plain_text": "When" }],
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Thursday 20 August, 6.30 to 7.45 p.m." },
+                    "plain_text": "Thursday 20 August, 6.30 to 7.45 p.m."
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [{ "type": "text", "text": { "content": "Where" }, "plain_text": "Where" }],
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Upstairs at the Net Loft, Skerry Quay" },
+                    "plain_text": "Upstairs at the Net Loft, Skerry Quay"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "In the chair" },
+                    "plain_text": "In the chair"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Philippa Wrenfield" },
+                    "plain_text": "Philippa Wrenfield"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [{ "type": "text", "text": { "content": "Expected" }, "plain_text": "Expected" }],
+                [
+                  {
+                    "type": "text",
+                    "text": {
+                      "content": "Bram Sallow (boats), Dilys Marchbank (food), Ambrose Quillon (lights), Constable Peake"
+                    },
+                    "plain_text": "Bram Sallow (boats), Dilys Marchbank (food), Ambrose Quillon (lights), Constable Peake"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [{ "type": "text", "text": { "content": "Apologies" }, "plain_text": "Apologies" }],
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Bettina Oake, who has marmalade" },
+                    "plain_text": "Bettina Oake, who has marmalade"
+                  }
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "paragraph",
+      "paragraph": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": {
+              "content": "The festival is on Saturday 29 August. We sold 640 tickets by Monday, against 480 at this time last year, and the quay holds 900. The forecast is for a light south-westerly, and for rain that has not made up its mind."
+            },
+            "plain_text": "The festival is on Saturday 29 August. We sold 640 tickets by Monday, against 480 at this time last year, and the quay holds 900. The forecast is for a light south-westerly, and for rain that has not made up its mind."
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "What we need to settle" },
+            "plain_text": "What we need to settle"
+          }
+        ]
+      }
+    },
+    {
+      "type": "numbered_list_item",
+      "numbered_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Rain. " },
+            "plain_text": "Rain. ",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": {
+              "content": "If the glass is falling at noon, do we move the supper into the boat shed? Dilys needs to know by two o’clock, or the pies go in the wrong oven."
+            },
+            "plain_text": "If the glass is falling at noon, do we move the supper into the boat shed? Dilys needs to know by two o’clock, or the pies go in the wrong oven."
+          }
+        ]
+      }
+    },
+    {
+      "type": "numbered_list_item",
+      "numbered_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "The lantern boats. " },
+            "plain_text": "The lantern boats. ",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": {
+              "content": "Eleven boats, one channel, and the tide turns at 9.12. Bram proposes the smallest first."
+            },
+            "plain_text": "Eleven boats, one channel, and the tide turns at 9.12. Bram proposes the smallest first."
+          }
+        ],
+        "children": [
+          {
+            "type": "bulleted_list_item",
+            "bulleted_list_item": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "text": { "content": "Oars only inside the harbour wall" },
+                  "plain_text": "Oars only inside the harbour wall"
+                }
+              ]
+            }
+          },
+          {
+            "type": "bulleted_list_item",
+            "bulleted_list_item": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "A torch in every boat, whatever anybody says about the effect"
+                  },
+                  "plain_text": "A torch in every boat, whatever anybody says about the effect"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "numbered_list_item",
+      "numbered_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "The band. " },
+            "plain_text": "The band. ",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": {
+              "content": "They have learnt a new march. It lasts for eleven minutes. Somebody must be kind and firm."
+            },
+            "plain_text": "They have learnt a new march. It lasts for eleven minutes. Somebody must be kind and firm."
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "The plan of the quay" },
+            "plain_text": "The plan of the quay"
+          }
+        ]
+      }
+    },
+    {
+      "type": "image",
+      "image": {
+        "type": "external",
+        "external": { "url": "images/skerry-quay.webp" },
+        "caption": [
+          {
+            "type": "text",
+            "text": {
+              "content": "Skerry Quay on the night. People come in by Rope Walk and leave by the steps; the slip is kept clear."
+            },
+            "plain_text": "Skerry Quay on the night. People come in by Rope Walk and leave by the steps; the slip is kept clear."
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Where things stand" },
+            "plain_text": "Where things stand"
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "table": {
+        "table_width": 4,
+        "has_column_header": true,
+        "has_row_header": false,
+        "children": [
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [{ "type": "text", "text": { "content": "Job" }, "plain_text": "Job" }],
+                [{ "type": "text", "text": { "content": "Who" }, "plain_text": "Who" }],
+                [{ "type": "text", "text": { "content": "Due" }, "plain_text": "Due" }],
+                [{ "type": "text", "text": { "content": "State" }, "plain_text": "State" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "300 paper lanterns" },
+                    "plain_text": "300 paper lanterns"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "Ambrose" }, "plain_text": "Ambrose" }],
+                [{ "type": "text", "text": { "content": "15 Aug" }, "plain_text": "15 Aug" }],
+                [{ "type": "text", "text": { "content": "Done" }, "plain_text": "Done" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Candles, slow" },
+                    "plain_text": "Candles, slow"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "Ambrose" }, "plain_text": "Ambrose" }],
+                [{ "type": "text", "text": { "content": "15 Aug" }, "plain_text": "15 Aug" }],
+                [{ "type": "text", "text": { "content": "Done" }, "plain_text": "Done" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Licence for the quay" },
+                    "plain_text": "Licence for the quay"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "Philippa" }, "plain_text": "Philippa" }],
+                [{ "type": "text", "text": { "content": "18 Aug" }, "plain_text": "18 Aug" }],
+                [{ "type": "text", "text": { "content": "Signed" }, "plain_text": "Signed" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Trestles, 24" },
+                    "plain_text": "Trestles, 24"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "Dilys" }, "plain_text": "Dilys" }],
+                [{ "type": "text", "text": { "content": "26 Aug" }, "plain_text": "26 Aug" }],
+                [{ "type": "text", "text": { "content": "16 found" }, "plain_text": "16 found" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Rope for the steps" },
+                    "plain_text": "Rope for the steps"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "Bram" }, "plain_text": "Bram" }],
+                [{ "type": "text", "text": { "content": "28 Aug" }, "plain_text": "28 Aug" }],
+                [{ "type": "text", "text": { "content": "Promised" }, "plain_text": "Promised" }]
+              ]
+            }
+          },
+          {
+            "type": "table_row",
+            "table_row": {
+              "cells": [
+                [
+                  {
+                    "type": "text",
+                    "text": { "content": "Talk to the band" },
+                    "plain_text": "Talk to the band"
+                  }
+                ],
+                [{ "type": "text", "text": { "content": "?" }, "plain_text": "?" }],
+                [{ "type": "text", "text": { "content": "Today" }, "plain_text": "Today" }],
+                [{ "type": "text", "text": { "content": "—" }, "plain_text": "—" }]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "The evening, hour by hour" },
+            "plain_text": "The evening, hour by hour"
+          }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "6.00" },
+            "plain_text": "6.00",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": { "content": "  Quay closed to carts; trestles out" },
+            "plain_text": "  Quay closed to carts; trestles out"
+          }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "7.00" },
+            "plain_text": "7.00",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": {
+              "content": "  Gates open at Rope Walk; band on the steps of the Customs House"
+            },
+            "plain_text": "  Gates open at Rope Walk; band on the steps of the Customs House"
+          }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "7.45" },
+            "plain_text": "7.45",
+            "annotations": { "bold": true }
+          },
+          { "type": "text", "text": { "content": "  Supper" }, "plain_text": "  Supper" }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "8.50" },
+            "plain_text": "8.50",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": { "content": "  Lamps out along the quay. " },
+            "plain_text": "  Lamps out along the quay. "
+          },
+          {
+            "type": "text",
+            "text": { "content": "All" },
+            "plain_text": "All",
+            "annotations": { "italic": true }
+          },
+          {
+            "type": "text",
+            "text": { "content": " of them, this year" },
+            "plain_text": " of them, this year"
+          }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "9.12" },
+            "plain_text": "9.12",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": { "content": "  High water; the boats come in" },
+            "plain_text": "  High water; the boats come in"
+          }
+        ]
+      }
+    },
+    {
+      "type": "bulleted_list_item",
+      "bulleted_list_item": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "10.30" },
+            "plain_text": "10.30",
+            "annotations": { "bold": true }
+          },
+          {
+            "type": "text",
+            "text": { "content": "  Carriages, brooms" },
+            "plain_text": "  Carriages, brooms"
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "From last year’s post-mortem" },
+            "plain_text": "From last year’s post-mortem"
+          }
+        ]
+      }
+    },
+    {
+      "type": "quote",
+      "quote": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": {
+              "content": "The lanterns were beautiful, and there were not enough of them. The speeches were not beautiful, and there were."
+            },
+            "plain_text": "The lanterns were beautiful, and there were not enough of them. The speeches were not beautiful, and there were."
+          }
+        ]
+      }
+    },
+    {
+      "type": "paragraph",
+      "paragraph": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": {
+              "content": "We took that to heart. There will be 300 lanterns, up from 180, and one speech. It is Philippa’s, and she has been asked to give it from a boat that is moving away."
+            },
+            "plain_text": "We took that to heart. There will be 300 lanterns, up from 180, and one speech. It is Philippa’s, and she has been asked to give it from a boat that is moving away."
+          }
+        ]
+      }
+    },
+    {
+      "type": "heading_2",
+      "heading_2": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Before you come" },
+            "plain_text": "Before you come"
+          }
+        ]
+      }
+    },
+    {
+      "type": "to_do",
+      "to_do": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Read the wet-weather plan, which is one page" },
+            "plain_text": "Read the wet-weather plan, which is one page"
+          }
+        ],
+        "checked": false
+      }
+    },
+    {
+      "type": "to_do",
+      "to_do": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": { "content": "Bring your keys to the boat shed; we are two short" },
+            "plain_text": "Bring your keys to the boat shed; we are two short"
+          }
+        ],
+        "checked": false
+      }
+    },
+    {
+      "type": "to_do",
+      "to_do": {
+        "rich_text": [
+          {
+            "type": "text",
+            "text": {
+              "content": "Do not mention the march to Mr Tull until we have agreed what to say"
+            },
+            "plain_text": "Do not mention the march to Mr Tull until we have agreed what to say"
+          }
+        ],
+        "checked": true
+      }
+    }
+  ]
+}

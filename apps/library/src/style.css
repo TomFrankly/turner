@@ -10,3 +10,33 @@ body {
 main {
   height: 100%;
 }
+
+.collections {
+  position: absolute;
+  inset: max(0.7rem, env(safe-area-inset-top)) 0 auto;
+  display: flex;
+  justify-content: center;
+  gap: 1.6rem;
+  pointer-events: none;
+  text-shadow: 0 1px 8px rgb(0 0 0 / 80%);
+  transition: opacity 350ms ease;
+}
+.collections button {
+  padding: 0.4rem 0.2rem;
+  border-bottom: 1px solid transparent;
+  color: rgb(241 228 204 / 70%);
+  pointer-events: auto;
+}
+.collections button:hover {
+  color: #f1e4cc;
+}
+.collections button[aria-pressed='true'] {
+  border-color: #dcb77c;
+  color: #f1e4cc;
+}
+.collections[inert] {
+  opacity: 0;
+}
+.collections[inert] button {
+  pointer-events: none;
+}

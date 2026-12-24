@@ -9,7 +9,7 @@ import { leadingTitle, makeSections, sameTitle } from './sections.ts';
 
 export { isOwnContent } from './convert.ts';
 export { estimateLength, type LengthEstimate } from './length.ts';
-export { markdownToBlocks, type MarkdownOptions } from './markdown.ts';
+export { markdownToBlocks, readFrontMatter, type MarkdownOptions } from './markdown.ts';
 export { propertyText, readPage, type PageDetails, type PropertyNames } from './properties.ts';
 export { texToText } from './tex.ts';
 export type { DropListener, DropReason, ImageSource, Labels, NoteOptions } from './options.ts';

@@ -1,9 +1,10 @@
 import '@turner/experience/style.css';
 import './style.css';
 import { LibraryExperience, manifestArtwork } from '@turner/experience';
-import { jsonSource } from '@turner/library';
-import { loadManifest, type ReadingSession } from '@turner/reading';
-import { Address } from './address.ts';
+import type { ReadingSession } from '@turner/reading';
+import { Address, type Place } from './address.ts';
+import { Chooser } from './chooser.ts';
+import { type Collection, loadCollections } from './collections.ts';
 
 const host = document.querySelector('main')!;
 const query = new URLSearchParams(location.search);
@@ -11,35 +12,71 @@ const quality = (['low', 'medium', 'high'] as const).find((each) => each === que
 const setting = (['room', 'plain'] as const).find((each) => each === query.get('setting'));
 const way = (['full', 'light', 'auto'] as const).find((each) => each === query.get('way'));
 
+const collections = await loadCollections();
+const holderOf = (id: string | undefined): Collection | undefined =>
+  collections.find(({ books }) => books.some((book) => book.id === id));
+let shown = collections.find(({ name }) => name === query.get('shelves')) ?? collections[0]!;
+
 const library = new LibraryExperience(host, {
   title: 'The Library',
-  books: await jsonSource('books/library.json').load(),
+  books: shown.books,
   keys: window,
   way: way ?? 'light',
   ...(quality && { quality }),
   ...(setting && { setting }),
   artwork: manifestArtwork(),
-  // The other books say where their words are to be had, but that site answers no other pages.
-  canRead: (book) => book.text?.kind === 'manifest',
-  async loadText({ title, text }) {
-    const manifest = text?.kind === 'manifest' ? await loadManifest(text.url) : undefined;
-    if (!manifest) throw new Error(`The text of “${title}” could not be found.`);
-    return manifest.book;
+  canRead: (book) => holderOf(book.id)?.canRead(book) ?? false,
+  loadText: (book) => holderOf(book.id)!.textOf(book),
+  // Pictures are given relative to the text that they are in.
+  async loadImage(book, src) {
+    const text = await holderOf(book.id)!.textOf(book);
+    const response = await fetch(new URL(src, text));
+    if (!response.ok) throw new Error(`The picture ${src} could not be found.`);
+    return response.blob();
   },
 });
 
-const address = new Address((place) => {
+const chooser = new Chooser(collections, (collection) => address.show(collection.name));
+host.append(chooser.element);
+chooser.show(shown);
+
+/** Where to go when the book in hand is back in its place, if that is on other shelves. */
+let next: Place | undefined;
+
+function go(place: Place | undefined, shelves: string | undefined): void {
+  const wanted =
+    holderOf(place?.book) ?? collections.find(({ name }) => name === shelves) ?? collections[0]!;
+  if (wanted !== shown) {
+    if (library.book) {
+      next = place;
+      library.putBack();
+      return;
+    }
+    shown = wanted;
+    chooser.show(shown);
+    library.setBooks(shown.books);
+  }
   if (!place) library.putBack();
   else
     library.open(place.book, (folios) =>
       place.page === undefined ? undefined : folios.indexOf(place.page),
     );
+}
+
+const address = new Address(go);
+library.addEventListener('take', ({ book }) => {
+  chooser.hidden = true;
+  address.enter(book.id);
 });
-library.addEventListener('take', ({ book }) => address.enter(book.id));
 library.addEventListener('place', ({ book, page, session }) => {
   if (page !== null) address.move(book.id, folioOf(session, page));
 });
-library.addEventListener('return', () => address.leave());
+library.addEventListener('return', () => {
+  chooser.hidden = false;
+  if (next) address.follow();
+  else address.leave();
+  next = undefined;
+});
 
 await library.ready;
 address.follow();

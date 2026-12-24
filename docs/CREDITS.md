@@ -29,6 +29,20 @@ licence, name or additions; the _Meditations_ leaves out the edition's notes and
 
 The jacket is designed for this project around the painting.
 
+## Notes
+
+The notes in `notes/` are written for this project; the people, places and organisations in them are invented. The
+drawings `skerry-quay.webp`, `tide-curve.webp` and `tide-dial.webp` were made for it too. The other pictures, in
+`notes/images/`, are of works in the Art Institute of Chicago, reduced in size.
+
+| File                                  | Work                                                                   | Source                                                                        | Licence                  |
+| ------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------ |
+| `water-lily-pond.webp`                | Claude Monet, _Water Lily Pond_, 1900                                  | [Art Institute of Chicago, no. 87088](https://www.artic.edu/artworks/87088)   | Public domain; image CC0 |
+| `grapes-lemons-pears-and-apples.webp` | Vincent van Gogh, _Grapes, Lemons, Pears, and Apples_, 1887            | [Art Institute of Chicago, no. 64957](https://www.artic.edu/artworks/64957)   | Public domain; image CC0 |
+| `york-harbor.webp`                    | Martin Johnson Heade, _York Harbor, Coast of Maine_, 1877              | [Art Institute of Chicago, no. 152747](https://www.artic.edu/artworks/152747) | Public domain; image CC0 |
+| `the-marsh.webp`                      | Charles François Daubigny, _The Marsh_, 1871                           | [Art Institute of Chicago, no. 880](https://www.artic.edu/artworks/880)       | Public domain; image CC0 |
+| `purple-heron.webp`                   | Company School, Kolkata, _Purple Heron (Ardea purpurea)_, c. 1780–1820 | [Art Institute of Chicago, no. 142422](https://www.artic.edu/artworks/142422) | Public domain; image CC0 |
+
 ## Typefaces
 
 All under the SIL Open Font License 1.1, whose text accompanies the files.

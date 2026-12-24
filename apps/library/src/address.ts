@@ -6,14 +6,14 @@ export interface Place {
 
 /**
  * The reader's place in the address bar, as `#book=emma&page=37`, so that the browser's Back button puts a
- * book away and a link leads to a page. Some frames forbid all this, and then nothing happens.
+ * book away and a link leads to a page. The shelves are in the query, as `?shelves=notes`. Some frames forbid all this, and then nothing happens.
  */
 export class Address {
-  readonly #follow: (place: Place | undefined) => void;
+  readonly #follow: (place: Place | undefined, shelves: string | undefined) => void;
   /** Whether an entry of ours can be gone back from. */
   #entered = false;
 
-  constructor(follow: (place: Place | undefined) => void) {
+  constructor(follow: (place: Place | undefined, shelves: string | undefined) => void) {
     this.#follow = follow;
     window.addEventListener('popstate', () => {
       this.#entered = false;
@@ -26,7 +26,20 @@ export class Address {
     const values = new URLSearchParams(location.hash.slice(1));
     const book = values.get('book');
     const page = values.get('page');
-    this.#follow(book ? { book, ...(page && { page }) } : undefined);
+    const shelves = new URLSearchParams(location.search).get('shelves') ?? undefined;
+    this.#follow(book ? { book, ...(page && { page }) } : undefined, shelves);
+  }
+
+  /** Goes to other shelves. */
+  show(shelves: string): void {
+    const query = new URLSearchParams(location.search);
+    query.set('shelves', shelves);
+    try {
+      history.replaceState(null, '', `${location.pathname}?${query}`);
+      this.follow();
+    } catch {
+      this.#follow(undefined, shelves);
+    }
   }
 
   enter(book: string): void {

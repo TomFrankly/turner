@@ -4,10 +4,10 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { looksEnhanced, modernise } from './enhanced.ts';
-import { tidyUrl } from './inline.ts';
+import { isTemporary, tidyUrl } from './inline.ts';
 import type { BlockBody, NotionAnnotations, NotionBlock, NotionRichText } from './notion.ts';
 import type { DropListener } from './options.ts';
-import { languageTag } from './properties.ts';
+import { languageTag, type PageDetails } from './properties.ts';
 import { Extractor, FenceTracker, parseAttributes, STAND_IN, type Tag } from './tags.ts';
 
 export interface MarkdownOptions {
@@ -28,20 +28,36 @@ export function markdownDocument(
   markdown: string,
   options: MarkdownOptions,
 ): { blocks: NotionBlock[]; meta: Partial<BookMeta> } {
-  let source = markdown.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
-  const front = frontMatter(source);
-  source = front.rest;
+  const front = frontMatter(normal(markdown));
+  let source = front.rest;
   const dialect = options.dialect ?? 'auto';
   if (dialect === 'enhanced' || (dialect === 'auto' && looksEnhanced(source))) {
     source = modernise(source);
   }
-  return { blocks: new Reader(source, options.onDrop).read(source), meta: front.meta };
+  const { title, subtitle, author, language, date } = front.details;
+  const year = Number(date?.slice(0, 4));
+  const meta = {
+    ...(title && { title }),
+    ...(subtitle && { subtitle }),
+    ...(author && { author }),
+    ...(language && { language }),
+    ...(year > 0 && { year }),
+  };
+  return { blocks: new Reader(source, options.onDrop).read(source), meta };
 }
 
-/** The `key: value` lines between two rules at the head of a file. Anything else is left in the text. */
-function frontMatter(source: string): { meta: Partial<BookMeta>; rest: string } {
+/** What a file says about itself in the `key: value` lines between two rules at its head. */
+export function readFrontMatter(markdown: string): PageDetails {
+  return frontMatter(normal(markdown)).details;
+}
+
+const normal = (markdown: string): string =>
+  markdown.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+
+/** Anything that is not a block of such lines is left in the text. */
+function frontMatter(source: string): { details: PageDetails; rest: string } {
   const m = /^---\n((?:[\w -]+:.*\n|[ \t]+.*\n|\n|#.*\n)*?)---[ \t]*(?:\n|$)/.exec(source);
-  if (!m || m[1]!.trim() === '') return { meta: {}, rest: source };
+  if (!m || m[1]!.trim() === '') return { details: { dated: false }, rest: source };
   const values = new Map<string, string>();
   for (const line of m[1]!.split('\n')) {
     const pair = /^([\w -]+):\s*(.*?)\s*$/.exec(line);
@@ -51,18 +67,26 @@ function frontMatter(source: string): { meta: Partial<BookMeta>; rest: string } 
       pair[2]!.replace(/^(["'])(.*)\1$/, '$2').replace(/^\[(.*)\]$/, '$1'),
     );
   }
-  const [title, subtitle, date] = ['title', 'subtitle', 'date'].map((key) => values.get(key));
-  const author = values.get('author') ?? values.get('authors');
-  const language = languageTag(values.get('language') ?? values.get('lang') ?? '');
-  const year = Number(/^\d{4}(?=\D|$)/.exec(date ?? '')?.[0]);
-  const meta = {
+  const of = (...keys: string[]) => keys.map((key) => values.get(key)).find(Boolean);
+  const [title, subtitle, icon, url] = [of('title'), of('subtitle'), of('icon'), of('url')];
+  const author = of('author', 'authors');
+  const category = of('category', 'type');
+  const cover = of('cover');
+  const date = /^\d{4}(?:-\d\d(?:-\d\d)?)?(?=\D|$)/.exec(of('date') ?? '')?.[0];
+  const language = languageTag(of('language', 'lang') ?? '');
+  const details: PageDetails = {
     ...(title && { title }),
     ...(subtitle && { subtitle }),
     ...(author && { author }),
     ...(language && { language }),
-    ...(year > 0 && { year }),
+    ...(category && { category }),
+    ...(date && { date }),
+    dated: date !== undefined,
+    ...(cover && { cover: { url: cover, temporary: isTemporary(cover) } }),
+    ...(icon && { icon }),
+    ...(url && { url }),
   };
-  return { meta, rest: source.slice(m[0].length) };
+  return { details, rest: source.slice(m[0].length) };
 }
 
 type Style = { annotations: NotionAnnotations; href?: string };
