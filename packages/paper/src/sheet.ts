@@ -1,0 +1,472 @@
+import { SheetSolver, SUBSTEPS, TICK } from './solver.ts';
+import type { PaperMaterial, PaperSheetOptions, Side, SupportSurface, TurnOptions } from './types.ts';
+
+/** Book paper of 100 gsm with its grain running head to foot, as in any properly made book. */
+export const PAPER_100GSM: Readonly<PaperMaterial> = {
+  density: 0.01,
+  bendAcross: 4500,
+  bendAlong: 9000,
+  gutter: 40,
+  friction: 0.35,
+  damping: 40,
+  airDrag: 1,
+};
+
+/** Longest frame that is simulated in full; anything longer is a hitch and is cut short, seconds. */
+const MAX_FRAME = 0.05;
+/** How quickly the fingertips follow the pointer: time constant (s) and top speed (cm/s). */
+const HAND_LAG = 0.022;
+const HAND_SPEED = 420;
+/** Paper cannot be folded tighter than this by the hand alone, cm. */
+const TIGHTEST_CURL = 1.5;
+/** A sheet slower than this (cm/s) for this long (s) is at rest. */
+const REST_SPEED = 0.6;
+const REST_TIME = 0.15;
+
+/**
+ * One leaf of a bound book, dragged by a hand and falling through air onto a support.
+ *
+ * All coordinates are book-local centimetres. Memory is allocated at construction only.
+ */
+export class PaperSheet {
+  readonly width: number;
+  readonly height: number;
+  readonly columns: number;
+  readonly rows: number;
+  /** xyz triples, row-major; column 0 is the bound edge, row 0 the head. Rewritten by `step`. */
+  readonly positions: Float32Array;
+  /** Unit normals on the recto side: up while the leaf lies on the right, down on the left. */
+  readonly normals: Float32Array;
+  /** @internal */
+  readonly solver: SheetSolver;
+
+  private readonly previous: Float64Array;
+  private accumulator = 0;
+  private resting = true;
+  private quietTime = 0;
+  private stale = true;
+  private readonly restHeights = new Float64Array(12);
+
+  private held = false;
+  private holdU = 1;
+  private holdV = 0.5;
+  private readonly goal = new Float64Array(3);
+  private readonly turn = {
+    active: false,
+    time: 0,
+    duration: 1,
+    lift: 1,
+    fromAngle: 0,
+    toAngle: 0,
+    fromRadius: 0,
+    z: 0,
+  };
+
+  private heading: Side = 'right';
+  private _progress = 0;
+  private progressRate = 0;
+
+  constructor(options: PaperSheetOptions) {
+    this.width = options.width;
+    this.height = options.height;
+    this.columns = options.columns ?? 25;
+    this.rows = options.rows ?? 33;
+    this.solver = new SheetSolver(
+      this.columns,
+      this.rows,
+      options.width,
+      options.height,
+      { ...PAPER_100GSM, ...options.material },
+      options.support ?? { heightAt: () => -Infinity },
+      options.spine ?? { x: 0, y: 0 },
+      options.deskHeight ?? 0,
+      options.contactOffset ?? 0.01,
+    );
+    this.positions = new Float32Array(this.solver.count * 3);
+    this.normals = new Float32Array(this.solver.count * 3);
+    this.previous = new Float64Array(this.solver.count * 3);
+    this.reset(options.side ?? 'right');
+  }
+
+  /** True while a hand, the pointer's or that of `turnTo`, holds the sheet. */
+  get grabbed(): boolean {
+    return this.held || this.turn.active;
+  }
+
+  /** True once the sheet has settled. It stays still, at no cost, until something disturbs it. */
+  get atRest(): boolean {
+    return this.resting;
+  }
+
+  /** The stack the sheet lies on, or would fall to if let go now. */
+  get side(): Side {
+    return this.heading;
+  }
+
+  /** How far the leaf has turned: 0 lying on the right, 1 lying on the left. */
+  get progress(): number {
+    return this._progress;
+  }
+
+  /** Takes hold of the sheet at u (0 spine, 1 fore-edge) and v (0 head, 1 foot). */
+  grab(u: number, v: number): void {
+    this.turn.active = false;
+    this.takeHold(u, v);
+    this.held = true;
+  }
+
+  /**
+   * Moves the hand. Any point may be asked for; the page goes as near to it as unstretched paper
+   * can, without passing through what lies below.
+   */
+  dragTo(x: number, y: number, z: number): void {
+    if (!this.held) return;
+    this.setGoal(x, y, z);
+    this.wake();
+  }
+
+  /** Lets go. The sheet keeps its velocity, so a flick carries it over. */
+  release(): void {
+    if (!this.held) return;
+    this.held = false;
+    this.solver.letGo();
+    this.wake();
+  }
+
+  /** Turns the leaf as a reader would, lifting it by the outer corner and letting it fall. */
+  turnTo(side: Side, options: TurnOptions = {}): void {
+    if (this.heading === side && !this.held && !this.turn.active) return;
+    const v = options.v ?? 0.86;
+    this.held = false;
+    this.takeHold(0.96, v);
+    const { solver, turn } = this;
+    const rx = solver.handX - solver.spineX;
+    const ry = solver.handY - solver.spineY;
+    turn.active = true;
+    turn.time = 0;
+    turn.duration = options.duration ?? 0.55;
+    turn.lift = options.lift ?? 1;
+    turn.fromAngle = Math.atan2(ry, rx);
+    turn.toAngle = side === 'left' ? Math.PI * 0.86 : Math.PI * 0.14;
+    turn.fromRadius = Math.hypot(rx, ry);
+    turn.z = solver.handZ;
+    this.heading = side;
+  }
+
+  /** Adds momentum around the point (u, v), in g·cm/s. A page weighs about 3 g. */
+  applyImpulse(u: number, v: number, ix: number, iy: number, iz: number): void {
+    const { solver, columns, rows } = this;
+    const radius = 3;
+    let total = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let r = 0; r < rows; r++) {
+        for (let c = 1; c < columns; c++) {
+          const a = c * solver.dx - u * this.width;
+          const b = r * solver.dz - v * this.height;
+          const weight = Math.exp(-(a * a + b * b) / (radius * radius));
+          const i = r * columns + c;
+          if (pass === 0) {
+            total += weight / solver.w[i]!;
+          } else {
+            solver.vx[i] = solver.vx[i]! + (ix * weight) / total;
+            solver.vy[i] = solver.vy[i]! + (iy * weight) / total;
+            solver.vz[i] = solver.vz[i]! + (iz * weight) / total;
+          }
+        }
+      }
+    }
+    this.wake();
+  }
+
+  /** Replaces the support. A resting sheet wakes only if the ground under it has moved. */
+  setSupport(surface: SupportSurface): void {
+    this.solver.support = surface;
+  }
+
+  /** Moves the bound edge, for instance as the stacks grow and shrink. */
+  setSpine(x: number, y: number): void {
+    const { solver, columns, rows } = this;
+    if (x === solver.spineX && y === solver.spineY) return;
+    solver.spineX = x;
+    solver.spineY = y;
+    for (let r = 0; r < rows; r++) {
+      solver.x[r * columns] = x;
+      solver.y[r * columns] = y;
+    }
+    this.wake();
+  }
+
+  /** Lays the sheet flat on one side, at rest. */
+  reset(side: Side): void {
+    const { solver, columns, rows } = this;
+    const direction = side === 'right' ? 1 : -1;
+    this.held = false;
+    this.turn.active = false;
+    solver.letGo();
+    solver.vx.fill(0);
+    solver.vy.fill(0);
+    solver.vz.fill(0);
+    for (let r = 0; r < rows; r++) {
+      const z = r * solver.dz - this.height / 2;
+      let x = solver.spineX;
+      let y = solver.spineY;
+      for (let c = 0; c < columns; c++) {
+        const i = r * columns + c;
+        solver.x[i] = x;
+        solver.y[i] = y;
+        solver.z[i] = z;
+        // The lowest direction in which the next strip of paper clears the ground.
+        let low = -1.2;
+        let high = Math.PI / 2;
+        for (let k = 0; k < 24; k++) {
+          const middle = (low + high) / 2;
+          const nextX = x + direction * Math.cos(middle) * solver.dx;
+          const nextY = y + Math.sin(middle) * solver.dx;
+          if (nextY > solver.ground(nextX, z) + solver.contactOffset) high = middle;
+          else low = middle;
+        }
+        x += direction * Math.cos(high) * solver.dx;
+        y += Math.sin(high) * solver.dx;
+      }
+    }
+    this.heading = side;
+    this._progress = side === 'right' ? 0 : 1;
+    this.progressRate = 0;
+    this.accumulator = 0;
+    this.rememberTick();
+    this.fallAsleep();
+    this.stale = true;
+    this.writeOutput(1);
+  }
+
+  /** Advances by `dt` seconds of any length; internally the time step is fixed. */
+  step(dt: number): void {
+    if (this.resting && this.groundMoved()) this.wake();
+    if (this.resting) return;
+    this.accumulator += Math.min(Math.max(dt, 0), MAX_FRAME);
+    while (this.accumulator >= TICK) {
+      this.accumulator -= TICK;
+      this.beginTick();
+      for (let s = 0; s < SUBSTEPS; s++) {
+        this.solver.predict();
+        this.solver.solve();
+        this.solver.updateVelocities();
+      }
+      this.endTick();
+    }
+    this.writeOutput(this.accumulator / TICK);
+  }
+
+  /** @internal */
+  beginTick(): void {
+    this.rememberTick();
+    this.moveHand();
+    if (!this.grabbed) this.guideFall();
+    this.solver.beginTick();
+  }
+
+  /** @internal */
+  endTick(): void {
+    const before = this._progress;
+    this._progress = this.measureProgress();
+    this.progressRate += 0.3 * ((this._progress - before) / TICK - this.progressRate);
+    this.updateHeading();
+    this.stale = true;
+
+    if (this.grabbed || this.maxSpeed() > REST_SPEED) this.quietTime = 0;
+    else this.quietTime += TICK;
+    if (this.quietTime > REST_TIME) this.fallAsleep();
+  }
+
+  /** @internal */
+  wake(): void {
+    this.resting = false;
+    this.quietTime = 0;
+  }
+
+  /** @internal Blends the last two ticks, so that motion is smooth at any frame rate. */
+  writeOutput(blend: number): void {
+    if (!this.stale && this.resting) return;
+    const { solver, positions, normals, previous } = this;
+    const { count, x, y, z, nx, ny, nz } = solver;
+    solver.computeNormals();
+    const t = this.resting ? 1 : blend;
+    for (let i = 0, k = 0; i < count; i++, k += 3) {
+      const ax = previous[k]!;
+      const ay = previous[k + 1]!;
+      const az = previous[k + 2]!;
+      positions[k] = ax + (x[i]! - ax) * t;
+      positions[k + 1] = ay + (y[i]! - ay) * t;
+      positions[k + 2] = az + (z[i]! - az) * t;
+      normals[k] = nx[i]!;
+      normals[k + 1] = ny[i]!;
+      normals[k + 2] = nz[i]!;
+    }
+    this.stale = false;
+  }
+
+  private rememberTick(): void {
+    const { previous, solver } = this;
+    const { count, x, y, z } = solver;
+    for (let i = 0, k = 0; i < count; i++, k += 3) {
+      previous[k] = x[i]!;
+      previous[k + 1] = y[i]!;
+      previous[k + 2] = z[i]!;
+    }
+  }
+
+  private takeHold(u: number, v: number): void {
+    this.holdU = Math.min(Math.max(u, 0.08), 1);
+    this.holdV = Math.min(Math.max(v, 0), 1);
+    const { solver, goal } = this;
+    solver.hold(this.holdU, this.holdV);
+    goal[0] = solver.handX;
+    goal[1] = solver.handY;
+    goal[2] = solver.handZ;
+    this.wake();
+  }
+
+  private setGoal(x: number, y: number, z: number): void {
+    const { solver, goal } = this;
+    const reach = this.holdU * this.width * 0.985;
+    const anchorZ = (this.holdV - 0.5) * this.height;
+
+    // Paper dragged back over itself rises in a loop instead of creasing.
+    const slack = Math.max(0, reach - Math.hypot(x - solver.spineX, z - anchorZ));
+    const loop = Math.min(slack / (Math.PI * TIGHTEST_CURL), 1);
+    const floor = solver.ground(x, z) + solver.contactOffset;
+    const raised = floor + 2 * TIGHTEST_CURL * loop * (2 - loop);
+    if (!(y > raised)) y = raised;
+
+    let dx = x - solver.spineX;
+    let dy = y - solver.spineY;
+    let dz = z - anchorZ;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance > 1e-6) {
+      dx /= distance;
+      dy /= distance;
+      dz /= distance;
+      // The bound edge is a whole line of anchors. A hold that slides along z is limited by the far
+      // end of the spine, at distance `far` from the anchor: |t·d|² + 2·t·|dz|·far ≤ reach².
+      const far = this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1);
+      const b = Math.abs(dz) * far;
+      const limit = Math.sqrt(b * b + reach * reach) - b;
+      const t = Math.min(distance, limit);
+      goal[0] = solver.spineX + dx * t;
+      goal[1] = solver.spineY + dy * t;
+      goal[2] = anchorZ + dz * t;
+    }
+  }
+
+  private moveHand(): void {
+    const { solver, goal, turn } = this;
+    if (turn.active) {
+      turn.time += TICK;
+      const s = Math.min(turn.time / turn.duration, 1);
+      // Accelerates out of rest and is still moving when it lets go.
+      const eased = s * s * (2.2 - 1.2 * s);
+      const angle = turn.fromAngle + (turn.toAngle - turn.fromAngle) * eased;
+      const radius = turn.fromRadius * (1 - 0.16 * Math.sin(Math.PI * eased));
+      this.setGoal(
+        solver.spineX + radius * Math.cos(angle),
+        solver.spineY + radius * Math.sin(angle) * turn.lift,
+        turn.z * (1 - 0.12 * Math.sin(Math.PI * eased)),
+      );
+      if (s === 1) {
+        turn.active = false;
+        solver.letGo();
+        return;
+      }
+    }
+    if (!this.grabbed) return;
+    const ex = goal[0]! - solver.handX;
+    const ey = goal[1]! - solver.handY;
+    const ez = goal[2]! - solver.handZ;
+    const distance = Math.hypot(ex, ey, ez);
+    if (distance < 1e-9) return;
+    const follow = Math.min(1 - Math.exp(-TICK / HAND_LAG), (HAND_SPEED * TICK) / distance);
+    solver.handX += ex * follow;
+    solver.handY += ey * follow;
+    solver.handZ += ez * follow;
+  }
+
+  /** A slight push about the spine, so that a page let go upright does not dither. */
+  private guideFall(): void {
+    const { solver, columns } = this;
+    const direction = this.heading === 'left' ? 1 : -1;
+    const remaining = this.heading === 'left' ? 1 - this._progress : this._progress;
+    if (remaining < 0.08) return;
+    const push = ((direction * 260 * Math.min(remaining * 2, 1)) / this.width) * TICK;
+    for (let i = 0; i < solver.count; i++) {
+      if (i % columns === 0) continue;
+      solver.vx[i] = solver.vx[i]! - push * (solver.y[i]! - solver.spineY);
+      solver.vy[i] = solver.vy[i]! + push * (solver.x[i]! - solver.spineX);
+    }
+  }
+
+  private updateHeading(): void {
+    if (this.turn.active) return;
+    const landing = this._progress + this.progressRate * 0.12;
+    // Once let go, changing its mind takes a clear move to the other side.
+    const margin = this.held ? 0 : 0.12;
+    if (this.heading === 'right' ? landing > 0.5 + margin : landing < 0.5 - margin) {
+      this.heading = this.heading === 'right' ? 'left' : 'right';
+    }
+  }
+
+  private measureProgress(): number {
+    const { solver, columns, rows } = this;
+    let x = 0;
+    let y = 0;
+    const from = columns >> 1;
+    for (let r = 0; r < rows; r += 2) {
+      for (let c = from; c < columns; c++) {
+        x += solver.x[r * columns + c]!;
+        y += solver.y[r * columns + c]!;
+      }
+    }
+    const n = ((rows + 1) >> 1) * (columns - from);
+    const arm = 0.7 * this.width;
+    const rise = (sign: number) =>
+      Math.atan2(solver.ground(solver.spineX + sign * arm, 0) - solver.spineY, arm);
+    const start = rise(1);
+    const end = Math.PI - rise(-1);
+    let angle = Math.atan2(y / n - solver.spineY, x / n - solver.spineX);
+    if (angle < -Math.PI / 2) angle += 2 * Math.PI;
+    return Math.min(Math.max((angle - start) / (end - start), 0), 1);
+  }
+
+  private maxSpeed(): number {
+    const { vx, vy, vz, count } = this.solver;
+    let max = 0;
+    for (let i = 0; i < count; i++) {
+      const s = vx[i]! * vx[i]! + vy[i]! * vy[i]! + vz[i]! * vz[i]!;
+      if (s > max) max = s;
+    }
+    return Math.sqrt(max);
+  }
+
+  private fallAsleep(): void {
+    const { solver, restHeights } = this;
+    this.resting = true;
+    solver.vx.fill(0);
+    solver.vy.fill(0);
+    solver.vz.fill(0);
+    for (let k = 0; k < restHeights.length; k++) restHeights[k] = this.probe(k);
+  }
+
+  private groundMoved(): boolean {
+    for (let k = 0; k < this.restHeights.length; k++) {
+      if (Math.abs(this.probe(k) - this.restHeights[k]!) > 2e-3) return true;
+    }
+    return false;
+  }
+
+  private probe(k: number): number {
+    const { solver, columns, rows } = this;
+    const c = Math.round(((columns - 1) * ((k % 4) + 1)) / 4);
+    const r = Math.round(((rows - 1) * Math.floor(k / 4)) / 2);
+    const i = r * columns + c;
+    return solver.ground(solver.x[i]!, solver.z[i]!);
+  }
+}

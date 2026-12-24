@@ -1,0 +1,61 @@
+/** Which stack a leaf lies on (or is heading for), as seen by the reader. */
+export type Side = 'left' | 'right';
+
+/**
+ * What the sheet comes to rest on, normally the two page stacks and the desk around them.
+ * Book-local centimetres. The function may return different heights from one frame to the next; it is
+ * sampled continuously, so it should be cheap and free of allocations.
+ */
+export interface SupportSurface {
+  /** Height of the topmost solid thing at (x, z). */
+  heightAt(x: number, z: number): number;
+}
+
+/** Physical constants of the paper, in centimetres, grams and seconds. */
+export interface PaperMaterial {
+  /** Mass per area, g/cm². 100 gsm is 0.01. */
+  density: number;
+  /** Flexural rigidity for bending around an axis parallel to the spine, dyn·cm. 1 mN·m = 10⁴ dyn·cm. */
+  bendAcross: number;
+  /** Flexural rigidity for bending around an axis perpendicular to the spine, dyn·cm. */
+  bendAlong: number;
+  /** Rigidity of the glued hinge at the gutter, dyn·cm per radian per cm of spine. */
+  gutter: number;
+  /** Coulomb friction against the support. */
+  friction: number;
+  /** Internal damping of bending motion, 1/s. */
+  damping: number;
+  /** Multiplies the aerodynamic drag of a flat plate. */
+  airDrag: number;
+}
+
+export interface PaperSheetOptions {
+  /** Spine to fore-edge, cm. */
+  width: number;
+  /** Head to foot, cm. */
+  height: number;
+  /** Grid points from the spine to the fore-edge. Default 25. */
+  columns?: number;
+  /** Grid points from head to foot. Default 33. */
+  rows?: number;
+  /** Where the bound edge sits, book-local cm. The edge runs parallel to z, centred on z = 0. Default (0, 0). */
+  spine?: { x: number; y: number };
+  /** Stack on which the sheet starts. Default 'right'. */
+  side?: Side;
+  /** Default: a flat desk at y = 0. */
+  support?: SupportSurface;
+  /** The sheet never passes below this height, whatever the support says. Default 0. */
+  deskHeight?: number;
+  /** Gap kept between the sheet and what it lies on, cm. Default 0.01. */
+  contactOffset?: number;
+  material?: Partial<PaperMaterial>;
+}
+
+export interface TurnOptions {
+  /** Seconds during which the hand carries the page before letting it fall. Default 0.55. */
+  duration?: number;
+  /** Where the hand holds the page: 0 head, 1 foot. Default 0.86, near the lower corner. */
+  v?: number;
+  /** Height of the hand's arc relative to a comfortable one. Default 1. */
+  lift?: number;
+}
