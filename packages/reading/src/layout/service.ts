@@ -7,6 +7,7 @@ import {
   type OpenRequest,
   type Reply,
   type Request,
+  type TextPlace,
 } from './protocol.ts';
 
 export type LayoutThread = 'auto' | 'worker' | 'main';
@@ -18,6 +19,10 @@ export interface Layout {
   rasterizer(pageCount: number, aspect: number): PageRasterizer;
   /** The words on each page, for assistive technology. */
   read(pageIndices: number[]): Promise<string[]>;
+  /** Where in the text a page begins; undefined for pages that belong to no section. */
+  placeOf(pageIndex: number): Promise<TextPlace | undefined>;
+  /** The page on which a place in the text falls. */
+  pageOf(place: TextPlace): Promise<number>;
   /** Stops any work on this layout and forgets it. */
   close(): void;
 }
@@ -72,6 +77,8 @@ export class LayoutService {
           (await this.#calls).rasterize(id, pageIndex, widthPx),
       }),
       read: async (pageIndices) => (await this.#calls).read(id, pageIndices),
+      placeOf: async (pageIndex) => (await this.#calls).placeOf(id, pageIndex),
+      pageOf: async (place) => (await this.#calls).pageOf(id, place),
       close: () => {
         this.#calls.then((calls) => calls.close(id)).catch(() => {});
       },
@@ -155,6 +162,14 @@ class WorkerCalls implements LayoutCalls {
 
   read(...args: Parameters<LayoutCalls['read']>) {
     return this.#ask('read', args);
+  }
+
+  placeOf(...args: Parameters<LayoutCalls['placeOf']>) {
+    return this.#ask('placeOf', args);
+  }
+
+  pageOf(...args: Parameters<LayoutCalls['pageOf']>) {
+    return this.#ask('pageOf', args);
   }
 
   close(...args: Parameters<LayoutCalls['close']>) {

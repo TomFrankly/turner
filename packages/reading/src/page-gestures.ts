@@ -24,18 +24,22 @@ export class PageGestures {
   /** A leaf being dragged: where from, which way, and how far it got, px. */
   #drag: { pointerId: number; from: number; direction: 1 | -1; furthest: number } | undefined;
   #handingOn = false;
+  readonly #abort = new AbortController();
 
   constructor(
     private readonly canvas: HTMLElement,
     private readonly handlers: PageGestureHandlers,
   ) {
     // Capturing on the window comes before any listener on the canvas.
-    window.addEventListener('pointerdown', this.#onDown, { capture: true });
-    window.addEventListener('pointermove', this.#onMove, { capture: true });
-    window.addEventListener('pointerup', this.#onUp, { capture: true });
-    window.addEventListener('pointercancel', () => (this.#press = this.#drag = undefined), {
-      capture: true,
-    });
+    const options = { capture: true, signal: this.#abort.signal };
+    window.addEventListener('pointerdown', this.#onDown, options);
+    window.addEventListener('pointermove', this.#onMove, options);
+    window.addEventListener('pointerup', this.#onUp, options);
+    window.addEventListener('pointercancel', () => (this.#press = this.#drag = undefined), options);
+  }
+
+  dispose(): void {
+    this.#abort.abort();
   }
 
   readonly #onDown = (event: PointerEvent): void => {
@@ -73,7 +77,7 @@ export class PageGestures {
     if (drag?.pointerId === event.pointerId) {
       this.#drag = undefined;
       const distance = (drag.from - event.clientX) * drag.direction;
-      if (distance > innerWidth * ENOUGH && distance > drag.furthest * 0.7) {
+      if (distance > this.canvas.clientWidth * ENOUGH && distance > drag.furthest * 0.7) {
         // Once the book has let go of the leaf, and if it did not go over by itself.
         setTimeout(
           () => this.handlers.turnsLeaf(drag.direction) && this.handlers.advance(drag.direction),
@@ -85,7 +89,8 @@ export class PageGestures {
     if (!press || event.pointerId !== press.pointerId) return;
     this.#press = undefined;
     event.stopImmediatePropagation();
-    this.handlers.advance(press.clientX > innerWidth / 2 ? 1 : -1);
+    const { left, width } = this.canvas.getBoundingClientRect();
+    this.handlers.advance(press.clientX > left + width / 2 ? 1 : -1);
   };
 
   #handOn(): void {

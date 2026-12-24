@@ -51,11 +51,21 @@ export class BookModel {
   /** Sheet in the reader's hand. Nothing else is launched meanwhile. */
   private hand: Flight | null = null;
 
-  constructor(leafCount: number, listener: BookModelListener, leavesTurned = 0, maxFlights = 6) {
+  constructor(
+    leafCount: number,
+    listener: BookModelListener,
+    leavesTurned = 0,
+    maxFlights = 6,
+    open = false,
+  ) {
     this.ledger = new LeafLedger(leafCount, leavesTurned);
     this.target = this.announced = this.ledger.spread;
     this.listener = listener;
     this.maxFlights = maxFlights;
+    if (open) {
+      this.front.value = this.front.target = 1;
+      this.phase = 'open';
+    }
   }
 
   get state(): BookState {

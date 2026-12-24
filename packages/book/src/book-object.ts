@@ -54,6 +54,8 @@ export interface BookObjectOptions {
   cover: JacketArt;
   /** Page at which the closed book will open. Default 0. */
   initialPage?: number;
+  /** Lies open at that page from the start. */
+  initiallyOpen?: boolean;
   /** Paper colour until the first page is drawn; afterwards the page's own ground is used. */
   paperColor?: string;
   /** Most sheets in the air at once. Default 6. */
@@ -143,6 +145,7 @@ export class BookObject extends Group<BookEventMap> {
       },
       start,
       this.maxSheets,
+      options.initiallyOpen,
     );
     this.weight = start;
 
@@ -213,6 +216,10 @@ export class BookObject extends Group<BookEventMap> {
     this.pose = solvePose(d, start, 0, 1);
     this.applyPose();
     this.closedBounds = new Box3().setFromObject(this.binding, true);
+    if (options.initiallyOpen) {
+      solvePose(d, start, 1, 1, this.pose, this.cradle);
+      this.applyPose();
+    }
     this.updateWishes();
     this.bindTextures();
   }
@@ -327,6 +334,15 @@ export class BookObject extends Group<BookEventMap> {
     else leaf.sheet.release();
     leaf.lastSide = leaf.sheet.side;
     this.model.releaseLeaf(leaf.sheet.side);
+  }
+
+  /** The pages now in view can be read. Until then they are blank, or too coarse for small type. */
+  get legible(): boolean {
+    const { spread, leftPage, rightPage } = this.state;
+    return (
+      spread === this.model.ledger.spread &&
+      [leftPage, rightPage].every((page) => page === null || this.textures.isFine(page))
+    );
   }
 
   /** Page textures wanted for this spread have all arrived. */

@@ -1,0 +1,677 @@
+import {
+  BookInteraction,
+  BookObject,
+  type BookMotion,
+  type BookPhase,
+  type JacketArt,
+  type PageTexturesOptions,
+} from '@turner/book';
+import type { BookDimensions, TocEntry } from '@turner/core';
+import type { BookExtent, CameraPose, PageSide, StudyView } from '@turner/scene/rig';
+import type { StyleOverrides } from '@turner/typeset';
+import { EventDispatcher, Matrix4, Quaternion, Vector3, type Vector3Like } from 'three';
+import { AirStage } from './air/AirStage.ts';
+import { bookDimensions, closedThickness } from './dimensions.ts';
+import { Flight } from './flight.ts';
+import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
+import type { TextPlace } from './layout/protocol.ts';
+import { LayoutService, type Layout } from './layout/service.ts';
+import { memory } from './memory.ts';
+import { PageGestures } from './page-gestures.ts';
+import {
+  copyPose,
+  newPose,
+  placeClosed,
+  poseOf,
+  transformPose,
+  type ClosedBookPose,
+} from './pose.ts';
+import type { ReadingText } from './source.ts';
+import { DeskStage, type ReadingHost, type ReadingStage } from './stage.ts';
+
+/** Frames narrower than this, width over height, show one page at a time. */
+const SINGLE_PAGE_BELOW = 0.8;
+/** A cover this near to shut no longer keeps the book from being carried off. */
+const NEARLY_SHUT = 0.04;
+
+export interface ReadingOptions {
+  text: ReadingText;
+  cover: JacketArt;
+  host: ReadingHost;
+  /** On a desk in the host's scene, or in the air before its camera. */
+  stage: 'desk' | 'air';
+  /** Shared between sessions that follow each other; by default each has its own. */
+  layouts?: LayoutService;
+  /** Resolution and number of page pictures. */
+  textures?: Partial<PageTexturesOptions>;
+  /**
+   * A page to open at, once the printed numbers are known, as from a link. Without one the closed book
+   * keeps the reader's last place for when it is opened.
+   */
+  startAt?: (folios: Folios) => number | undefined;
+}
+
+export interface ReadingEvents {
+  /** The text has been set: pages can be counted, found and named. Again after every change of style. */
+  layout: { summary: LayoutSummary; folios: Folios };
+  phase: { phase: BookPhase };
+  /** Another page is being read; null when the book has been shut. */
+  place: { page: number | null };
+  /** `motion` is reused between events; copy what you keep. */
+  motion: { motion: BookMotion };
+  /** The pointer has taken hold of the book, or let go. */
+  hold: { active: boolean };
+  /** A book put down on a desk has touched it, at this place in the world. */
+  landed: { position: Vector3Like };
+}
+
+interface Volume {
+  book: BookObject;
+  layout: Layout;
+  pageCount: number;
+}
+
+interface Journey {
+  flight: Flight;
+  /** As given, in the host's world. */
+  away: ClosedBookPose;
+  finished(completed: boolean): void;
+}
+
+/**
+ * One book being read: laid out, bound, on its stage and in the reader's hands. The host keeps the page,
+ * the canvas and the clock: it calls `step`, draws its own scene, and then calls `render`.
+ */
+export class ReadingSession extends EventDispatcher<ReadingEvents> {
+  readonly stage: ReadingStage;
+  readonly text: ReadingText;
+
+  readonly #options: ReadingOptions;
+  readonly #layouts: LayoutService;
+  readonly #ownsLayouts: boolean;
+  readonly #gestures: PageGestures;
+  readonly #stillness = matchMedia('(prefers-reduced-motion: reduce)');
+  #volume: Volume;
+  #interaction: BookInteraction;
+  #style: StyleOverrides | undefined;
+  #summary: LayoutSummary | undefined;
+  #folios = new Folios([]);
+  #phase: BookPhase = 'closed';
+  /** The view chosen by hand; otherwise it follows from the shape of the frame. */
+  #chosenView: 'reading' | 'close' | undefined;
+  /** Page being read when only one fits. */
+  #side: PageSide = 'right';
+  #lastSpread = 0;
+  #journey: Journey | undefined;
+  /** Closing before it is carried off. */
+  #departure: (() => void) | undefined;
+  /** What to do with a book that is still on its way. */
+  #onArrival: (() => void) | undefined;
+  /** Another setting of the text, bound and waiting for its pages to be drawn. */
+  #proof: { volume: Volume; summary: LayoutSummary; page: number } | undefined;
+  #restyling = 0;
+  #disposed = false;
+  readonly #matrix = new Matrix4();
+  readonly #away = newPose();
+  readonly #rest = newPose();
+  readonly #pose = newPose();
+
+  constructor(options: ReadingOptions) {
+    super();
+    this.#options = options;
+    const { host, text } = options;
+    this.text = text;
+    this.#style = text.style;
+    this.stage = options.stage === 'air' ? new AirStage(host) : new DeskStage(host);
+    this.#ownsLayouts = !options.layouts;
+    this.#layouts = options.layouts ?? new LayoutService();
+    this.#gestures = new PageGestures(host.element, {
+      claims: (y) => this.singlePage && this.book.state.phase === 'open' && this.#isOverBook(y),
+      turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
+      advance: (direction) => this.advance(direction),
+    });
+
+    const layout = this.#openLayout();
+    const pageCount = bookDimensions(text).leafCount * 2;
+    const page = memory.recallPlace(text.id, pageCount) ?? 0;
+    [this.#volume, this.#interaction] = this.#put(this.#bind(layout, pageCount, page), page);
+  }
+
+  get book(): BookObject {
+    return this.#volume.book;
+  }
+
+  /** Resolves once the text has been set; rejects if it cannot be. */
+  get ready(): Promise<LayoutSummary> {
+    return this.#volume.layout.ready;
+  }
+
+  get summary(): LayoutSummary | undefined {
+    return this.#summary;
+  }
+
+  get folios(): Folios {
+    return this.#folios;
+  }
+
+  get contents(): readonly TocEntry[] {
+    return this.#summary?.toc ?? [];
+  }
+
+  /** The contents entry that the open page falls under. */
+  get section(): TocEntry | undefined {
+    return sectionAt(this.contents, this.page);
+  }
+
+  get pageCount(): number {
+    return this.#volume.pageCount;
+  }
+
+  /** The page that a place in the book is remembered and cited by. */
+  get page(): number {
+    const { spread } = this.book.state;
+    const page = this.singlePage && this.#side === 'left' ? 2 * spread - 1 : 2 * spread;
+    return Math.max(0, Math.min(page, this.pageCount - 1));
+  }
+
+  /** Whether the frame has room for one page only. */
+  get singlePage(): boolean {
+    return this.#view === 'close' && this.#aspect < SINGLE_PAGE_BELOW;
+  }
+
+  /** The pointer has hold of a page or a cover. */
+  get active(): boolean {
+    return this.#interaction.active;
+  }
+
+  /** On its way to the stage or away from it. */
+  get travelling(): boolean {
+    return this.#journey !== undefined || this.#departure !== undefined;
+  }
+
+  /** Whether the host's picture can be seen. While it cannot, the host need not draw it. */
+  get needsHost(): boolean {
+    return this.stage.needsHost;
+  }
+
+  get style(): StyleOverrides | undefined {
+    return this.#style;
+  }
+
+  open(): void {
+    this.#whenHere(() => this.book.open());
+  }
+
+  close(): void {
+    this.#onArrival = undefined;
+    this.book.close();
+  }
+
+  goToPage(pageIndex: number): void {
+    this.#whenHere(() => {
+      this.book.goToPage(pageIndex);
+      this.#showSide(pageIndex % 2 === 1 ? 'left' : 'right');
+    });
+  }
+
+  /** Onward or back: to the facing page if only one is in view, otherwise to the next leaf. */
+  advance(direction: 1 | -1): void {
+    this.#whenHere(() => {
+      const { phase, leftPage, rightPage } = this.book.state;
+      const facing: PageSide = direction > 0 ? 'right' : 'left';
+      const page = facing === 'right' ? rightPage : leftPage;
+      if (this.singlePage && phase === 'open' && this.#side !== facing && page !== null) {
+        this.#showSide(facing);
+        this.#announcePlace();
+      } else if (direction > 0) this.book.next();
+      else this.book.previous();
+    });
+  }
+
+  /** Looks closer, or sits back again. */
+  changeView(): void {
+    if (this.#phase === 'open' || this.#phase === 'opening') {
+      this.#chosenView = this.#view === 'reading' ? 'close' : 'reading';
+    }
+    // With the book shut there is nothing to read, and this puts the camera back where it began.
+    this.#lookAtBook();
+  }
+
+  /** The words on the open pages. */
+  async read(): Promise<{ page: number; text: string }[]> {
+    const { leftPage, rightPage } = this.book.state;
+    const pages = [leftPage, rightPage].filter((page) => page !== null);
+    const texts = await this.#volume.layout.read(pages);
+    return pages.map((page, i) => ({ page, text: texts[i]! }));
+  }
+
+  /**
+   * Sets the text anew in another style. The present pages can be read and turned until the new ones are
+   * drawn; then the same words are in view on the new page. Resolves when they are, or when a later call
+   * has made this one pointless.
+   */
+  async setStyle(style: StyleOverrides | undefined): Promise<void> {
+    const turn = ++this.#restyling;
+    this.#dropProof();
+    const layout = this.#layouts.open({
+      bookId: this.text.id,
+      book: this.text.book,
+      style,
+    });
+    const stale = () => this.#disposed || turn !== this.#restyling;
+    try {
+      // The first setting may itself still be in progress.
+      const summary = await layout.ready;
+      await this.ready;
+      for (;;) {
+        const page = this.page;
+        const place = await this.#volume.layout.placeOf(page);
+        const target = place ? await layout.pageOf(place) : 0;
+        if (stale()) return layout.close();
+        const { phase } = this.book.state;
+        const open = phase === 'open' || phase === 'opening';
+        const volume = this.#bind(layout, summary.pageCount, target, style, open);
+        // Drawn out of sight; the renderer uploads its pages as it does those of any book.
+        volume.book.visible = false;
+        this.stage.anchor.add(volume.book);
+        this.#proof = { volume, summary, page: target };
+        await this.#until(
+          () => stale() || (volume.book.legible && this.#canSwap()) || this.#phase === 'closed',
+        );
+        if (stale()) return layout.close();
+        const nowOpen = this.#phase === 'open';
+        if (this.page === page && nowOpen === open) break;
+        // The reader has moved on in the meantime.
+        this.#proof = undefined;
+        volume.book.dispose();
+      }
+      this.#style = style;
+      this.#swap();
+    } catch (error) {
+      layout.close();
+      if (!stale()) throw error;
+    }
+  }
+
+  /**
+   * Brings the closed book from a place in the host's world to the stage. With `camera`, a desk's own
+   * camera takes over from that pose on the way. Resolves on arrival; false if it was sent back.
+   */
+  arriveFrom(
+    pose: ClosedBookPose,
+    options: { camera?: CameraPose; open?: boolean } = {},
+  ): Promise<boolean> {
+    if (options.open) this.#onArrival = () => this.book.open();
+    const arrival = this.#travel(pose, 'arrive');
+    this.stage.arrive(this.#journey!.flight.seconds, options.camera);
+    this.step(0);
+    return arrival;
+  }
+
+  /**
+   * Shuts the book and carries it to a place in the host's world, where it stays until the session is
+   * disposed of. With `camera`, a desk's camera goes to that pose meanwhile.
+   */
+  async leaveTo(pose: ClosedBookPose, options: { camera?: CameraPose } = {}): Promise<boolean> {
+    this.#onArrival = undefined;
+    this.#restyling++;
+    this.#dropProof();
+    if (this.#phase !== 'closed') {
+      this.close();
+      const shut = await new Promise<boolean>((resolve) => {
+        this.#departure = () => resolve(true);
+      });
+      if (!shut || this.#disposed) return false;
+    }
+    const departure = this.#travel(pose, 'leave');
+    this.stage.leave(this.#journey!.flight.seconds, options.camera);
+    return departure;
+  }
+
+  /** Where the closed book is now, in the host's world. */
+  pose(out: ClosedBookPose = newPose()): ClosedBookPose {
+    this.stage.fromWorld(this.#matrix).invert();
+    return transformPose(poseOf(this.book, this.#faceDown, out), this.#matrix);
+  }
+
+  /** Call after the element has changed size, and any `views` of the host's have been told. */
+  resize(): void {
+    this.stage.resize();
+    const { views } = this.stage;
+    // Another shape may call for another view; the same view keeps the reader's own zoom.
+    if (views && views.view !== 'desk' && views.view !== this.#view) this.#lookAtBook();
+  }
+
+  /**
+   * Advances the book by `dt` seconds. False if there is nothing fit to show yet, and the last picture
+   * should stay up.
+   */
+  step(dt: number): boolean {
+    let presentable = true;
+    const still = this.#stillness.matches;
+    if (still && !this.#interaction.active) presentable = this.#settle();
+    else this.book.update(dt);
+    this.#proof?.volume.book.update(dt);
+
+    if (this.#departure && this.book.openness < NEARLY_SHUT) {
+      const depart = this.#departure;
+      this.#departure = undefined;
+      depart();
+    }
+    const { flight } = this.#journey ?? {};
+    const landed = flight?.step(dt) ?? false;
+    if (still) flight?.finish();
+    this.#stepStage(dt);
+    if (this.#journey) this.#placeInFlight(this.#journey);
+    if (landed) {
+      this.dispatchEvent({
+        type: 'landed',
+        position: this.stage.anchor.getWorldPosition(new Vector3()),
+      });
+    }
+
+    this.#interaction.enabled = !this.travelling;
+    if (this.stage.views) this.stage.views.controls.enabled = !this.#interaction.active;
+    this.#checkWaiting();
+    return presentable;
+  }
+
+  /** Draws over the host's picture, when the stage is one that does. */
+  render(): void {
+    this.stage.render();
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.#journey?.finished(false);
+    this.#journey = undefined;
+    this.#checkWaiting();
+    this.#gestures.dispose();
+    this.#interaction.dispose();
+    this.#dropProof();
+    this.#volume.book.dispose();
+    this.#volume.layout.close();
+    if (this.#ownsLayouts) this.#layouts.dispose();
+    this.stage.dispose();
+  }
+
+  get #aspect(): number {
+    const { clientWidth, clientHeight } = this.#options.host.element;
+    return clientWidth / Math.max(1, clientHeight);
+  }
+
+  get #view(): 'reading' | 'close' {
+    return this.#chosenView ?? (this.#aspect < SINGLE_PAGE_BELOW ? 'close' : 'reading');
+  }
+
+  /** Shut over its last page, a book lies on its front cover. */
+  get #faceDown(): boolean {
+    return this.book.state.cover === 'back';
+  }
+
+  #openLayout(): Layout {
+    const { id, book, layout: finished } = this.text;
+    const layout = this.#layouts.open({
+      bookId: id,
+      book,
+      style: this.text.style,
+      layout: finished,
+    });
+    layout.ready.then(
+      (summary) => this.#disposed || this.#onLayout(summary),
+      () => {}, // Whoever awaits `ready` hears of it.
+    );
+    return layout;
+  }
+
+  /** The text has been set: pages can be drawn, counted and found. */
+  #onLayout(summary: LayoutSummary): void {
+    this.#adopt(summary);
+    const { layout } = this.#volume;
+    const asked = this.#options.startAt?.(this.#folios);
+    const wasOpen = this.book.state.phase !== 'closed';
+    if (this.pageCount !== summary.pageCount) {
+      const page = asked ?? memory.recallPlace(this.text.id, summary.pageCount) ?? 0;
+      this.#replace(this.#bind(layout, summary.pageCount, page), page);
+      if (wasOpen) this.open();
+    } else if (asked !== undefined && !wasOpen) {
+      // The closed book looks the same from outside wherever its marker lies.
+      this.#replace(this.#bind(layout, summary.pageCount, asked), asked);
+    }
+    if (asked !== undefined) this.goToPage(asked);
+    this.#announcePlace();
+  }
+
+  #adopt(summary: LayoutSummary): void {
+    this.#summary = summary;
+    this.#folios = new Folios(summary.folios);
+    this.dispatchEvent({ type: 'layout', summary, folios: this.#folios });
+  }
+
+  #bind(
+    layout: Layout,
+    pageCount: number,
+    initialPage: number,
+    style = this.text.style,
+    initiallyOpen = false,
+  ): Volume {
+    const dimensions = bookDimensions({ style }, pageCount);
+    const { cover, textures } = this.#options;
+    const book = new BookObject({
+      dimensions,
+      rasterizer: layout.rasterizer(pageCount, dimensions.pageHeight / dimensions.pageWidth),
+      cover,
+      initialPage,
+      initiallyOpen,
+      cradle: this.stage.cradle,
+      ...(textures ? { textures } : {}),
+    });
+    return { book, layout, pageCount };
+  }
+
+  /** Puts a book on the stage and in reach of the pointer. */
+  #put(volume: Volume, page: number): [Volume, BookInteraction] {
+    const { book } = volume;
+    this.#phase = book.state.phase;
+    this.#lastSpread = book.state.spread;
+    this.#side = page % 2 === 1 ? 'left' : 'right';
+    book.addEventListener('statechange', () => this.#onState());
+    book.addEventListener('spreadchange', () => {
+      const { spread } = book.state;
+      this.#showSide(spread > this.#lastSpread ? 'left' : 'right');
+      this.#lastSpread = spread;
+      this.#announcePlace();
+    });
+    book.addEventListener('motion', ({ motion }) => this.dispatchEvent({ type: 'motion', motion }));
+    this.stage.anchor.add(book);
+    book.visible = true;
+    this.stage.views?.setBookExtent(extentOf(book.dimensions));
+    const { element } = this.#options.host;
+    const interaction = new BookInteraction(book, this.stage.camera, element, {
+      onActiveChange: (active) => this.dispatchEvent({ type: 'hold', active }),
+    });
+    return [volume, interaction];
+  }
+
+  #replace(volume: Volume, page: number): void {
+    this.#interaction.dispose();
+    this.#volume.book.dispose();
+    if (this.#volume.layout !== volume.layout) this.#volume.layout.close();
+    [this.#volume, this.#interaction] = this.#put(volume, page);
+    if (this.#journey) this.#placeInFlight(this.#journey);
+  }
+
+  /** A moment when one book can take another's place unnoticed: everything is still. */
+  #canSwap(): boolean {
+    const { phase, settled } = this.book.state;
+    return phase === 'open' && settled && !this.#interaction.active && !this.travelling;
+  }
+
+  #swap(): void {
+    const { volume, summary, page } = this.#proof!;
+    this.#proof = undefined;
+    this.#replace(volume, page);
+    this.#adopt(summary);
+    if (this.#phase === 'open') this.#lookAtBook();
+    this.#announcePlace();
+  }
+
+  #dropProof(): void {
+    this.#proof?.volume.book.dispose();
+    this.#proof = undefined;
+    this.#checkWaiting();
+  }
+
+  #waiting: { condition: () => boolean; resolve: () => void } | undefined;
+
+  /** Resolves in the first `step` after which `condition` holds. */
+  #until(condition: () => boolean): Promise<void> {
+    return new Promise((resolve) => (this.#waiting = { condition, resolve }));
+  }
+
+  #checkWaiting(): void {
+    if (!this.#waiting?.condition()) return;
+    const { resolve } = this.#waiting;
+    this.#waiting = undefined;
+    resolve();
+  }
+
+  #whenHere(act: () => void): void {
+    if (this.#journey) this.#onArrival = act;
+    else act();
+  }
+
+  #showSide(side: PageSide): void {
+    const { leftPage, rightPage } = this.book.state;
+    this.#side = leftPage === null ? 'right' : rightPage === null ? 'left' : side;
+    this.#lookAtBook();
+  }
+
+  #lookAtBook(): void {
+    const reading = this.#phase === 'opening' || this.#phase === 'open';
+    const view: StudyView = reading ? this.#view : 'desk';
+    this.stage.views?.setView(view, { side: this.#side });
+  }
+
+  /** Whether a height in the window, px, falls on the open pages. */
+  #isOverBook(y: number): boolean {
+    const { pageHeight, leafCount, leafThickness } = this.book.dimensions;
+    const { top, height } = this.#options.host.element.getBoundingClientRect();
+    const [head, foot] = [-1, 1].map((end) => {
+      const edge = new Vector3(0, (leafCount * leafThickness) / 2, (end * pageHeight) / 2);
+      this.stage.anchor.localToWorld(edge).project(this.stage.camera);
+      return top + ((1 - edge.y) / 2) * height;
+    });
+    return y > head! && y < foot!;
+  }
+
+  /**
+   * For readers who ask for less motion: works through the animation unseen. False if it needs longer
+   * than a frame's worth of patience, in which case the last picture simply stays up.
+   */
+  #settle(): boolean {
+    const deadline = performance.now() + 80;
+    do {
+      this.book.update(1 / 60);
+      const { phase, settled } = this.book.state;
+      if (settled && (phase === 'open' || phase === 'closed')) return true;
+    } while (performance.now() < deadline);
+    return false;
+  }
+
+  #onState(): void {
+    const { phase } = this.book.state;
+    if (phase === this.#phase) return;
+    this.#phase = phase;
+    this.#lookAtBook();
+    this.dispatchEvent({ type: 'phase', phase });
+    if (phase === 'open') this.#announcePlace();
+    if (phase === 'closed') this.dispatchEvent({ type: 'place', page: null });
+  }
+
+  #announcePlace(): void {
+    const { phase } = this.book.state;
+    if (!this.#summary || phase === 'closed' || phase === 'closing') return;
+    const { page } = this;
+    memory.keepPlace(this.text.id, { pageIndex: page, pageCount: this.#summary.pageCount });
+    this.dispatchEvent({ type: 'place', page });
+  }
+
+  #travel(pose: ClosedBookPose, direction: 'arrive' | 'leave'): Promise<boolean> {
+    this.#journey?.finished(false);
+    const away = copyPose(pose, newPose());
+    const { stage } = this;
+    transformPose(copyPose(away, this.#away), stage.fromWorld(this.#matrix));
+    this.#restPose();
+    if (direction === 'leave' && this.#journey) {
+      // Sent back before it had arrived: from wherever it has got to.
+      poseOf(this.book, this.#faceDown, this.#rest);
+    }
+    const eye = stage.anchor.worldToLocal(stage.camera.getWorldPosition(new Vector3()));
+    const flight = new Flight(this.#away, copyPose(this.#rest, newPose()), {
+      direction,
+      lands: stage.solid,
+      eye,
+    });
+    return new Promise((finished) => {
+      this.#journey = { flight, away, finished };
+    });
+  }
+
+  /** Where the closed book lies when it is here. */
+  #restPose(): ClosedBookPose {
+    const { closedBounds } = this.book;
+    return poseOf({ closedBounds, ...HOME }, this.#faceDown, this.#rest);
+  }
+
+  #placeInFlight(journey: Journey): void {
+    const { flight, away } = journey;
+    const { book } = this;
+    transformPose(copyPose(away, flight.away), this.stage.fromWorld(this.#matrix));
+    if (flight.done && flight.presence === 1) {
+      // Not merely close to where it belongs: from here on it is an ordinary book.
+      book.position.set(0, 0, 0);
+      book.quaternion.identity();
+      book.scale.set(1, 1, 1);
+      this.#endJourney(journey);
+    } else {
+      placeClosed(book, flight.sample(this.#pose), this.#faceDown);
+      if (flight.done) journey.finished(true);
+    }
+    book.needsRender = true;
+  }
+
+  #endJourney(journey: Journey): void {
+    this.#journey = undefined;
+    journey.finished(true);
+    const act = this.#onArrival;
+    this.#onArrival = undefined;
+    act?.();
+  }
+
+  #stepStage(dt: number): void {
+    const { book } = this;
+    const flight = this.#journey?.flight;
+    this.stage.step(dt, {
+      presence: flight?.presence ?? 1,
+      openness: book.openness,
+      height: flight ? Math.max(0, book.position.y) : 0,
+      extent: extentOf(book.dimensions),
+    });
+  }
+}
+
+/** Standing by itself on the stage. */
+const HOME = {
+  position: new Vector3(),
+  quaternion: new Quaternion(),
+  scale: new Vector3(1, 1, 1),
+};
+
+function extentOf(dimensions: BookDimensions): BookExtent {
+  return {
+    pageWidth: dimensions.pageWidth,
+    pageHeight: dimensions.pageHeight,
+    thickness: closedThickness(dimensions),
+  };
+}

@@ -10,7 +10,7 @@ import { fingerprint, readCachedLayout, writeCachedLayout } from './cache.ts';
 import { summarize, type LayoutSummary } from './folios.ts';
 import { loadFont } from './fonts.ts';
 import { pageText } from './page-text.ts';
-import type { LayoutCalls, OpenRequest } from './protocol.ts';
+import type { LayoutCalls, OpenRequest, TextPlace } from './protocol.ts';
 import { Slicer } from './slicer.ts';
 
 /**
@@ -61,6 +61,20 @@ export class LayoutEngine implements LayoutCalls {
       const page = book.pages[index];
       return page ? pageText(page) : '';
     });
+  }
+
+  async placeOf(layout: number, pageIndex: number): Promise<TextPlace | undefined> {
+    const { book } = await this.#entry(layout).setting;
+    const sectionId = book.pages[pageIndex]?.sectionId;
+    if (!sectionId) return undefined;
+    const pages = book.pages.filter((page) => page.sectionId === sectionId);
+    return { sectionId, offset: (pageIndex - pages[0]!.index) / pages.length };
+  }
+
+  async pageOf(layout: number, { sectionId, offset }: TextPlace): Promise<number> {
+    const { book } = await this.#entry(layout).setting;
+    const pages = book.pages.filter((page) => page.sectionId === sectionId);
+    return pages[Math.floor(offset * pages.length)]?.index ?? 0;
   }
 
   async close(layout: number): Promise<void> {

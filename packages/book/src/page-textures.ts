@@ -71,6 +71,12 @@ export class PageTextures {
     return this.fine.get(keyOf(page, 'fine')) ?? this.draft.get(keyOf(page, 'draft'));
   }
 
+  /** Also true of a page that there is nothing to draw on, or that could not be drawn. */
+  isFine(page: number): boolean {
+    const key = keyOf(page, 'fine');
+    return page >= this.rasterizer.pageCount || this.fine.has(key) || this.failed.has(key);
+  }
+
   /** Replaces the wish list. Pages outside the book are ignored. */
   want(wishes: readonly { page: number; tier: Tier }[]): void {
     this.wanted = wishes

@@ -12,6 +12,13 @@ export interface OpenRequest {
   layout?: LaidOutBook | string | undefined;
 }
 
+/** A place in the text, whatever page it falls on. */
+export interface TextPlace {
+  sectionId: string;
+  /** Share of the section that comes before it. */
+  offset: number;
+}
+
 /**
  * What a layout engine does, on whichever thread. It may hold several layouts, told apart by number:
  * one being read, and one being set in another size of type.
@@ -22,6 +29,9 @@ export interface LayoutCalls {
   rasterize(layout: number, pageIndex: number, widthPx: number): Promise<PageImage>;
   /** The words on each page, for assistive technology. */
   read(layout: number, pageIndices: number[]): Promise<string[]>;
+  /** Where in the text a page begins, and the page on which that is in another layout. */
+  placeOf(layout: number, pageIndex: number): Promise<TextPlace | undefined>;
+  pageOf(layout: number, place: TextPlace): Promise<number>;
   close(layout: number): Promise<void>;
 }
 
