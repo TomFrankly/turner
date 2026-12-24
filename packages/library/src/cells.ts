@@ -11,10 +11,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 function unwrap(cell: unknown): unknown {
   let value = cell;
   for (let depth = 0; depth < 4 && isRecord(value) && typeof value.type === 'string'; depth++) {
-    if (value.restricted === true || !(value.type in value)) return undefined;
     // Files and rich text have a `type` too, but they are read as a whole.
     if (['text', 'mention', 'equation', 'file', 'external'].includes(value.type)) break;
-    value = value[value.type];
+    // The value of a `rich_text` is under `richText` in the SDK and under `rich_text` in the REST API.
+    const camel = value.type.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+    const key = camel in value ? camel : value.type;
+    if (value.restricted === true || !(key in value)) return undefined;
+    value = value[key];
   }
   return value;
 }
@@ -37,7 +40,6 @@ function plain(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'bigint') return String(value);
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
   if (!isRecord(value)) return '';
-  if (isRecord(value.type) || value.restricted === true) return '';
   // Rich text, select options, people and dates, in that order.
   for (const key of ['plainText', 'plain_text', 'text', 'content', 'name', 'start']) {
     const inner = value[key];
@@ -75,7 +77,7 @@ export function readYear(cell: unknown): number | undefined {
   if (typeof value === 'number') return plausibleYear(value);
   const text = readText(value);
   if (!text) return undefined;
-  const before = /\bb\.?\s?c\b/i.test(text) ? -1 : 1;
+  const before = /\bb\.?\s?c(?:\.?\s?e)?\b/i.test(text) ? -1 : 1;
   const century = /(\d{1,2})(?:st|nd|rd|th)\s+c(?:ent(?:ury|\.)?|\.)?/i.exec(text);
   if (century) return before * (Number(century[1]) * 100 - 50);
   const digits =

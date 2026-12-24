@@ -28,6 +28,10 @@ export type Spot = Pick<BookPlacement, 'display' | 'x' | 'y' | 'z' | 'lean' | 'r
 
 /** Clearance on each side of a book on a stand. */
 export const STAND_GAP = 1.4;
+/** The width of shelf a book takes up, without the clearance to its neighbours. */
+export const footprint = ({ display, size }: Pick<Volume, 'display' | 'size'>): number =>
+  display === 'cover' ? size.width + 2 * STAND_GAP : size.thickness;
+
 const WIDEST_STAND_GAP = 7;
 const RECLINE = 0.21;
 /** Keeps surfaces that rest on each other from coinciding. */
@@ -45,7 +49,7 @@ export function fillShelf(volumes: readonly Volume[], room: ShelfRoom): Spot[] {
   let x = left + between(`${room.key}#start`, 0.05, 0.4);
   for (const v of volumes) {
     x += v.space;
-    const across = v.display === 'cover' ? v.size.width + 2 * STAND_GAP : v.size.thickness;
+    const across = footprint(v);
     spots.push(v.display === 'cover' ? onStand(v, x + across / 2, room) : upright(v, x, room));
     x += across + v.gap;
   }
@@ -113,9 +117,7 @@ function settle(volumes: readonly Volume[], spots: Spot[], room: ShelfRoom, end:
 
 /** The left (-1) or right (1) side of an upright book or a stand. */
 function edge(volumes: readonly Volume[], spots: Spot[], i: number, side: -1 | 1): number {
-  const { size, display } = volumes[i]!;
-  const across = display === 'cover' ? size.width + 2 * STAND_GAP : size.thickness;
-  return spots[i]!.x + (side * across) / 2;
+  return spots[i]!.x + (side * footprint(volumes[i]!)) / 2;
 }
 
 /**

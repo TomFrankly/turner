@@ -16,22 +16,22 @@ export function caseLabels(
     (cases[bookcase] ??= []).push(...contents.map((volume) => volume.shelved));
 
   return cases.map((books, i) => {
-    const [first, last] = [books[0]!, books.at(-1)!];
+    const first = books[0]!;
     const before = cases[i - 1]?.at(-1);
     const after = cases[i + 1]?.[0];
 
     // Authors are their own headings: "A–F" says it, where "Austen – Forster" would only say it longer.
-    if (group === 'author') return alphabet(first, last, before, after, 'author');
+    if (group === 'author') return alphabet(books, before, after, 'author');
     const names = [...new Set(books.map((b) => (group === 'none' ? b.book.category : b.group)))];
     const listed = group === 'category' || sort === 'category' ? listNames(names) : undefined;
     if (group === 'category' && names.length === 1) {
       const spills = before?.group === first.group || after?.group === first.group;
       if (!spills) return listed;
       const beside = (book?: Shelved) => (book?.group === first.group ? book : undefined);
-      const range = rangeOf(first, last, beside(before), beside(after), sort);
+      const range = rangeOf(books, beside(before), beside(after), sort);
       return range ? `${listed} ${range}` : listed;
     }
-    return listed ?? rangeOf(first, last, before, after, sort);
+    return listed ?? rangeOf(books, before, after, sort);
   });
 }
 
@@ -42,15 +42,14 @@ function listNames(names: (string | undefined)[]): string | undefined {
 }
 
 function rangeOf(
-  first: Shelved,
-  last: Shelved,
+  books: Shelved[],
   before: Shelved | undefined,
   after: Shelved | undefined,
   sort: SortKey,
 ): string | undefined {
-  if (sort === 'title' || sort === 'author') return alphabet(first, last, before, after, sort);
+  if (sort === 'title' || sort === 'author') return alphabet(books, before, after, sort);
   if (sort !== 'year') return undefined;
-  const [from, to] = [first.book.year, last.book.year];
+  const [from, to] = [books[0]!.book.year, books.at(-1)!.book.year];
   if (from === undefined) return undefined;
   if (to === undefined) return `From ${yearName(from)}`;
   return from === to ? yearName(from) : `${yearName(from)}–${yearName(to)}`;
@@ -60,15 +59,16 @@ const yearName = (year: number): string => (year < 0 ? `${-year} BC` : String(ye
 
 /** As few letters as tell this bookcase from the next: "A–F", or "Da–De" where D fills several. */
 function alphabet(
-  first: Shelved,
-  last: Shelved,
+  books: Shelved[],
   before: Shelved | undefined,
   after: Shelved | undefined,
   by: 'title' | 'author',
 ): string | undefined {
-  const start = prefix(first.heading[by], before?.heading[by]);
-  const end = prefix(last.heading[by], after?.heading[by]);
-  if (!start || !end) return start || end || undefined;
+  // Books without the heading stand at the end, and have no say.
+  const named = books.filter((book) => book.heading[by]);
+  if (!named.length) return undefined;
+  const start = prefix(named[0]!.heading[by], before?.heading[by]);
+  const end = prefix(named.at(-1)!.heading[by], after?.heading[by]);
   return start === end ? start : `${start}–${end}`;
 }
 

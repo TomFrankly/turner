@@ -5,7 +5,7 @@ import type {
   LibraryArrangement,
   ShelfBook,
 } from '@turner/core';
-import { fillShelf, STAND_GAP, type Volume } from './fill-shelf.ts';
+import { fillShelf, footprint, STAND_GAP, type Volume } from './fill-shelf.ts';
 import { chance } from './hash.ts';
 import { caseLabels } from './labels.ts';
 import { orderBooks, type GroupKey, type Shelved, type SortKey } from './order.ts';
@@ -21,7 +21,7 @@ export interface ArrangeOptions {
   group?: GroupKey;
   /**
    * What sets one group apart from the next: a new bookcase, a new shelf, or a small gap around the larger
-   * groups. By default a category starts a new shelf, and an author gets a gap.
+   * groups. By default groups that fill shelves of their own start a new one, and smaller ones get a gap.
    */
   groupBreak?: 'bookcase' | 'shelf' | 'gap';
   /** `mixed` turns a few books on each shelf face out. A book's own `display` always wins. Default `spine`. */
@@ -74,15 +74,14 @@ const FACE_OUT_PER_SHELF = 2;
  */
 export function arrange(books: readonly ShelfBook[], options: ArrangeOptions = {}): Arrangement {
   const group = options.group ?? 'none';
-  const groupBreak = options.groupBreak ?? (group === 'author' ? 'gap' : 'shelf');
   const display = options.display ?? 'spine';
   const sort = options.sort ?? 'author';
 
   const ordered = orderBooks(books, sort, group);
   const volumes = ordered.map((shelved) => toVolume(shelved, display));
-  if (groupBreak === 'gap') spaceGroups(volumes);
-
   const spec = fitSpec(options.spec, volumes);
+  const groupBreak = options.groupBreak ?? usualBreak(volumes, spec.shelfWidth);
+  if (groupBreak === 'gap') spaceGroups(volumes);
   const rows = spec.shelfHeights.length;
   const shelves = divide(volumes, spec.shelfWidth, options.density ?? 0.88, groupBreak, rows);
 
@@ -110,7 +109,9 @@ export function arrange(books: readonly ShelfBook[], options: ArrangeOptions = {
       if (shelved.group && shelved.group !== labelled) {
         labelled = shelved.group;
         const across = placement.display === 'cover' ? size.width : size.thickness;
-        shelfLabels.push({ bookcase, shelf, x: placement.x - across / 2, text: labelled });
+        // A book lying flat has its foot at the right.
+        const reach = placement.lean < -1 ? size.height : across / 2;
+        shelfLabels.push({ bookcase, shelf, x: placement.x - reach, text: labelled });
       }
       placed.push({
         bookId: shelved.book.id,
@@ -147,6 +148,13 @@ function toVolume(shelved: Shelved, display: BookDisplay | 'mixed'): Volume {
     gap: slot < 0.05 ? 0.3 + slot * 4 : 0.02 + slot * 0.05,
     space: 0,
   };
+}
+
+/** A new shelf for each group is wasteful unless the groups come near to filling one. */
+function usualBreak(volumes: readonly Volume[], shelfWidth: number): 'shelf' | 'gap' {
+  const groups = new Set(volumes.map((v) => v.shelved.group)).size;
+  const total = volumes.reduce((sum, v) => sum + footprint(v), 0);
+  return total >= 0.75 * shelfWidth * groups ? 'shelf' : 'gap';
 }
 
 function spaceGroups(volumes: Volume[]): void {
@@ -228,7 +236,9 @@ function divide(
       const volume = volumes[i]!;
       if (groupBreak !== 'gap' && volume.shelved.group !== group) break;
       // The book that opens the next shelf is, among those in reach, the one with the lowest number.
-      if (used >= least) {
+      // Covers are so wide that the last two places on a shelf are all the choice there is.
+      const lastCovers = volume.display === 'cover' && used + 2 * footprint(volume) > most;
+      if (i > start && (used >= least || lastCovers)) {
         const lot = chance(`${volume.shelved.book.id}#break`);
         if (lot < best) {
           best = lot;
@@ -241,9 +251,7 @@ function divide(
         display: faceOut ? 'cover' : volume.display,
         space: i > start ? volume.space : 0,
       };
-      const across =
-        shown.display === 'cover' ? shown.size.width + 2 * STAND_GAP : shown.size.thickness;
-      used += shown.space + across + shown.gap;
+      used += shown.space + footprint(shown) + shown.gap;
       if (used > most && i > start) {
         full = true;
         break;

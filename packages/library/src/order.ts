@@ -1,6 +1,6 @@
 import type { ShelfBook } from '@turner/core';
 import { colorRank, deriveColor } from './color.ts';
-import { authorIdentity, authorSurname, compareText, sortTitle } from './names.ts';
+import { authorIdentity, authorSurname, compareText, givenNames, sortTitle } from './names.ts';
 import { deriveSize } from './size.ts';
 
 export type SortKey = 'title' | 'author' | 'year' | 'category' | 'color' | 'height' | 'source';
@@ -19,6 +19,7 @@ const UNFILED = 'Other';
 type Comparison = (a: Entry, b: Entry) => number;
 interface Entry extends Shelved {
   rank: number;
+  given: string;
   category: string;
   year: number;
 }
@@ -38,7 +39,7 @@ const byRank: Comparison = (a, b) => a.rank - b.rank;
 
 const ORDERS: Record<SortKey, Comparison[]> = {
   title: [byTitle, byAuthor],
-  author: [byAuthor, byText((e) => e.book.author), byYear, byTitle],
+  author: [byAuthor, byText((e) => e.given), byYear, byTitle],
   year: [byYear, byAuthor, byTitle],
   category: [byCategory, byAuthor, byYear, byTitle],
   color: [byRank, byTitle],
@@ -55,6 +56,7 @@ export function orderBooks(books: readonly ShelfBook[], sort: SortKey, group: Gr
     const entry: Entry = {
       book,
       heading: { title: sortTitle(book.title, book.language), author },
+      given: givenNames(book.author),
       category,
       year: book.year ?? Infinity,
       rank:

@@ -1,0 +1,933 @@
+{
+  "books": [
+    {
+      "id": "pride-and-prejudice",
+      "title": "Pride and Prejudice",
+      "author": "Jane Austen",
+      "year": 1813,
+      "language": "en",
+      "wordCount": 122000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1342"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1342"
+    },
+    {
+      "id": "emma",
+      "title": "Emma",
+      "author": "Jane Austen",
+      "year": 1815,
+      "language": "en",
+      "wordCount": 160000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "158"
+      },
+      "url": "https://www.gutenberg.org/ebooks/158"
+    },
+    {
+      "id": "persuasion",
+      "title": "Persuasion",
+      "author": "Jane Austen",
+      "year": 1817,
+      "language": "en",
+      "wordCount": 83000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "105"
+      },
+      "url": "https://www.gutenberg.org/ebooks/105"
+    },
+    {
+      "id": "sense-and-sensibility",
+      "title": "Sense and Sensibility",
+      "author": "Jane Austen",
+      "year": 1811,
+      "language": "en",
+      "wordCount": 119000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "161"
+      },
+      "url": "https://www.gutenberg.org/ebooks/161"
+    },
+    {
+      "id": "wuthering-heights",
+      "title": "Wuthering Heights",
+      "author": "Emily Brontë",
+      "year": 1847,
+      "language": "en",
+      "wordCount": 116000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "768"
+      },
+      "url": "https://www.gutenberg.org/ebooks/768"
+    },
+    {
+      "id": "jane-eyre",
+      "title": "Jane Eyre",
+      "author": "Charlotte Brontë",
+      "year": 1847,
+      "language": "en",
+      "wordCount": 186000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1260"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1260"
+    },
+    {
+      "id": "tale-of-two-cities",
+      "title": "A Tale of Two Cities",
+      "author": "Charles Dickens",
+      "year": 1859,
+      "language": "en",
+      "wordCount": 137000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "98"
+      },
+      "url": "https://www.gutenberg.org/ebooks/98"
+    },
+    {
+      "id": "great-expectations",
+      "title": "Great Expectations",
+      "author": "Charles Dickens",
+      "year": 1861,
+      "language": "en",
+      "wordCount": 185000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1400"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1400"
+    },
+    {
+      "id": "middlemarch",
+      "title": "Middlemarch",
+      "author": "George Eliot",
+      "year": 1871,
+      "language": "en",
+      "wordCount": 317000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "145"
+      },
+      "url": "https://www.gutenberg.org/ebooks/145"
+    },
+    {
+      "id": "vanity-fair",
+      "title": "Vanity Fair",
+      "author": "William Makepeace Thackeray",
+      "year": 1848,
+      "language": "en",
+      "wordCount": 304000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "599"
+      },
+      "url": "https://www.gutenberg.org/ebooks/599"
+    },
+    {
+      "id": "tess-of-the-durbervilles",
+      "title": "Tess of the d’Urbervilles",
+      "author": "Thomas Hardy",
+      "year": 1891,
+      "language": "en",
+      "wordCount": 151000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "110"
+      },
+      "url": "https://www.gutenberg.org/ebooks/110"
+    },
+    {
+      "id": "moby-dick",
+      "title": "Moby-Dick; or, The Whale",
+      "author": "Herman Melville",
+      "year": 1851,
+      "language": "en",
+      "wordCount": 212000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2701"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2701"
+    },
+    {
+      "id": "scarlet-letter",
+      "title": "The Scarlet Letter",
+      "author": "Nathaniel Hawthorne",
+      "year": 1850,
+      "language": "en",
+      "wordCount": 86000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "25344"
+      },
+      "url": "https://www.gutenberg.org/ebooks/25344"
+    },
+    {
+      "id": "adventures-of-huckleberry-finn",
+      "title": "Adventures of Huckleberry Finn",
+      "author": "Mark Twain",
+      "year": 1884,
+      "language": "en",
+      "wordCount": 112000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "76"
+      },
+      "url": "https://www.gutenberg.org/ebooks/76"
+    },
+    {
+      "id": "adventures-of-tom-sawyer",
+      "title": "The Adventures of Tom Sawyer",
+      "author": "Mark Twain",
+      "year": 1876,
+      "language": "en",
+      "wordCount": 71000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "74"
+      },
+      "url": "https://www.gutenberg.org/ebooks/74"
+    },
+    {
+      "id": "ethan-frome",
+      "title": "Ethan Frome",
+      "author": "Edith Wharton",
+      "year": 1911,
+      "language": "en",
+      "wordCount": 35000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "4517"
+      },
+      "url": "https://www.gutenberg.org/ebooks/4517"
+    },
+    {
+      "id": "house-of-mirth",
+      "title": "The House of Mirth",
+      "author": "Edith Wharton",
+      "year": 1905,
+      "language": "en",
+      "wordCount": 131000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "284"
+      },
+      "url": "https://www.gutenberg.org/ebooks/284"
+    },
+    {
+      "id": "age-of-innocence",
+      "title": "The Age of Innocence",
+      "author": "Edith Wharton",
+      "year": 1920,
+      "language": "en",
+      "pageCount": 362,
+      "wordCount": 101284,
+      "category": "Fiction",
+      "text": {
+        "kind": "manifest",
+        "url": "../library/age-of-innocence.json"
+      },
+      "url": "https://www.gutenberg.org/ebooks/541",
+      "size": {
+        "width": 14.86,
+        "height": 21.6
+      }
+    },
+    {
+      "id": "ambassadors",
+      "title": "The Ambassadors",
+      "author": "Henry James",
+      "year": 1903,
+      "language": "en",
+      "wordCount": 167000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "432"
+      },
+      "url": "https://www.gutenberg.org/ebooks/432"
+    },
+    {
+      "id": "room-with-a-view",
+      "title": "A Room with a View",
+      "author": "E. M. Forster",
+      "year": 1908,
+      "language": "en",
+      "wordCount": 67000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2641"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2641"
+    },
+    {
+      "id": "howards-end",
+      "title": "Howards End",
+      "author": "E. M. Forster",
+      "year": 1910,
+      "language": "en",
+      "wordCount": 110000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2891"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2891"
+    },
+    {
+      "id": "great-gatsby",
+      "title": "The Great Gatsby",
+      "author": "F. Scott Fitzgerald",
+      "year": 1925,
+      "language": "en",
+      "wordCount": 49000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "64317"
+      },
+      "url": "https://www.gutenberg.org/ebooks/64317"
+    },
+    {
+      "id": "dubliners",
+      "title": "Dubliners",
+      "author": "James Joyce",
+      "year": 1914,
+      "language": "en",
+      "wordCount": 68000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2814"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2814"
+    },
+    {
+      "id": "ulysses",
+      "title": "Ulysses",
+      "author": "James Joyce",
+      "year": 1922,
+      "language": "en",
+      "wordCount": 265000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "4300"
+      },
+      "url": "https://www.gutenberg.org/ebooks/4300"
+    },
+    {
+      "id": "mrs-dalloway",
+      "title": "Mrs. Dalloway",
+      "author": "Virginia Woolf",
+      "year": 1925,
+      "language": "en",
+      "wordCount": 64000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "71865"
+      },
+      "url": "https://www.gutenberg.org/ebooks/71865"
+    },
+    {
+      "id": "crime-and-punishment",
+      "title": "Crime and Punishment",
+      "author": "Fyodor Dostoevsky",
+      "year": 1866,
+      "language": "en",
+      "wordCount": 204000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2554"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2554"
+    },
+    {
+      "id": "war-and-peace",
+      "title": "War and Peace",
+      "author": "Leo Tolstoy",
+      "year": 1869,
+      "language": "en",
+      "wordCount": 562000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2600"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2600"
+    },
+    {
+      "id": "anna-karenina",
+      "title": "Anna Karenina",
+      "author": "Leo Tolstoy",
+      "year": 1878,
+      "language": "en",
+      "wordCount": 349000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1399"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1399"
+    },
+    {
+      "id": "madame-bovary",
+      "title": "Madame Bovary",
+      "author": "Gustave Flaubert",
+      "year": 1857,
+      "language": "en",
+      "wordCount": 116000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2413"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2413"
+    },
+    {
+      "id": "les-miserables",
+      "title": "Les Misérables",
+      "author": "Victor Hugo",
+      "year": 1862,
+      "language": "en",
+      "wordCount": 563000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "135"
+      },
+      "url": "https://www.gutenberg.org/ebooks/135"
+    },
+    {
+      "id": "don-quixote",
+      "title": "Don Quixote",
+      "author": "Miguel de Cervantes",
+      "year": 1605,
+      "language": "en",
+      "wordCount": 427000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "996"
+      },
+      "url": "https://www.gutenberg.org/ebooks/996"
+    },
+    {
+      "id": "metamorphosis",
+      "title": "The Metamorphosis",
+      "author": "Franz Kafka",
+      "year": 1915,
+      "language": "en",
+      "wordCount": 22000,
+      "category": "Fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "5200"
+      },
+      "url": "https://www.gutenberg.org/ebooks/5200"
+    },
+    {
+      "id": "frankenstein",
+      "title": "Frankenstein; or, The Modern Prometheus",
+      "author": "Mary Shelley",
+      "year": 1818,
+      "language": "en",
+      "wordCount": 75000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "84"
+      },
+      "url": "https://www.gutenberg.org/ebooks/84"
+    },
+    {
+      "id": "dracula",
+      "title": "Dracula",
+      "author": "Bram Stoker",
+      "year": 1897,
+      "language": "en",
+      "wordCount": 161000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "345"
+      },
+      "url": "https://www.gutenberg.org/ebooks/345"
+    },
+    {
+      "id": "picture-of-dorian-gray",
+      "title": "The Picture of Dorian Gray",
+      "author": "Oscar Wilde",
+      "year": 1890,
+      "language": "en",
+      "wordCount": 79000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "174"
+      },
+      "url": "https://www.gutenberg.org/ebooks/174"
+    },
+    {
+      "id": "strange-case-of-dr-jekyll-and-mr-hyde",
+      "title": "Strange Case of Dr Jekyll and Mr Hyde",
+      "author": "Robert Louis Stevenson",
+      "year": 1886,
+      "language": "en",
+      "wordCount": 26000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "43"
+      },
+      "url": "https://www.gutenberg.org/ebooks/43"
+    },
+    {
+      "id": "turn-of-the-screw",
+      "title": "The Turn of the Screw",
+      "author": "Henry James",
+      "year": 1898,
+      "language": "en",
+      "wordCount": 43000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "209"
+      },
+      "url": "https://www.gutenberg.org/ebooks/209"
+    },
+    {
+      "id": "carmilla",
+      "title": "Carmilla",
+      "author": "Joseph Sheridan Le Fanu",
+      "year": 1872,
+      "language": "en",
+      "wordCount": 28000,
+      "category": "Gothic",
+      "text": {
+        "kind": "gutenberg",
+        "id": "10007"
+      },
+      "url": "https://www.gutenberg.org/ebooks/10007"
+    },
+    {
+      "id": "count-of-monte-cristo",
+      "title": "The Count of Monte Cristo",
+      "author": "Alexandre Dumas",
+      "year": 1844,
+      "language": "en",
+      "wordCount": 464000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1184"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1184"
+    },
+    {
+      "id": "treasure-island",
+      "title": "Treasure Island",
+      "author": "Robert Louis Stevenson",
+      "year": 1883,
+      "language": "en",
+      "wordCount": 67000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "120"
+      },
+      "url": "https://www.gutenberg.org/ebooks/120"
+    },
+    {
+      "id": "life-and-adventures-of-robinson-crusoe",
+      "title": "The Life and Adventures of Robinson Crusoe",
+      "author": "Daniel Defoe",
+      "year": 1719,
+      "language": "en",
+      "wordCount": 121000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "521"
+      },
+      "url": "https://www.gutenberg.org/ebooks/521"
+    },
+    {
+      "id": "gullivers-travels",
+      "title": "Gulliver’s Travels",
+      "author": "Jonathan Swift",
+      "year": 1726,
+      "language": "en",
+      "wordCount": 104000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "829"
+      },
+      "url": "https://www.gutenberg.org/ebooks/829"
+    },
+    {
+      "id": "call-of-the-wild",
+      "title": "The Call of the Wild",
+      "author": "Jack London",
+      "year": 1903,
+      "language": "en",
+      "wordCount": 32000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "215"
+      },
+      "url": "https://www.gutenberg.org/ebooks/215"
+    },
+    {
+      "id": "around-the-world-in-eighty-days",
+      "title": "Around the World in Eighty Days",
+      "author": "Jules Verne",
+      "year": 1872,
+      "language": "en",
+      "wordCount": 63000,
+      "category": "Adventure",
+      "text": {
+        "kind": "gutenberg",
+        "id": "103"
+      },
+      "url": "https://www.gutenberg.org/ebooks/103"
+    },
+    {
+      "id": "time-machine",
+      "title": "The Time Machine",
+      "author": "H. G. Wells",
+      "year": 1895,
+      "language": "en",
+      "wordCount": 32000,
+      "category": "Science fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "35"
+      },
+      "url": "https://www.gutenberg.org/ebooks/35"
+    },
+    {
+      "id": "war-of-the-worlds",
+      "title": "The War of the Worlds",
+      "author": "H. G. Wells",
+      "year": 1898,
+      "language": "en",
+      "wordCount": 60000,
+      "category": "Science fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "36"
+      },
+      "url": "https://www.gutenberg.org/ebooks/36"
+    },
+    {
+      "id": "invisible-man",
+      "title": "The Invisible Man",
+      "author": "H. G. Wells",
+      "year": 1897,
+      "language": "en",
+      "wordCount": 49000,
+      "category": "Science fiction",
+      "text": {
+        "kind": "gutenberg",
+        "id": "5230"
+      },
+      "url": "https://www.gutenberg.org/ebooks/5230"
+    },
+    {
+      "id": "adventures-of-sherlock-holmes",
+      "title": "The Adventures of Sherlock Holmes",
+      "author": "Arthur Conan Doyle",
+      "year": 1892,
+      "language": "en",
+      "wordCount": 105000,
+      "category": "Mystery",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1661"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1661"
+    },
+    {
+      "id": "hound-of-the-baskervilles",
+      "title": "The Hound of the Baskervilles",
+      "author": "Arthur Conan Doyle",
+      "year": 1902,
+      "language": "en",
+      "wordCount": 59000,
+      "category": "Mystery",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2852"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2852"
+    },
+    {
+      "id": "innocence-of-father-brown",
+      "title": "The Innocence of Father Brown",
+      "author": "G. K. Chesterton",
+      "year": 1911,
+      "language": "en",
+      "wordCount": 79000,
+      "category": "Mystery",
+      "text": {
+        "kind": "gutenberg",
+        "id": "204"
+      },
+      "url": "https://www.gutenberg.org/ebooks/204"
+    },
+    {
+      "id": "alices-adventures-in-wonderland",
+      "title": "Alice’s Adventures in Wonderland",
+      "author": "Lewis Carroll",
+      "year": 1865,
+      "language": "en",
+      "wordCount": 26500,
+      "category": "Children",
+      "text": {
+        "kind": "gutenberg",
+        "id": "11"
+      },
+      "url": "https://www.gutenberg.org/ebooks/11"
+    },
+    {
+      "id": "little-women",
+      "title": "Little Women",
+      "author": "Louisa May Alcott",
+      "year": 1868,
+      "language": "en",
+      "wordCount": 186000,
+      "category": "Children",
+      "text": {
+        "kind": "gutenberg",
+        "id": "514"
+      },
+      "url": "https://www.gutenberg.org/ebooks/514"
+    },
+    {
+      "id": "wonderful-wizard-of-oz",
+      "title": "The Wonderful Wizard of Oz",
+      "author": "L. Frank Baum",
+      "year": 1900,
+      "language": "en",
+      "wordCount": 39000,
+      "category": "Children",
+      "text": {
+        "kind": "gutenberg",
+        "id": "55"
+      },
+      "url": "https://www.gutenberg.org/ebooks/55"
+    },
+    {
+      "id": "anne-of-green-gables",
+      "title": "Anne of Green Gables",
+      "author": "L. M. Montgomery",
+      "year": 1908,
+      "language": "en",
+      "wordCount": 103000,
+      "category": "Children",
+      "text": {
+        "kind": "gutenberg",
+        "id": "45"
+      },
+      "url": "https://www.gutenberg.org/ebooks/45"
+    },
+    {
+      "id": "secret-garden",
+      "title": "The Secret Garden",
+      "author": "Frances Hodgson Burnett",
+      "year": 1911,
+      "language": "en",
+      "wordCount": 81000,
+      "category": "Children",
+      "text": {
+        "kind": "gutenberg",
+        "id": "113"
+      },
+      "url": "https://www.gutenberg.org/ebooks/113"
+    },
+    {
+      "id": "leaves-of-grass",
+      "title": "Leaves of Grass",
+      "author": "Walt Whitman",
+      "year": 1855,
+      "language": "en",
+      "wordCount": 123000,
+      "category": "Poetry",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1322"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1322"
+    },
+    {
+      "id": "divine-comedy",
+      "title": "The Divine Comedy",
+      "author": "Dante Alighieri",
+      "year": 1321,
+      "language": "en",
+      "wordCount": 100000,
+      "category": "Poetry",
+      "text": {
+        "kind": "gutenberg",
+        "id": "8800"
+      },
+      "url": "https://www.gutenberg.org/ebooks/8800"
+    },
+    {
+      "id": "shakespeares-sonnets",
+      "title": "Shakespeare’s Sonnets",
+      "author": "William Shakespeare",
+      "year": 1609,
+      "language": "en",
+      "wordCount": 17500,
+      "category": "Poetry",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1041"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1041"
+    },
+    {
+      "id": "odyssey",
+      "title": "The Odyssey",
+      "author": "Homer",
+      "year": -700,
+      "language": "en",
+      "wordCount": 117000,
+      "category": "Poetry",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1727"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1727"
+    },
+    {
+      "id": "meditations",
+      "title": "Meditations",
+      "author": "Marcus Aurelius",
+      "year": 180,
+      "language": "en",
+      "wordCount": 47000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "2680"
+      },
+      "url": "https://www.gutenberg.org/ebooks/2680"
+    },
+    {
+      "id": "republic",
+      "title": "The Republic",
+      "author": "Plato",
+      "year": -375,
+      "language": "en",
+      "wordCount": 118000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1497"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1497"
+    },
+    {
+      "id": "prince",
+      "title": "The Prince",
+      "author": "Niccolò Machiavelli",
+      "year": 1532,
+      "language": "en",
+      "wordCount": 31000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1232"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1232"
+    },
+    {
+      "id": "beyond-good-and-evil",
+      "title": "Beyond Good and Evil",
+      "author": "Friedrich Nietzsche",
+      "year": 1886,
+      "language": "en",
+      "wordCount": 63000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "4363"
+      },
+      "url": "https://www.gutenberg.org/ebooks/4363"
+    },
+    {
+      "id": "on-liberty",
+      "title": "On Liberty",
+      "author": "John Stuart Mill",
+      "year": 1859,
+      "language": "en",
+      "wordCount": 48000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "34901"
+      },
+      "url": "https://www.gutenberg.org/ebooks/34901"
+    },
+    {
+      "id": "walden",
+      "title": "Walden",
+      "author": "Henry David Thoreau",
+      "year": 1854,
+      "language": "en",
+      "wordCount": 115000,
+      "category": "Philosophy",
+      "text": {
+        "kind": "gutenberg",
+        "id": "205"
+      },
+      "url": "https://www.gutenberg.org/ebooks/205"
+    },
+    {
+      "id": "on-the-origin-of-species",
+      "title": "On the Origin of Species",
+      "author": "Charles Darwin",
+      "year": 1859,
+      "language": "en",
+      "wordCount": 155000,
+      "category": "Science",
+      "text": {
+        "kind": "gutenberg",
+        "id": "1228"
+      },
+      "url": "https://www.gutenberg.org/ebooks/1228"
+    }
+  ]
+}

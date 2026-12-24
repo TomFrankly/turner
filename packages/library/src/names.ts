@@ -72,4 +72,13 @@ const isParticle = (word: string): boolean =>
 export const bookIdentity = (book: { title: string; author: string }): string =>
   `${fold(sortTitle(book.title))}|${fold(authorSurname(book.author))}`;
 
+/** What is left of a name without the surname: "jane" for "Jane Austen" and "Austen, Jane" alike. */
+export function givenNames(author: string): string {
+  const surname = new Set(authorIdentity(author).split(' '));
+  return fold(author)
+    .split(' ')
+    .filter((word) => !surname.has(word))
+    .join(' ');
+}
+
 export const authorIdentity = (author: string): string => fold(authorSurname(author));

@@ -10,7 +10,7 @@ export const BINDING = {
   boardThickness: 0.28,
   boardSquare: 0.32,
   /** Joint and rounded spine behind the page's inner edge, plus the jacket's fold. */
-  spine: 0.34,
+  spine: 0.57,
   /** Endpapers and jacket on both sides. */
   slack: 0.1,
 } as const;
@@ -21,7 +21,9 @@ const LEAF = 0.0125;
 const BULKY_PAGES = 480;
 const THINNEST_LEAF = 0.0045;
 
-/** Words on a square centimetre of page, margins included: 280 on a page of 14 × 21 cm. */
+/** Square centimetres in a page of 14 × 21 cm. */
+const USUAL_PAGE = 293;
+/** On such a page, margins included: 280 words in all. */
 const WORDS_PER_CM2 = 0.956;
 
 const SMALLEST = 1;
@@ -177,9 +179,13 @@ export function estimatePageCount(
   if (positive(book.pageCount)) return Math.max(1, Math.round(book.pageCount));
   const words = wordsIn(book);
   const { pageWidth, pageHeight } = pageOf(trim);
-  // Long works are set smaller: half as many words again at 400,000.
-  const tightness = 1 + 0.5 * Math.min(2, Math.max(0, (words - 120_000) / 280_000));
-  return Math.max(16, Math.ceil(words / (pageWidth * pageHeight * WORDS_PER_CM2 * tightness)));
+  const area = pageWidth * pageHeight;
+  // Small pages have smaller type and margins, and long works are set closer: half as many words again at 370,000.
+  const density =
+    WORDS_PER_CM2 *
+    Math.min(1.3, (USUAL_PAGE / area) ** 0.35) *
+    (1 + 0.5 * Math.min(2, Math.max(0, (words - 90_000) / 280_000)));
+  return Math.max(16, Math.ceil(words / (area * density)));
 }
 
 /** Leaves without boards, in centimetres. */

@@ -40,8 +40,8 @@ const CATEGORIES: { name: string; share: number; words: [number, number] }[] = [
 export function syntheticLibrary(count: number, seed = 'synthetic'): ShelfBook[] {
   return Array.from({ length: count }, (_, i) => {
     const key = `${seed}/${i}`;
-    // Squaring favours the first authors, so that a few of them have written a great deal.
-    const writer = `${seed}/author/${Math.floor(chance(`${key}#author`) ** 2 * (40 + i / 4))}`;
+    // The power favours the first authors, so that a few of them have written a great deal.
+    const writer = `${seed}/author/${Math.floor(chance(`${key}#author`) ** 1.4 * (40 + i / 4))}`;
     const pick = (list: string[], what: string, from = key) =>
       list[Math.floor(chance(`${from}#${what}`) * list.length)]!;
 
