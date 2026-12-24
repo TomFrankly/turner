@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import type { Book, LaidOutBook } from '@turner/core';
 import type { PagePainter } from './raster.ts';
+import { measureImages } from './images.ts';
 import type { WorkerReply, WorkerRequest } from './worker-client.ts';
 
 // HarfBuzz initialises with top-level await, and messages that arrive before a worker's listener
@@ -24,10 +25,10 @@ async function answer(request: WorkerRequest): Promise<[WorkerReply['result'], T
       const book: Book = request.book;
       const typesetter = await BookTypesetter.create({
         loadFont,
-        languages: [book.meta.language],
+        book,
         ...(request.style ? { style: request.style } : {}),
       });
-      return [typesetter.layout(book), []];
+      return [typesetter.layout(await measureImages(book)), []];
     }
     case 'open':
       current = request.book;
@@ -41,7 +42,9 @@ async function answer(request: WorkerRequest): Promise<[WorkerReply['result'], T
       const canvas = new OffscreenCanvas(widthPx, Math.round((widthPx * trim.height) / trim.width));
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) throw new Error('No 2D canvas context');
-      (await painter).draw(ctx, current, pageIndex, widthPx);
+      const ready = await painter;
+      await ready.prepare(current, pageIndex);
+      ready.draw(ctx, current, pageIndex, widthPx);
       const image = canvas.transferToImageBitmap();
       return [image, [image]];
     }

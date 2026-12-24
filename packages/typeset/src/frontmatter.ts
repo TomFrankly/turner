@@ -1,6 +1,6 @@
 import type { BookMeta, DisplayItem, Section } from '@turner/core';
 import type { DisplayComposer } from './compose.ts';
-import { breakTitle, rankTitle, tint } from './compose.ts';
+import { rankTitle, tint } from './compose.ts';
 import { drawOrnament } from './flow.ts';
 import { leafPair, spray } from './ornaments.ts';
 
@@ -20,9 +20,7 @@ export function halfTitle(c: DisplayComposer, meta: BookMeta): PageArt {
   const { measure } = c.metrics;
   return (x) => {
     const style = c.shaper.smallCaps(15, 0.16);
-    const lines = breakTitle(titleOf(meta), measure * 0.85, (t) => c.width(t, style)) ?? [
-      titleOf(meta),
-    ];
+    const lines = c.titleLines(titleOf(meta), style, measure * 0.85);
     return lines.flatMap((l, i) => c.line(l, style, x + measure / 2, c.row(7) + i * 22, 'center'));
   };
 }
@@ -38,7 +36,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
     // Large type is welcome, but not at the price of a line that ends in "of".
     const largest = 38;
     let size = 15;
-    let lines = [title.toUpperCase()];
+    let lines: string[] = [];
     let least = Infinity;
     for (let s = largest; s >= 15; s -= 1) {
       const type = c.shaper.capitals(s, 0.09);
@@ -53,6 +51,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
       if (cost < least) [size, lines, least] = [s, ranked.lines, cost];
     }
     const type = c.shaper.capitals(size, 0.09);
+    if (lines.length === 0) lines = c.titleLines(title.toUpperCase(), type, measure, 8);
     let y = c.row(5.2);
     lines.forEach((line, i) => {
       items.push(...c.line(line, type, mid, y, 'center'));
@@ -61,9 +60,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
 
     if (meta.subtitle) {
       const sub = c.shaper.body({ face: 'italic', size: 15 });
-      const parts = breakTitle(meta.subtitle, measure * 0.9, (t) => c.width(t, sub), 5) ?? [
-        meta.subtitle,
-      ];
+      const parts = c.titleLines(meta.subtitle, sub, measure * 0.9, 5);
       y += 0.6 * size + 20;
       parts.forEach((p, i) => {
         items.push(...c.line(p, sub, mid, y, 'center'));
@@ -72,19 +69,30 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
     }
 
     const by = c.shaper.body({ face: 'italic', size: 13 });
-    y += 46;
-    items.push(...c.line('by', by, mid, y, 'center'));
-    y += 27;
-    items.push(...c.line(meta.author, c.shaper.smallCaps(18, 0.13), mid, y, 'center'));
+    if (meta.author) {
+      const name = c.shaper.smallCaps(18, 0.13);
+      y += 46;
+      items.push(...c.line('by', by, mid, y, 'center'));
+      y += 5;
+      const fits = c.width(meta.author, name) <= measure;
+      for (const line of fits ? [meta.author] : c.titleLines(meta.author, name, measure)) {
+        items.push(...c.line(line, name, mid, (y += 22), 'center'));
+      }
+    }
 
     const foot = c.row(c.metrics.lines - 1);
-    items.push(drawOrnament(spray, mid, (y + foot) / 2 + 4, measure * 0.6, 'accent'));
+    if (foot - y > 90) {
+      items.push(drawOrnament(spray, mid, (y + foot) / 2 + 4, measure * 0.6, 'accent'));
+    }
     if (style.imprint) {
       items.push(...c.line(style.imprint, c.shaper.smallCaps(12.5, 0.2), mid, foot, 'center'));
     }
     return items;
   };
 }
+
+/** Sources whose every text is out of copyright in the United States. */
+const FREE_LIBRARIES = /gutenberg|standard ?ebooks|wikisource/i;
 
 /** Edition notice, set small at the foot of the page. Claims nothing the metadata does not say. */
 export function copyrightPage(c: DisplayComposer, meta: BookMeta): PageArt {
@@ -96,11 +104,16 @@ export function copyrightPage(c: DisplayComposer, meta: BookMeta): PageArt {
       `*${titleOf(meta)}* was first published in ${year}${publisher ? ` by ${publisher}` : ''}.`,
     );
   }
-  notes.push(
-    'The text of this work is in the public domain in the United States and may be read, copied ' +
-      'and shared without restriction. Elsewhere, please consult the law of your own country.',
-  );
-  if (source) {
+  const { rights } = meta;
+  const free = rights ? rights === 'public-domain' : FREE_LIBRARIES.test(source?.name ?? '');
+  if (typeof rights === 'object') notes.push(rights.text);
+  if (free) {
+    notes.push(
+      'The text of this work is in the public domain in the United States and may be read, copied ' +
+        'and shared without restriction. Elsewhere, please consult the law of your own country.',
+    );
+  }
+  if (source && free) {
     const id = source.id ? `, no. ${source.id}` : '';
     const where = source.url ? ` (${source.url.replace(/^https?:\/\/(www\.)?/, '')})` : '';
     notes.push(
@@ -111,8 +124,10 @@ export function copyrightPage(c: DisplayComposer, meta: BookMeta): PageArt {
   notes.push('Typeset by Turner.');
 
   return (x) => {
-    const type = c.shaper.body({ size: 9 });
-    const leading = 12.4;
+    const { headSize, fontSize } = c.shaper.style;
+    const scale = (headSize ?? fontSize) / 11.5;
+    let type = c.shaper.body({ size: 9 * scale });
+    let leading = 12.4 * scale;
     const box = { x, width: measure * 0.82 };
     const set = (from: number): { items: DisplayItem[]; next: number } => {
       const items: DisplayItem[] = [];
@@ -124,6 +139,10 @@ export function copyrightPage(c: DisplayComposer, meta: BookMeta): PageArt {
       }
       return { items, next: y - leading * 0.55 };
     };
+    while (set(0).next > c.metrics.leading * (lines - 1) && type.size > 6) {
+      type = { ...type, size: type.size * 0.94 };
+      leading *= 0.94;
+    }
     // Set once to learn the depth, then again standing on the last line of the grid.
     return set(c.row(lines - 1) + leading - set(0).next).items;
   };
@@ -138,12 +157,15 @@ export function partPage(
   return (x) => {
     const mid = x + measure / 2;
     const items: DisplayItem[] = [];
-    let y = c.row(10.5);
+    let y = c.row(Math.min(10.5, c.metrics.lines * 0.34));
     const main = label ?? title ?? '';
-    items.push(...c.line(main.toUpperCase(), c.shaper.capitals(21, 0.17), mid, y, 'center'));
+    const head = c.shaper.capitals(21, 0.17);
+    c.titleLines(main.toUpperCase(), head, measure).forEach((line, i) => {
+      items.push(...c.line(line, head, mid, i === 0 ? y : (y += 28), 'center'));
+    });
     if (label && title) {
       const type = c.shaper.body({ face: 'italic', size: 16 });
-      const lines = breakTitle(title, measure * 0.85, (t) => c.width(t, type)) ?? [title];
+      const lines = c.titleLines(title, type, measure * 0.85);
       y += 12;
       for (const l of lines) items.push(...c.line(l, type, mid, (y += 21), 'center'));
     }
@@ -196,7 +218,7 @@ export function contentsPages(c: DisplayComposer, entries: ContentsEntry[]): Pag
       };
     }
     const left = numerals > 0 ? numerals + 12 : 0;
-    const width = measure - left - 40;
+    const width = measure - left - Math.max(40, c.width('0', body) * 3.5 + 12);
     const main = e.title ?? e.label ?? '';
     const box = { x: 0, width };
     const height = Math.round(c.paragraph([{ text: main, style: body }], box, 0, 1, 'left').next);
@@ -291,8 +313,6 @@ function compactContents(
 export function colophonPage(c: DisplayComposer): PageArt {
   const { measure } = c.metrics;
   const { style } = c.shaper;
-  const type = c.shaper.body({ size: style.fontSize * 0.94 });
-  const leading = c.metrics.leading;
   const paragraphs = [
     style.family.note,
     'Pages were composed by Turner. The words are shaped by HarfBuzz and divided by the patterns ' +
@@ -309,13 +329,24 @@ export function colophonPage(c: DisplayComposer): PageArt {
       c.row(7),
       'center',
     );
-    let y = c.row(9);
-    for (const p of paragraphs) {
-      const set = c.paragraph(c.marked(p, type), box, y, leading);
-      items.push(...set.items);
-      y = set.next + leading * 0.5;
-    }
-    items.push(...tint([drawOrnament(leafPair, mid, y + 12, 46)], 'text'));
+    const foot = c.row(c.metrics.lines - 1);
+    const set = (scale: number): { items: DisplayItem[]; next: number } => {
+      const type = c.shaper.body({ size: style.fontSize * 0.94 * scale });
+      const leading = c.metrics.leading * scale;
+      const text: DisplayItem[] = [];
+      let y = c.row(9);
+      for (const p of paragraphs) {
+        const { items: lines, next } = c.paragraph(c.marked(p, type), box, y, leading);
+        text.push(...lines);
+        y = next + leading * 0.5;
+      }
+      return { items: text, next: y };
+    };
+    let scale = 1;
+    let note = set(scale);
+    while (note.next + 12 > foot && scale > 0.4) note = set((scale *= 0.94));
+    items.push(...note.items);
+    items.push(...tint([drawOrnament(leafPair, mid, note.next + 12, 46)], 'text'));
     return items;
   };
 }

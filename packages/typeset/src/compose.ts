@@ -1,4 +1,5 @@
 import type { DisplayItem, InkColor } from '@turner/core';
+import { graphemes } from './fallback.ts';
 import type { Hyphenator } from './hyphenate.ts';
 import { Paragraph } from './paragraph.ts';
 import { finish } from './steps.ts';
@@ -26,6 +27,33 @@ export class DisplayComposer {
     return this.shaper.fragment([{ text, style }]).width - style.tracking;
   }
 
+  /** Divides a title as `breakTitle` does, or wherever it must when a word is too wide for the room. */
+  titleLines(title: string, style: TextStyle, room: number, maxLines = 4): string[] {
+    const width = (text: string): number => this.width(text, style);
+    const lines = breakTitle(title, room, width, maxLines);
+    if (lines) return lines;
+    const forced: string[] = [];
+    let line = '';
+    for (const word of title.split(/(?<=\s)/)) {
+      if (line && width((line + word).trimEnd()) > room) {
+        forced.push(line.trimEnd());
+        line = '';
+      }
+      if (width(word.trimEnd()) <= room) line += word;
+      else {
+        for (const cluster of graphemes(word)) {
+          if (line && width(line + cluster) > room) {
+            forced.push(line);
+            line = '';
+          }
+          line += cluster;
+        }
+      }
+    }
+    if (line.trim()) forced.push(line.trimEnd());
+    return forced;
+  }
+
   /** One line of text whose left edge, centre or right edge is at `x`. */
   line(
     text: string | StyledRun[],
@@ -42,7 +70,7 @@ export class DisplayComposer {
     const builder = new RunBuilder(y);
     builder.add(fragment, x - offset);
     builder.text('\n');
-    return builder.runs;
+    return builder.items();
   }
 
   /** Sets a paragraph from the baseline `y` down and reports the baseline after its last line. */

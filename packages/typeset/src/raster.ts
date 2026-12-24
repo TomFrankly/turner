@@ -1,4 +1,13 @@
-import type { InkColor, LaidOutBook, PageImage, PageRasterizer } from '@turner/core';
+import type {
+  ImageItem,
+  InkColor,
+  LaidOutBook,
+  PageImage,
+  PageRasterizer,
+  SystemTextItem,
+} from '@turner/core';
+import { cssFont } from './fallback.ts';
+import { fetchImage, type ImageLoader } from './images.ts';
 import { finish, type Steps } from './steps.ts';
 import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
 
@@ -14,7 +23,11 @@ export const defaultInk: PageInk = {
   text: '#211c18',
   muted: '#6d6257',
   accent: '#7c2a20',
+  highlight: '#efdc93',
 };
+
+/** Decoded pictures kept at hand: those of a few spreads. */
+const MAX_IMAGES = 12;
 
 /** Draws laid-out pages. Outlines are converted to `Path2D` once and shared by all pages. */
 export class PagePainter {
@@ -22,8 +35,17 @@ export class PagePainter {
   readonly #glyphs = new Map<string, Map<number, Path2D | null>>();
   readonly #paths = new Map<string, Path2D>();
   readonly #ink: PageInk;
+  readonly #loadImage: ImageLoader;
+  /** By source; `null` once loading has failed. */
+  readonly #images = new Map<string, Promise<ImageBitmap | null>>();
+  readonly #decoded = new Map<string, ImageBitmap | null>();
 
-  constructor(faces: ReadonlyMap<string, Face>, ink: Partial<PageInk> = {}) {
+  constructor(
+    faces: ReadonlyMap<string, Face>,
+    ink: Partial<PageInk> = {},
+    loadImage: ImageLoader = fetchImage,
+  ) {
+    this.#loadImage = loadImage;
     this.#faces = faces;
     this.#ink = { ...defaultInk, ...ink };
   }
@@ -33,9 +55,10 @@ export class PagePainter {
     book: LaidOutBook,
     loadFont: FontLoader,
     ink?: Partial<PageInk>,
+    loadImage?: ImageLoader,
   ): Promise<PagePainter> {
     const refs = book.fonts as TypesetFontRef[];
-    return new PagePainter(await loadFaces(refs, loadFont, book.meta.language), ink);
+    return new PagePainter(await loadFaces(refs, loadFont, book.meta.language), ink, loadImage);
   }
 
   #glyph(font: string, glyph: number): Path2D | null {
@@ -49,6 +72,68 @@ export class PagePainter {
       cache.set(glyph, (path = outline ? new Path2D(outline) : null));
     }
     return path;
+  }
+
+  /**
+   * Loads and decodes the pictures on a page. Await it before drawing; a page drawn without shows a
+   * blank frame in place of each. Never rejects.
+   */
+  async prepare(book: LaidOutBook, pageIndex: number): Promise<void> {
+    const wanted = new Set<string>();
+    for (const item of book.pages[pageIndex]?.items ?? []) {
+      if (item.type === 'image') wanted.add(item.src);
+    }
+    await Promise.all(
+      Array.from(wanted, async (src) => {
+        let image = this.#images.get(src);
+        // Moving it to the end keeps it longest.
+        this.#images.delete(src);
+        image ??= this.#loadImage(src)
+          .then((data) => ('close' in data ? data : createImageBitmap(data)))
+          .catch(() => null);
+        this.#images.set(src, image);
+        this.#decoded.set(src, await image);
+      }),
+    );
+    for (const src of this.#images.keys()) {
+      if (this.#images.size <= MAX_IMAGES) break;
+      if (wanted.has(src)) continue;
+      // Not closed: another page may be in the middle of drawing it.
+      this.#images.delete(src);
+      this.#decoded.delete(src);
+    }
+  }
+
+  #picture(ctx: Context2D, item: ImageItem, k: number): void {
+    const { x, y, width, height } = item;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    const image = this.#decoded.get(item.src);
+    if (!image) {
+      ctx.strokeStyle = this.#ink.muted;
+      ctx.lineWidth = 0.5;
+      ctx.strokeRect(x + 0.25, y + 0.25, width - 0.5, height - 0.5);
+      return;
+    }
+    // Ink on paper can only darken it. The picture keeps its proportions within the box.
+    const scale = Math.min(width / image.width, height / image.height);
+    const w = image.width * scale;
+    const h = image.height * scale;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, x + (width - w) / 2, y + (height - h) / 2, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  #systemText(ctx: Context2D, item: SystemTextItem, k: number): void {
+    const text = item.text.replace(/\s+$/, '').replace(/\u00ad$/, '-');
+    // At full size rather than under a scale, so that hinting suits the pixels.
+    ctx.setTransform(1, 0, 0, 1, item.x * k, item.y * k);
+    ctx.font = cssFont(item, item.size * k);
+    ctx.textBaseline = 'alphabetic';
+    const width = ctx.measureText(text).width;
+    const room = item.width * k;
+    if (width > room * 1.01) ctx.transform(room / width, 0, 0, 1, 0, 0);
+    ctx.fillText(text, Math.max(0, (room - width) / 2), 0);
   }
 
   /** Fills the whole page, `widthPx` wide, from the origin of the context. */
@@ -68,8 +153,14 @@ export class PagePainter {
 
     for (const item of page.items) {
       yield;
+      if (item.type === 'link') continue;
+      if (item.type === 'image') {
+        this.#picture(ctx, item, k);
+        continue;
+      }
       ctx.fillStyle = this.#ink[item.color ?? 'text'];
-      if (item.type === 'rule') {
+      if (item.type === 'system-text') this.#systemText(ctx, item, k);
+      else if (item.type === 'rule') {
         ctx.setTransform(k, 0, 0, k, 0, 0);
         ctx.fillRect(item.x, item.y, item.width, item.height);
       } else if (item.type === 'path') {
@@ -96,6 +187,8 @@ export class PagePainter {
 export interface PageRasterizerOptions {
   loadFont: FontLoader;
   ink?: Partial<PageInk>;
+  /** Fetches `src` as a URL unless given. */
+  loadImage?: ImageLoader;
 }
 
 /** Works wherever there is a canvas: in a page, or in a worker through `OffscreenCanvas`. */
@@ -103,7 +196,7 @@ export async function createPageRasterizer(
   book: LaidOutBook,
   options: PageRasterizerOptions,
 ): Promise<PageRasterizer> {
-  const painter = await PagePainter.forBook(book, options.loadFont, options.ink);
+  const painter = await PagePainter.forBook(book, options.loadFont, options.ink, options.loadImage);
   const aspect = book.trim.height / book.trim.width;
   return {
     pageCount: book.pages.length,
@@ -113,6 +206,7 @@ export async function createPageRasterizer(
       // Pages are uploaded as textures and never read back.
       const ctx = canvas.getContext('2d', { alpha: false }) as Context2D | null;
       if (!ctx) throw new Error('No 2D canvas context');
+      await painter.prepare(book, pageIndex);
       painter.draw(ctx, book, pageIndex, widthPx);
       return canvas;
     },

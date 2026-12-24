@@ -28,7 +28,7 @@ export function measureLines(
   const metrics = pageMetrics(style);
   const rows = new Map<number, GlyphRun[]>();
   for (const item of page.items) {
-    if (item.type !== 'glyphs' || item.font === 'display') continue;
+    if (item.type !== 'glyphs' || item.font === 'display' || item.font === 'mono') continue;
     const row = (item.y - metrics.firstBaseline) / metrics.leading;
     // Running heads and drop folios stand off the grid.
     if (row < -0.01 || Math.abs(row - Math.round(row)) > 0.01) continue;

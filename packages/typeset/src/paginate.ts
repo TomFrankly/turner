@@ -16,12 +16,20 @@ export interface FlowBlock {
   /** Fewest lines that may stand alone at the foot and head of a page. */
   minHead: number;
   minTail: number;
-  /** The next block must begin on the same page. */
-  keepWithNext?: boolean;
+  /** The next block must begin on the same page; `firm` looks past any space between them. */
+  keepWithNext?: boolean | 'firm';
+  /** Never divided. It must fit on a page. */
+  whole?: boolean;
+  /** Cost of each line left blank by moving the block to the next page; high unless given. */
+  moveCost?: number;
   /** The space carries meaning, so it should not fall where nobody can see it. */
   visibleSpace?: boolean;
   /** Whether a line ends in a hyphen, which should not hang over a page turn. */
   endsInHyphen?(option: number, line: number): boolean;
+  /** Position in the section's text of the first character of a line. */
+  offsetAt?(option: number, line: number): number;
+  /** Drawn this far below the grid, in points, except at the head of a page. */
+  shift?: number;
   /** Draws one line; `x` is the left edge of the text block and `y` the line's baseline. */
   draw?(option: number, line: number, x: number, y: number): DisplayItem[];
 }
@@ -60,6 +68,7 @@ const DEPTH_COST: readonly (readonly [delta: number, cost: number])[] = [
 const STRANDED_LINE_COST = 4e5;
 const SHORT_PAGE_COST = 5e5;
 const KEEP_COST = 6e5;
+const FIRM_KEEP_COST = 3e6;
 const STUB_COST = 1.5e4;
 const LOST_SPACE_COST = 6e4;
 const HYPHEN_AT_TURN_COST = 1.2e4;
@@ -102,9 +111,11 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
   }
   if (states.size === 0) return yield* paginate(blocks, { ...options, firstDepth: undefined });
 
+  let firm = false;
   for (const [b, block] of blocks.entries()) {
     const next = new Map<number, State>();
-    const held = b > 0 && blocks[b - 1]!.keepWithNext === true;
+    const held = firm ? FIRM_KEEP_COST : b > 0 && blocks[b - 1]!.keepWithNext ? KEEP_COST : 0;
+    if (block.kind !== 'space') firm = block.keepWithNext === 'firm';
 
     for (const origin of states.values()) {
       yield;
@@ -130,22 +141,26 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
         ): void => {
           const rest = total - placed;
           const room = depth - used;
-          if (rest <= room) {
-            done({ used: used + rest, verso, depth, cost, cuts });
+          if (rest <= room || (block.whole && used === 0)) {
+            done({ used: Math.min(depth, used + rest), verso, depth, cost, cuts });
             // Moving on early is only worth weighing before the block has begun.
             if (placed > 0 || used === 0) return;
           }
           const tried = new Set<number>();
-          for (const fit of placed === 0
-            ? [room, room - 1, room - 2, 0]
-            : [room, room - 1, room - 2]) {
+          const fits = block.whole
+            ? [0]
+            : placed === 0
+              ? [room, room - 1, room - 2, 0]
+              : [room, room - 1, room - 2];
+          for (const fit of fits) {
             if (fit < 0 || fit >= rest || tried.has(fit)) continue;
             if (fit === 0 && (used === 0 || placed > 0)) continue;
             tried.add(fit);
-            let penalty = (room - fit) * SHORT_PAGE_COST;
+            const blank = fit === 0 ? (block.moveCost ?? SHORT_PAGE_COST) : SHORT_PAGE_COST;
+            let penalty = (room - fit) * blank;
             const after = placed + fit;
             if (after === 0) {
-              if (held) penalty += KEEP_COST;
+              penalty += held;
             } else {
               if (placed === 0 && fit < block.minHead) penalty += STRANDED_LINE_COST;
               if (rest - fit < block.minTail) penalty += STRANDED_LINE_COST;

@@ -8,11 +8,13 @@ export interface FaceSpec {
   alternates?: Readonly<Record<number, number>>;
 }
 
-export type FaceName = 'roman' | 'italic' | 'bold' | 'boldItalic' | 'display';
+export type FaceName = 'roman' | 'italic' | 'bold' | 'boldItalic' | 'display' | 'mono';
 
 export interface TypeFamily {
   name: string;
   faces: Record<FaceName, FaceSpec>;
+  /** Kind of system font that goes with it, for characters it lacks. */
+  generic: 'serif' | 'sans-serif';
   /** A paragraph about the typeface for the colophon. `*asterisks*` mark italics. */
   note?: string;
 }
@@ -21,6 +23,7 @@ export interface TypeFamily {
 export type RunningHead = 'author' | 'title' | 'part' | 'chapter' | { text: string } | null;
 
 export interface HyphenationStyle {
+  enabled: boolean;
   /** Fewest letters left before a hyphen. */
   minBefore: number;
   /** Fewest letters carried to the next line. */
@@ -46,6 +49,10 @@ export interface BookStyle {
   family: TypeFamily;
   fontSize: number;
   leading: number;
+  /** Size of running heads and folios; that of the text when null. */
+  headSize: number | null;
+  /** `auto` justifies unless the lines are too short to be justified well. */
+  align: 'auto' | 'justify' | 'left';
   /** Paragraph indent, in ems. */
   indent: number;
   wordSpace: WordSpace;
@@ -63,8 +70,17 @@ export interface BookStyle {
   dropCapLines: number;
   /** Name at the foot of the title page. */
   imprint: string | null;
-  /** Prints a note on the text and the type on the last printed page. */
-  colophon: boolean;
+  /**
+   * `full` is what a novel has: half-title, title, copyright page, contents. `slim` suits a few pages
+   * of notes: a title page, and contents only for several sections. `auto` goes by the length.
+   */
+  frontMatter: 'auto' | 'full' | 'slim';
+  /** Overrides what `frontMatter` decides about the contents. */
+  contents: 'auto' | boolean;
+  /** A note on the text and the type on the last printed page. `auto` leaves it out of slim books. */
+  colophon: 'auto' | boolean;
+  /** A book is given blank leaves at the end until it has this many, so that it can be bound. */
+  minLeaves: number;
 }
 
 // EB Garamond's old-style 1 is the historical one, which readers take for a small capital I:
@@ -72,8 +88,11 @@ export interface BookStyle {
 const ROMAN_ONE = { 2284: 2314 };
 const ITALIC_ONE = { 2118: 2148 };
 
-const EB_GARAMOND: TypeFamily = {
+const MONO: FaceSpec = { file: 'IBMPlexMono-Regular.ttf' };
+
+export const EB_GARAMOND: TypeFamily = {
   name: 'EB Garamond',
+  generic: 'serif',
   faces: {
     // Slightly above regular: hot metal bit into the paper and printed heavier than its outline.
     roman: { file: 'EBGaramond-wght.ttf', weight: 425, alternates: ROMAN_ONE },
@@ -81,6 +100,7 @@ const EB_GARAMOND: TypeFamily = {
     bold: { file: 'EBGaramond-wght.ttf', weight: 650, alternates: ROMAN_ONE },
     boldItalic: { file: 'EBGaramond-Italic-wght.ttf', weight: 650, alternates: ITALIC_ONE },
     display: { file: 'EBGaramond-wght.ttf', weight: 400 },
+    mono: MONO,
   },
   note:
     'The text of this book is set in EB Garamond, a revival of the roman types that Claude Garamond ' +
@@ -90,23 +110,80 @@ const EB_GARAMOND: TypeFamily = {
     'extended it.',
 };
 
+/** Drawn for long reading on screens: low contrast, firm serifs, a large x-height. */
+export const LITERATA: TypeFamily = {
+  name: 'Literata',
+  generic: 'serif',
+  faces: {
+    roman: { file: 'Literata-wght.ttf', weight: 400 },
+    italic: { file: 'Literata-Italic-wght.ttf', weight: 400 },
+    bold: { file: 'Literata-wght.ttf', weight: 700 },
+    boldItalic: { file: 'Literata-Italic-wght.ttf', weight: 700 },
+    display: { file: 'Literata-wght.ttf', weight: 380 },
+    mono: MONO,
+  },
+  note:
+    'The text of this book is set in Literata, a sturdy roman with little contrast between thick ' +
+    'and thin. TypeTogether designed it for long reading on screens; Veronika Burian, José ' +
+    'Scaglione and their colleagues drew on old-style and Scotch romans.',
+};
+
+/** A sans-serif with the proportions of a book roman. */
+export const SOURCE_SANS: TypeFamily = {
+  name: 'Source Sans 3',
+  generic: 'sans-serif',
+  faces: {
+    roman: { file: 'SourceSans3-wght.ttf', weight: 400 },
+    italic: { file: 'SourceSans3-Italic-wght.ttf', weight: 400 },
+    bold: { file: 'SourceSans3-wght.ttf', weight: 650 },
+    boldItalic: { file: 'SourceSans3-Italic-wght.ttf', weight: 650 },
+    display: { file: 'SourceSans3-wght.ttf', weight: 360 },
+    mono: MONO,
+  },
+  note:
+    'The text of this book is set in Source Sans, drawn by Paul D. Hunt for Adobe after the ' +
+    'American gothics of the early twentieth century, with the open forms of a humanist hand.',
+};
+
+/** Made for readers with low vision: letters that are easily confused are drawn unlike each other. */
+export const ATKINSON_HYPERLEGIBLE: TypeFamily = {
+  name: 'Atkinson Hyperlegible Next',
+  generic: 'sans-serif',
+  faces: {
+    roman: { file: 'AtkinsonHyperlegibleNext-wght.ttf', weight: 400 },
+    italic: { file: 'AtkinsonHyperlegibleNext-Italic-wght.ttf', weight: 400 },
+    bold: { file: 'AtkinsonHyperlegibleNext-wght.ttf', weight: 700 },
+    boldItalic: { file: 'AtkinsonHyperlegibleNext-Italic-wght.ttf', weight: 700 },
+    display: { file: 'AtkinsonHyperlegibleNext-wght.ttf', weight: 400 },
+    mono: MONO,
+  },
+  note:
+    'The text of this book is set in Atkinson Hyperlegible Next, made with the Braille Institute ' +
+    'for readers with low vision. Letters that are easily taken for one another are drawn to differ.',
+};
+
 export const defaultStyle: BookStyle = {
   trim: { width: 396, height: 594 },
   margins: { inner: 50, top: 62, outer: 64, bottom: 78 },
   family: EB_GARAMOND,
   fontSize: 11.5,
   leading: 14.7,
+  headSize: null,
+  align: 'auto',
   indent: 1.3,
   wordSpace: { natural: 0.225, stretch: 0.11, shrink: 0.065 },
   expansion: 0.015,
   protrusion: 1,
-  hyphenation: { minBefore: 2, minAfter: 3, maxConsecutive: 2, exceptions: [] },
+  hyphenation: { enabled: true, minBefore: 2, minAfter: 3, maxConsecutive: 2, exceptions: [] },
   runningHeads: { verso: 'author', recto: 'title' },
   chapterStart: 'any',
   chapterSink: 9,
   dropCapLines: 3,
   imprint: 'Turner',
-  colophon: true,
+  frontMatter: 'auto',
+  contents: 'auto',
+  colophon: 'auto',
+  minLeaves: 6,
 };
 
 /** Overrides may be partial at every level except the type family's faces. */

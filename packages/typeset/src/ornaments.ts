@@ -211,6 +211,25 @@ export const leafPair: Ornament = {
   height: 16,
 };
 
+const box = (x: number, y: number, size: number): string => `M${x} ${y}h${size}v${size}h${-size}Z`;
+/** The same outline the other way round, which cuts a hole when filled. */
+const hole = (x: number, y: number, size: number): string => `M${x} ${y}v${size}h${size}v${-size}Z`;
+
+/** Boxes to tick, 100 units square, with the lower left corner at the origin. */
+export const openBox: Ornament = {
+  d: box(0, -100, 100) + hole(7, -93, 86),
+  width: 100,
+  height: 100,
+};
+export const tickedBox: Ornament = {
+  d:
+    openBox.d +
+    stroke(bezier([18, -58], [28, -48], [38, -34], [44, -20]), (t) => 3 + 5 * t) +
+    stroke(bezier([43, -18], [58, -58], [84, -92], [116, -116]), (t) => 8 - 6.5 * t),
+  width: 100,
+  height: 100,
+};
+
 /** Three lozenges; marks a break between scenes. */
 export const asterism: Ornament = {
   d: lozenge(-16, 0, 2.6, 2.6) + lozenge(0, 0, 2.6, 2.6) + lozenge(16, 0, 2.6, 2.6),

@@ -28,6 +28,17 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
 export { createPageRasterizer, defaultInk, PagePainter } from './raster.ts';
 export type { Context2D, PageInk, PageRasterizerOptions } from './raster.ts';
 export { finish, type Steps } from './steps.ts';
+export { fetchImage, measureImages, type ImageLoader } from './images.ts';
+export { anchorOfPage, pageOfAnchor } from './places.ts';
+export {
+  defaultReadingSize,
+  readingSizes,
+  readingStyle,
+  typefaces,
+  type ReadingChoices,
+  type TypefaceId,
+} from './reading.ts';
+export type { MeasureText, SystemFont } from './fallback.ts';
 export { defaultStyle, resolveStyle } from './style.ts';
 export type { BookStyle, FaceSpec, RunningHead, StyleOverrides, TypeFamily } from './style.ts';
 export type { FontLoader, TypesetFontRef } from './fonts.ts';

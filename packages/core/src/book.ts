@@ -13,6 +13,8 @@ export interface BookMeta {
   year?: number;
   publisher?: string;
   source?: { name: string; id?: string; url?: string };
+  /** Printed as a notice. When absent, only texts from well-known public-domain libraries get one. */
+  rights?: 'public-domain' | { text: string };
 }
 
 export interface Book {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { breakLines, type Breakpoint } from '../src/linebreak.ts';
 import { breakTitle } from '../src/compose.ts';
 import { leadInLength } from '../src/initial.ts';
-import { roman } from '../src/typesetter.ts';
+import { roman } from '../src/numerals.ts';
 
 /** Breakpoints for words of the given widths, separated by spaces. */
 function words(widths: number[]): Breakpoint[] {

@@ -8,6 +8,8 @@ export interface Initial {
   lines: number;
   /** Indent of each of those rows, in points. */
   indents: number[];
+  /** Characters taken off the front of the paragraph. */
+  taken: number;
   /** Text left after the letter, its first words in small capitals. */
   rest: StyledRun[];
   /** Draws it with the column at `x` and the first baseline at `y`. */
@@ -92,6 +94,7 @@ export function makeInitial(
   const { style } = shaper;
   const { fontSize, leading } = style;
   const face = shaper.face('display');
+  if (!face.covers(match[0].toUpperCase())) return null;
   const body = shaper.face('roman');
 
   const glyph = face.shape(letter.toUpperCase(), '').glyphs[0]!;
@@ -128,8 +131,14 @@ export function makeInitial(
     const cut = (from: number, to: number, caps: boolean): void => {
       const piece = inline.text.slice(Math.max(0, from - offset), Math.max(0, to - offset));
       if (!piece) return;
+      const last = to - offset >= inline.text.length;
       const styles = caps ? [...(inline.styles ?? []), 'smallcaps' as const] : inline.styles;
-      rest.push(...shaper.fromInlines([{ text: piece, styles }], shaper.body()));
+      rest.push(
+        ...shaper.fromInlines(
+          [{ ...inline, break: last && inline.break, text: piece, styles }],
+          shaper.body(),
+        ),
+      );
     };
     cut(skip, skip + lead, true);
     cut(skip + lead, Infinity, false);
@@ -139,6 +148,7 @@ export function makeInitial(
   return {
     lines: depth,
     indents,
+    taken: skip,
     rest,
     draw(x, y) {
       const items: DisplayItem[] = [];

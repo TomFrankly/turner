@@ -1,0 +1,138 @@
+import type { Block, Book, LaidOutBook } from '@turner/core';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createTypesetter, measureImages, type StyleOverrides } from '../src/index.ts';
+import { loadBundledFont } from '../src/node.ts';
+import { manyNotes, notes } from './notes.ts';
+
+const lay = async (book: Book, style: StyleOverrides = {}): Promise<LaidOutBook> =>
+  (await createTypesetter({ loadFont: loadBundledFont, book, style })).layout(book);
+const short = (count: number): Book => ({
+  meta: { title: 'Minutes', author: '', language: 'en' },
+  sections: Array.from({ length: count }, (_, i) => ({
+    id: `s${i}`,
+    kind: 'chapter',
+    title: `Part ${i + 1}`,
+    blocks: [{ type: 'paragraph', inlines: [{ text: 'Nothing was decided.' }] }],
+  })),
+});
+const blocks = (...content: Block[]): Book => ({
+  meta: { title: 'Notes', author: '', language: 'en' },
+  sections: [{ id: 's', kind: 'chapter', title: 'Notes', blocks: content }],
+});
+
+describe('page breaks', () => {
+  let laidOut: LaidOutBook;
+  beforeAll(async () => {
+    laidOut = await lay(manyNotes);
+  });
+  const isText = (kind: string): boolean => kind === 'body' || kind === 'chapter-opening';
+
+  it('keeps headings and lead-ins with what follows, and captions with their figures', () => {
+    const headings = ['WHAT WE KNOW', 'BEFORE THE REGATTA', 'COSTS SO FAR'];
+    let seen = 0;
+    for (const page of laidOut.pages.filter((p) => isText(p.kind))) {
+      const runs = page.items.filter((i) => i.type === 'glyphs' && i.y < 530);
+      const texts = runs.map((r) => (r.type === 'glyphs' ? r.text.trim() : ''));
+      const at = texts.map((t) => headings.includes(t.toUpperCase()));
+      seen += at.filter(Boolean).length;
+      expect(at.at(-1)).toBe(false);
+      for (const r of runs) {
+        if (r.type !== 'glyphs' || !/^(Prices as quoted|The harbour office at low)/.test(r.text)) {
+          continue;
+        }
+        // Lower than the first line of a page.
+        expect(r.y).toBeGreaterThan(90);
+      }
+    }
+    expect(seen).toBeGreaterThan(8);
+  });
+
+  it('never cuts a picture', () => {
+    const pictures = laidOut.pages.flatMap((p) => p.items.filter((i) => i.type === 'image'));
+    expect(pictures.length).toBeGreaterThan(4);
+    for (const i of pictures) if (i.type === 'image') expect(i.y + i.height).toBeLessThan(530);
+  });
+
+  it('leaves no page nearly empty in the middle of a section', () => {
+    laidOut.pages.forEach((page, i) => {
+      if (page.kind !== 'body' || laidOut.pages[i + 1]?.sectionId !== page.sectionId) return;
+      const lowest = Math.max(
+        ...page.items.map((x) => ('height' in x ? x.y + x.height : x.y)).filter((y) => y < 530),
+      );
+      expect(lowest).toBeGreaterThan(330);
+    });
+  });
+});
+
+it('keeps the targets of links, over each line they touch', async () => {
+  const laidOut = await lay(notes);
+  const links = laidOut.pages.flatMap((p) => p.items.filter((i) => i.type === 'link'));
+  const targets = new Set(links.map((l) => (l.type === 'link' ? l.href : '')));
+  expect(targets.size).toBe(2);
+  expect(links.length).toBeGreaterThan(3);
+  for (const l of links) if (l.type === 'link') expect(l.width).toBeGreaterThan(4);
+});
+
+it('reports characters its typefaces lack, and gives them room', async () => {
+  const { missing, pages } = await lay(notes);
+  expect(missing).toEqual(expect.arrayContaining(['🎉', '山', '潮', '⚠️']));
+  expect(missing).not.toContain('М');
+  expect(missing!.every((c) => c.trim())).toBe(true);
+  const items = pages.flatMap((p) => p.items.filter((i) => i.type === 'system-text'));
+  for (const i of items) if (i.type === 'system-text') expect(i.width).toBeGreaterThan(5);
+  expect((await lay(short(1))).missing).toBeUndefined();
+});
+
+it('divides Chinese and Japanese between characters, not before closing marks', async () => {
+  const laidOut = await lay(
+    blocks({
+      type: 'paragraph',
+      inlines: [{ text: '潮の満ち引きを示す時計は、港の事務所に掛けられている。'.repeat(12) }],
+    }),
+  );
+  const rows = new Map<string, string>();
+  for (const page of laidOut.pages) {
+    for (const i of page.items) {
+      if (i.type !== 'system-text' || page.kind === 'title') continue;
+      const key = `${page.index}:${i.y}`;
+      rows.set(key, (rows.get(key) ?? '') + i.text);
+    }
+  }
+  const texts = [...rows.values()];
+  expect(texts.length).toBeGreaterThan(10);
+  for (const t of texts) expect(t).not.toMatch(/^[、。]/);
+});
+
+describe('binding', () => {
+  const kinds = (book: LaidOutBook): string[] => book.pages.map((p) => p.kind);
+
+  it('makes a booklet of a page of notes', async () => {
+    const laidOut = await lay(short(1));
+    expect(kinds(laidOut).slice(0, 3)).toEqual(['title', 'copyright', 'chapter-opening']);
+    expect(
+      kinds(laidOut)
+        .slice(3)
+        .every((k) => k === 'blank'),
+    ).toBe(true);
+    expect(laidOut.pages).toHaveLength(12);
+    const words = laidOut.pages[1]!.items.map((i) => ('text' in i ? i.text : '')).join('');
+    expect(words).not.toMatch(/public domain/);
+  });
+
+  it('lists the contents from three sections on, unless told otherwise', async () => {
+    expect(kinds(await lay(short(2)))).not.toContain('contents');
+    expect(kinds(await lay(short(3)))).toContain('contents');
+    expect(kinds(await lay(short(2), { contents: true }))).toContain('contents');
+    expect(kinds(await lay(short(3), { contents: false }))).not.toContain('contents');
+    const full = kinds(await lay(short(1), { frontMatter: 'full', minLeaves: 0 }));
+    expect(full).toContain('half-title');
+    expect(full).toContain('colophon');
+  });
+});
+
+it('puts the description in place of a picture that cannot be loaded', async () => {
+  const book = blocks({ type: 'image', src: 'gone', alt: 'A tide table' });
+  const measured = await measureImages(book, () => Promise.reject(new Error('gone')));
+  expect(JSON.stringify(measured.sections[0]!.blocks)).toContain('A tide table');
+  expect(measured.sections[0]!.blocks[0]!.type).toBe('quote');
+});

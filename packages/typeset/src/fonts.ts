@@ -37,6 +37,9 @@ interface FaceSource {
   alternates?: Readonly<Record<number, number>>;
 }
 
+/** Joiners, variation selectors and the like, which shaping deals with whether or not it has a glyph. */
+const INVISIBLE = /^[\p{Default_Ignorable_Code_Point}\s]$/u;
+
 const faces = new WeakMap<ArrayBuffer, hb.Face>();
 
 /** A face at one weight: shapes text and yields outlines, both in font units. */
@@ -48,6 +51,8 @@ export class Face {
   readonly #features = new Map<string, hb.Feature[]>();
   readonly #shaped = new Map<string, Map<string, Shaped>>();
   readonly #language: string;
+  readonly #known = new Map<string, boolean>();
+  readonly #tags: ReadonlySet<string>;
   readonly #alternates: Readonly<Record<number, number>>;
 
   constructor(spec: FaceSource, data: ArrayBuffer, language = 'en') {
@@ -60,6 +65,7 @@ export class Face {
     if (weight !== undefined && 'wght' in face.getAxisInfos()) {
       this.#font.setVariations([new hb.Variation('wght', weight)]);
     }
+    this.#tags = new Set(face.getTableFeatureTags('GSUB'));
     this.unitsPerEm = face.upem;
     this.ref = { key, file, unitsPerEm: face.upem };
     if (weight !== undefined) this.ref.weight = weight;
@@ -102,6 +108,23 @@ export class Face {
     }
     cache.set(text, shaped);
     return shaped;
+  }
+
+  /** Whether every visible character of `text` has a glyph. */
+  covers(text: string): boolean {
+    for (const char of text) {
+      let known = this.#known.get(char);
+      if (known === undefined) {
+        known = INVISIBLE.test(char) || this.has(char);
+        this.#known.set(char, known);
+      }
+      if (!known) return false;
+    }
+    return true;
+  }
+
+  hasFeature(tag: string): boolean {
+    return this.#tags.has(tag);
   }
 
   has(char: string): boolean {

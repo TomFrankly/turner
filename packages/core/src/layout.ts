@@ -67,9 +67,49 @@ export interface PathItem {
   color?: InkColor;
 }
 
-export type InkColor = 'text' | 'muted' | 'accent';
+/** Characters that none of the book's typefaces has, left to the fonts of the reader's system. */
+export interface SystemTextItem {
+  type: 'system-text';
+  /** Kind of font to ask the system for. */
+  family: 'serif' | 'sans-serif' | 'monospace';
+  bold?: boolean;
+  italic?: boolean;
+  size: number;
+  x: number;
+  /** Baseline, in page points. */
+  y: number;
+  /** Room set aside for it. A system whose glyphs are wider squeezes them in. */
+  width: number;
+  color?: InkColor;
+  /** As in `GlyphRun`: what to draw, followed by any space or line end after it. */
+  text: string;
+}
 
-export type DisplayItem = GlyphRun | RuleItem | PathItem;
+export interface ImageItem {
+  type: 'image';
+  /** Key for the image loader, as given in the book. */
+  src: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  alt?: string;
+}
+
+/** An area that leads somewhere. It draws nothing. */
+export interface LinkItem {
+  type: 'link';
+  href: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** `highlight` is a wash behind the text; the others are inks. */
+export type InkColor = 'text' | 'muted' | 'accent' | 'highlight';
+
+export type DisplayItem = GlyphRun | RuleItem | PathItem | SystemTextItem | ImageItem | LinkItem;
 
 export type PageKind =
   | 'blank'
@@ -101,6 +141,24 @@ export interface TocEntry {
   folio: string | null;
 }
 
+/**
+ * A place in the text that survives a new layout. `offset` counts the characters of the section's
+ * blocks in reading order, the end of each block as one more; an image counts as one.
+ */
+export interface TextAnchor {
+  /** Id of the section, or `@` and the kind of page for pages that belong to none. */
+  section: string;
+  offset: number;
+}
+
+/** Where every page starts. The arrays are parallel to `LaidOutBook.pages`. */
+export interface PageStarts {
+  sections: string[];
+  /** Index into `sections`. */
+  section: number[];
+  offset: number[];
+}
+
 export interface LaidOutBook {
   meta: import('./book.ts').BookMeta;
   trim: TrimSize;
@@ -108,4 +166,8 @@ export interface LaidOutBook {
   /** Always even in length, so that every leaf has two sides. */
   pages: Page[];
   toc: TocEntry[];
+  /** For keeping the reader's place when the book is set again. */
+  starts?: PageStarts;
+  /** Characters left to the system's fonts, each listed once; absent when there are none. */
+  missing?: string[];
 }

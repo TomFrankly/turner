@@ -4,12 +4,16 @@ import type {
   LaidOutBook,
   Page,
   PageKind,
+  PageStarts,
   Section,
   TocEntry,
 } from '@turner/core';
-import { breakTitle, DisplayComposer } from './compose.ts';
+import { DisplayComposer } from './compose.ts';
 import { drawOrnament, FlowBuilder, solid, type FlowContext } from './flow.ts';
 import { Face, loadFaces, type FontLoader } from './fonts.ts';
+import { textLength, usesCode } from './images.ts';
+import { roman } from './numerals.ts';
+import { graphemes, type MeasureText } from './fallback.ts';
 import {
   colophonPage,
   contentsPages,
@@ -41,6 +45,13 @@ export interface TypesetterOptions {
   style?: StyleOverrides;
   /** Languages whose hyphenation patterns to load, as BCP 47 tags. Defaults to English. */
   languages?: string[];
+  /**
+   * The book about to be set. Its language stands in for `languages`, and the monospaced face is not
+   * loaded unless it has code.
+   */
+  book?: Book;
+  /** Measures characters that need a system font; asks the canvas unless given. */
+  measureText?: MeasureText;
 }
 
 interface Draft {
@@ -54,7 +65,15 @@ interface Draft {
   art?: PageArt;
   chapter?: string;
   part?: string;
+  /** Where in its section the page starts. */
+  offset?: number;
 }
+
+/**
+ * Longest text, in characters, that is bound as a booklet: about 24 pages as designed. Pages would
+ * not do, because a choice of larger type should not add a half-title.
+ */
+const SLIM_LENGTH = 40_000;
 
 export class BookTypesetter {
   readonly style: BookStyle;
@@ -67,18 +86,22 @@ export class BookTypesetter {
     style: BookStyle,
     faces: Map<string, Face>,
     hyphenators: Map<string, Hyphenator>,
+    measureText?: MeasureText,
   ) {
     this.style = style;
     this.metrics = pageMetrics(style);
     this.#faces = faces;
     this.#hyphenators = hyphenators;
-    this.#shaper = new TextShaper(style, faces);
+    this.#shaper = new TextShaper(style, faces, measureText);
   }
 
   static async create(options: TypesetterOptions): Promise<BookTypesetter> {
     const style = resolveStyle(options.style);
-    const refs = Object.entries(style.family.faces).map(([key, face]) => ({ key, ...face }));
-    const languages = options.languages ?? ['en'];
+    const { book } = options;
+    const refs = Object.entries(style.family.faces)
+      .filter(([key]) => key !== 'mono' || !book || usesCode(book))
+      .map(([key, face]) => ({ key, ...face }));
+    const languages = options.languages ?? [book?.meta.language ?? 'en'];
     const [faces, hyphenators] = await Promise.all([
       loadFaces(refs, options.loadFont, languages[0]),
       Promise.all(
@@ -88,7 +111,7 @@ export class BookTypesetter {
         }),
       ),
     ]);
-    return new BookTypesetter(style, faces, new Map(hyphenators));
+    return new BookTypesetter(style, faces, new Map(hyphenators), options.measureText);
   }
 
   faces(): ReadonlyMap<string, Face> {
@@ -112,8 +135,9 @@ export class BookTypesetter {
     const composer = new DisplayComposer(this.#shaper, this.metrics, hyphenator);
     const context: FlowContext = {
       shaper: this.#shaper,
-      hyphenator,
+      hyphenator: this.style.hyphenation.enabled ? hyphenator : null,
       measure: this.metrics.measure,
+      lines: this.metrics.lines,
     };
 
     const isDisplay = (s: Section): boolean => s.kind === 'dedication' || s.kind === 'epigraph';
@@ -126,19 +150,26 @@ export class BookTypesetter {
 
     const bodyDrafts = yield* this.#body(body, composer, context, 0);
     const listed = book.sections.filter((s) => !isDisplay(s));
-    const wantsContents = listed.filter((s) => s.kind !== 'part').length > 1;
+    const slim =
+      this.style.frontMatter === 'auto'
+        ? textLength(book) <= SLIM_LENGTH
+        : this.style.frontMatter === 'slim';
+    const entered = listed.filter((s) => s.kind !== 'part').length;
+    const wantsContents =
+      this.style.contents === 'auto' ? entered > (slim ? 2 : 1) : this.style.contents;
 
     // Contents come before a preface, whose numbers they quote; their length depends only on the
     // number of entries, so a trial setting fixes it.
     const display = front.filter(isDisplay);
     const prefatory = front.filter((s) => !isDisplay(s));
     const build = function* (this: BookTypesetter, entries: ContentsEntry[]): Steps<Draft[]> {
-      const drafts: Draft[] = [
-        plain('half-title', halfTitle(composer, meta)),
-        blank(),
+      const title = [
         plain('title', titlePage(composer, meta)),
         plain('copyright', copyrightPage(composer, meta)),
       ];
+      const drafts: Draft[] = slim
+        ? title
+        : [plain('half-title', halfTitle(composer, meta)), blank(), ...title];
       for (const section of display) {
         toRecto(drafts);
         drafts.push(...(yield* this.#displaySection(section, context)));
@@ -172,12 +203,15 @@ export class BookTypesetter {
     const frontDrafts = yield* build(describe(folios));
 
     const end: Draft[] = [];
-    if (this.style.colophon) {
+    const colophon = this.style.colophon === 'auto' ? !slim : this.style.colophon;
+    if (colophon) {
       if (bodyDrafts.length % 2 === 1) end.push(blank());
       end.push(plain('colophon', colophonPage(composer)));
     }
     const drafts = [...frontDrafts, ...bodyDrafts, ...end];
-    if (drafts.length % 2 === 1) drafts.push(blank());
+    while (drafts.length % 2 === 1 || drafts.length < 2 * this.style.minLeaves) {
+      drafts.push(blank());
+    }
 
     const pages: Page[] = [];
     for (const [index, draft] of drafts.entries()) {
@@ -191,13 +225,17 @@ export class BookTypesetter {
       pages.push(page);
     }
 
-    return {
+    const laidOut: LaidOutBook = {
       meta,
       trim: { ...this.style.trim },
       fonts: this.#usedFonts(pages),
       pages,
       toc: contentsTree(listed, pages),
+      starts: pageStarts(drafts),
     };
+    const missing = missingCharacters(pages);
+    if (missing.length > 0) laidOut.missing = missing;
+    return laidOut;
   }
 
   #usedFonts(pages: Page[]): LaidOutBook['fonts'] {
@@ -240,6 +278,7 @@ export class BookTypesetter {
         lines: this.metrics.lines,
         startsOn: recto() ? 'recto' : 'verso',
         ...(recto() && facing !== undefined ? { firstDepth: facing } : {}),
+        minLastPage: Math.min(6, Math.round(this.metrics.lines / 5)),
       });
       planned.forEach((page, i) => {
         const first = i === 0 && opening;
@@ -249,6 +288,7 @@ export class BookTypesetter {
           silent: false,
           heads: !first,
           drop: first,
+          offset: i === 0 ? 0 : startOffset(blocks, page),
           art: (x) => this.#text(blocks, page, x),
         };
         if (name) draft.chapter = name;
@@ -278,17 +318,20 @@ export class BookTypesetter {
   #chapterHead(section: Section, c: DisplayComposer): FlowBlock {
     const { measure, leading } = this.metrics;
     const { label, title } = section;
-    const type = c.shaper.body({ size: 17 });
-    const lines = title
-      ? (breakTitle(title, measure * 0.88, (t) => c.width(t, type)) ?? [title])
-      : [];
-    const sink =
-      this.style.chapterSink + (label && title ? 1 : 0) + Math.max(0, lines.length - 1) * 1.5;
-    const head = solid(Math.ceil(sink), (x, y0) => {
+    const { chapterSink, fontSize } = this.style;
+    const type = c.shaper.body({ size: Math.max(17, fontSize * 1.16) });
+    const lines = title ? c.titleLines(title, type, measure * 0.88) : [];
+    // The head keeps its own spacing where the grid of the text is wider than it needs.
+    const unit = (14.7 * type.size) / 17 / leading;
+    const top = Math.max(0.7, chapterSink - 5.4);
+    const after = Math.max(0, lines.length - 1) * 1.5;
+    const depth = top + ((label && title ? 1.9 : 0) + after + 1.45) * unit + 0.9;
+    const sink = Math.max(depth, chapterSink + ((label && title ? 1 : 0) + after) * unit);
+    const head = solid(Math.ceil(sink - 1e-6), (x, y0) => {
       const mid = x + measure / 2;
       const y = (n: number): number => y0 + n * leading;
       const items: DisplayItem[] = [];
-      let at = 3.6;
+      let at = top;
       if (label) {
         // Numerals are capitals by nature; a word such as "Chapter" is quieter in small ones.
         const numeral = /^[IVXLCDM]+\.?$/.test(label);
@@ -296,13 +339,13 @@ export class BookTypesetter {
           ? c.shaper.capitals(19, 0.12)
           : c.shaper.smallCaps(title ? 13 : 16, 0.16);
         items.push(...c.line(label.replace(/\.$/, ''), style, mid, y(at), 'center'));
-        at += title ? 1.9 : 0;
+        at += title ? 1.9 * unit : 0;
       }
       lines.forEach((line, i) => {
-        items.push(...c.line(line, type, mid, y(at + i * 1.5), 'center'));
+        items.push(...c.line(line, type, mid, y(at + i * 1.5 * unit), 'center'));
       });
-      at += Math.max(0, lines.length - 1) * 1.5;
-      items.push(drawOrnament(swelledRule, mid, y(at + 1.45), 74));
+      at += after * unit;
+      items.push(drawOrnament(swelledRule, mid, y(at + 1.45 * unit), 74));
       return items;
     });
     head.keepWithNext = true;
@@ -334,9 +377,9 @@ export class BookTypesetter {
     const { firstBaseline, leading } = this.metrics;
     const items: DisplayItem[] = [];
     for (const { block, option, from, to, at } of page.placements) {
-      const { draw } = blocks[block]!;
+      const { draw, shift = 0 } = blocks[block]!;
       for (let line = from; line < to; line++) {
-        const y = firstBaseline + (at + line - from) * leading;
+        const y = firstBaseline + (at + line - from) * leading + (at > 0 ? shift : 0);
         items.push(...(draw?.(option, line, x, y) ?? []));
       }
     }
@@ -350,7 +393,8 @@ export class BookTypesetter {
     book: Book,
     c: DisplayComposer,
   ): DisplayItem[] {
-    const { margins, trim, fontSize } = this.style;
+    const { margins, trim } = this.style;
+    const headSize = this.style.headSize ?? this.style.fontSize;
     const recto = index % 2 === 0;
     const left = recto ? margins.inner : margins.outer;
     const { measure, lines, leading } = this.metrics;
@@ -358,19 +402,21 @@ export class BookTypesetter {
     if (folio && draft.drop) {
       // Halfway between the last line of a full page and the trimmed edge, or nearly.
       const y = Math.min(c.row(lines - 1) + 2.5 * leading, trim.height - 24);
-      items.push(...c.line(folio, c.shaper.body(), left + measure / 2, y, 'center'));
+      items.push(
+        ...c.line(folio, c.shaper.body({ size: headSize }), left + measure / 2, y, 'center'),
+      );
     }
     if (folio && draft.heads) {
-      const y = margins.top - 1.75 * fontSize;
+      const y = margins.top - 1.75 * headSize;
       const { verso, recto: right } = this.style.runningHeads;
       const text = headText(recto ? right : verso, book, draft);
       if (text) {
-        const style = c.shaper.smallCaps(fontSize * 0.87, 0.13);
+        const style = c.shaper.smallCaps(headSize * 0.87, 0.13);
         const fitted = shorten(text, measure - 64, (t) => c.width(t, style));
         items.push(...c.line(fitted, style, left + measure / 2, y, 'center'));
       }
       const [x, align] = recto ? [left + measure, 'right' as const] : [left, 'left' as const];
-      items.push(...c.line(folio, c.shaper.body({ size: fontSize * 0.96 }), x, y, align));
+      items.push(...c.line(folio, c.shaper.body({ size: headSize * 0.96 }), x, y, align));
     }
     return items;
   }
@@ -392,10 +438,49 @@ function toRecto(drafts: Draft[]): void {
 function headText(head: RunningHead, book: Book, draft: Draft): string | null {
   if (head === null) return null;
   if (typeof head === 'object') return head.text;
-  if (head === 'author') return book.meta.author;
+  if (head === 'author') return book.meta.author || book.meta.title;
   if (head === 'part') return draft.part ?? book.meta.title;
   if (head === 'chapter') return draft.chapter ?? book.meta.title;
   return book.meta.title;
+}
+
+/** The first characters of the source to be found on a page. */
+function startOffset(blocks: FlowBlock[], page: PlannedPage): number | undefined {
+  for (const { block, option, from } of page.placements) {
+    const offset = blocks[block]!.offsetAt?.(option, from);
+    if (offset !== undefined) return offset;
+  }
+  return undefined;
+}
+
+/** Blank pages count as the start of what follows them; those at the end stand by themselves. */
+function pageStarts(drafts: Draft[]): PageStarts {
+  const starts: PageStarts = { sections: [], section: [], offset: [] };
+  const known = new Map<string, number>();
+  let next = blank();
+  for (let i = drafts.length - 1; i >= 0; i--) {
+    if (drafts[i]!.kind !== 'blank') next = drafts[i]!;
+    const section = next.sectionId ?? `@${next.kind}`;
+    let index = known.get(section);
+    if (index === undefined) {
+      index = starts.sections.push(section) - 1;
+      known.set(section, index);
+    }
+    starts.section[i] = index;
+    starts.offset[i] = next.offset ?? 0;
+  }
+  return starts;
+}
+
+function missingCharacters(pages: Page[]): string[] {
+  const missing = new Set<string>();
+  for (const { items } of pages) {
+    for (const item of items) {
+      if (item.type !== 'system-text') continue;
+      for (const c of graphemes(item.text)) if (!/^[\s\u00ad]+$/u.test(c)) missing.add(c);
+    }
+  }
+  return [...missing];
 }
 
 /** Drops a subtitle, then whole words, until the text fits. */
@@ -426,28 +511,6 @@ function contentsTree(listed: Section[], pages: Page[]): TocEntry[] {
       folio: page.folio,
     };
   });
-}
-
-/** Lower-case roman numerals, for front matter. */
-export function roman(value: number): string {
-  const table = [
-    [1000, 'm'],
-    [900, 'cm'],
-    [500, 'd'],
-    [400, 'cd'],
-    [100, 'c'],
-    [90, 'xc'],
-    [50, 'l'],
-    [40, 'xl'],
-    [10, 'x'],
-    [9, 'ix'],
-    [5, 'v'],
-    [4, 'iv'],
-    [1, 'i'],
-  ] as const;
-  let out = '';
-  for (const [n, s] of table) for (; value >= n; value -= n) out += s;
-  return out;
 }
 
 export type { FaceName };
