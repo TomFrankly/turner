@@ -1,4 +1,5 @@
 import type { BookMeta } from '@octavo/core';
+import { typographicText } from './typography.ts';
 import { attribute, find, isElement, descendants, squash, textOf, type Node } from './dom.ts';
 
 const LANGUAGES: Record<string, string> = {
@@ -128,5 +129,14 @@ export function completeMeta(
   found: Partial<BookMeta>,
   overrides: Partial<BookMeta> = {},
 ): BookMeta {
-  return { title: 'Untitled', author: 'Anonymous', language: 'en', ...found, ...overrides };
+  const meta: BookMeta = {
+    title: 'Untitled',
+    author: 'Anonymous',
+    language: 'en',
+    ...found,
+    ...overrides,
+  };
+  meta.title = typographicText(meta.title);
+  if (meta.subtitle) meta.subtitle = typographicText(meta.subtitle);
+  return meta;
 }

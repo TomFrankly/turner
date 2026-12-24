@@ -218,7 +218,7 @@ class HtmlReader {
   // ---- Inline content ------------------------------------------------------------------------
 
   /** Styled runs with their original whitespace. */
-  private inlines(nodes: readonly Node[], styles: InlineStyle[]): Inline[] {
+  private inlines(nodes: readonly Node[], styles: InlineStyle[], inHeading = false): Inline[] {
     const out: Inline[] = [];
     const visit = (node: Node, inherited: InlineStyle[]): void => {
       if (isText(node)) {
@@ -239,14 +239,15 @@ class HtmlReader {
       if (node.tagName === 'a' || attribute(node, 'id')) this.noteAnchors(node);
       if (matches(node, DROP_CAP)) {
         // Capitals after a drop cap ("IT is a truth") are its lead-in, not the author's emphasis.
-        out.push(makeInline(textOf(node).trim(), inherited), { text: LEAD_IN });
+        for (const child of childrenOf(node)) visit(child, inherited);
+        out.push({ text: LEAD_IN });
         return;
       }
       const own = this.stylesFor(node, inherited);
-      if (node.tagName === 'small' || node.tagName === 'big') {
+      if (node.tagName === 'small' && !inHeading) {
         const before = out.map((run) => run.text).join('');
         const text = textOf(node);
-        if (node.tagName === 'small' && isFauxSmallCaps(before, text)) {
+        if (isFauxSmallCaps(before, text)) {
           if (/^\s*\p{Lu}$/u.test(before) || /^\s*\p{Lu}\s$/u.test(before))
             out.push({ text: LEAD_IN + text });
           else out.push(makeInline(text.toLowerCase(), add(own, 'smallcaps', true)));
@@ -277,7 +278,7 @@ class HtmlReader {
   private heading(element: Element, level: number, context: Context): void {
     const contentsLinks = [...descendants(element)].filter(isInternalLink);
     // Headings name what they head; whole-heading emphasis is appearance.
-    let inlines = collapseInlines(this.inlines(childrenOf(element), []));
+    let inlines = collapseInlines(this.inlines(childrenOf(element), [], true));
     if (inlines.length === 0) {
       const image = find(
         element,
@@ -575,28 +576,38 @@ const LEAD_IN = '\ue000';
 function resolveLeadIn(runs: Inline[]): Inline[] {
   const at = runs.findIndex((run) => run.text.includes(LEAD_IN));
   if (at < 0) return runs;
-  runs[at]!.text = runs[at]!.text.replace(LEAD_IN, '');
-  const before = runs
+  const initial = runs
     .slice(0, at)
     .map((run) => run.text)
-    .join('');
-  for (let i = at; i < runs.length; i++) {
-    const run = runs[i]!;
-    if (run.text === '') continue;
-    // "I AWOKE" lowers the second word; "IT is" the rest of the first.
-    const lead = (/\s$/.test(before) ? /^\p{Lu}[\p{Lu}'’]*/u : /^[\p{Lu}'’]+(?!\p{Ll})/u).exec(
-      run.text,
-    );
-    if (lead) run.text = lead[0].toLowerCase() + run.text.slice(lead[0].length);
-    break;
-  }
+    .join('')
+    .trim();
   runs.forEach((run) => (run.text = run.text.replaceAll(LEAD_IN, '')));
+  const run = runs.slice(at).find(({ text }) => text.trim() !== '');
+  if (run) {
+    run.text = run.text.replace(
+      /^(\s*)([\p{Lu}'’]+)(?!\p{Ll})(\.? \p{Lu}[\p{Lu}'’]+(?!\p{Ll}))?/u,
+      (_, space: string, word: string, next = '') => {
+        // "MR. BENNET was" leads in with a name; "I AWOKE" and "IT is" do not.
+        const isTitle = /^(mr|mrs|dr|miss|sir|lady|lord|colonel|captain)$/i.test(
+          initial.replace(/\W/g, '') + word,
+        );
+        const following = isTitle
+          ? next.slice(0, next.indexOf(' ') + 2) + next.slice(next.indexOf(' ') + 2).toLowerCase()
+          : next;
+        const lower = word.toLowerCase();
+        const missing = initial === '' || /^["“'‘]$/.test(initial);
+        return (
+          space + (missing ? lower.replace(/\p{L}/u, (c) => c.toUpperCase()) : lower) + following
+        );
+      },
+    );
+  }
   return runs;
 }
 
 /** Capitals set small directly after a capital: "A<small>CTRESS</small>". */
 function isFauxSmallCaps(before: string, text: string): boolean {
-  return /\p{Lu}\s?$/u.test(before) && /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text);
+  return /(\p{Lu}|^\s*\p{Lu}\s)$/u.test(before) && /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text);
 }
 
 function isLetter(blocks: Block[]): boolean {

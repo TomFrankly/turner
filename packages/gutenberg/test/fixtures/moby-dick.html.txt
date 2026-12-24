@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Moby Dick; Or, The Whale">
+<meta name="dc.creator" content="Melville, Herman, 1819-1891">
+<style>
+.mynote { background-color: #DDE; color: #000; padding: 0.5em; margin-left: 10%; margin-right: 10%; font-family: sans-serif; font-size: 95% }
+.toc { margin-left: 10%; margin-bottom: 0.75em }
+</style></head>
+<body>
+<h1>
+      MOBY-DICK;<br><br>or, THE WHALE.
+    </h1>
+    <p>
+      <br>
+    </p>
+    <h2>
+      By Herman Melville
+    </h2>
+    <p>
+      <br> <br>
+    </p>
+    
+<blockquote>
+<p class="toc"><b>CONTENTS</b></p>
+<p class="toc"><a href="#link2H_4_0002"> ETYMOLOGY. </a></p>
+<p class="toc"><a href="#link2HCH0001"> CHAPTER 1. Loomings. </a></p>
+</blockquote>
+<div class="mynote">
+      <div style="text-align: center;">
+        <b>Original Transcriber’s Notes:</b>
+      </div>
+      <p>
+        This text is a combination of etexts, one from the now-defunct ERIS
+        project at Virginia Tech and one from another archive. The
+        proofreaders of this version are indebted to The University of Adelaide
+        Library for preserving the Virginia Tech version. The resulting etext
+        was compared with a public domain hard copy version of the text.
+      </p>
+      <br>
+    </div>
+    
+<h2>
+        ETYMOLOGY.
+      </h2>
+      <h3>
+        (Supplied by a Late Consumptive Usher to a Grammar School.)
+      </h3>
+      <p>
+        The pale Usher—threadbare in coat, heart, body, and brain; I see
+        him now. He was ever dusting his old lexicons and grammars, with a queer
+        handkerchief, mockingly embellished with all the gay flags of all the
+        known nations of the world. He loved to dust his old grammars; it
+        somehow mildly reminded him of his mortality.
+      </p>
+      <p>
+        “While you take in hand to school others, and to teach them by what name
+        a whale-fish is to be called in our tongue, leaving out, through
+        ignorance, the letter H, which almost alone maketh up the signification of
+        the word, you deliver that which is not true.” —<i>Hackluyt.</i>
+      </p>
+      <p>
+        “WHALE. * * * Sw. and Dan. <i>hval</i>. This animal is named from roundness or
+        rolling; for in Dan. <i>hvalt</i> is arched or vaulted.” —<i>Webster’s
+        Dictionary.</i>
+      </p>
+      
+<table>
+<tbody><tr>
+<td></td>
+<td>חו,</td>
+<td><i>	Hebrew</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>ϰητος,</td>
+<td><i>	Greek</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>CETUS,</td>
+<td><i>	Latin</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>WHŒL,</td>
+<td><i>	Anglo-Saxon</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>HVALT,</td>
+<td><i>	Danish</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>WAL,</td>
+<td><i>	Dutch</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>HWAL,</td>
+<td><i>	Swedish</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>HVALUR,</td>
+<td><i>	Icelandic</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>WHALE,</td>
+<td><i>	English</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>BALEINE,</td>
+<td><i>	French</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>BALLENA,</td>
+<td><i>	Spanish</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>PEKEE-NUEE-NUEE,</td>
+<td><i>	Fegee</i>.</td>
+</tr>
+<tr>
+<td></td>
+<td>PEHEE-NUEE-NUEE,</td>
+<td><i>	Erromangoan</i>.</td>
+</tr>
+</tbody></table>
+<h2>
+ EXTRACTS. (Supplied by a Sub-Sub-Librarian).
+</h2>
+<pre>     “Which to secure, no skill of leach’s art
+     Mote him availle, but to returne againe
+     To his wound’s worker, that with lowly dart,
+     Dinting his breast, had bred his restless paine,
+     Like as the wounded whale to shore flies thro’ the maine.”
+      —<i>The Fairie Queen</i>.
+</pre>
+      
+<h2><a id="link2HCH0001">
+      <!--  H2 anchor --> </a>
+    </p>
+    <div style="height: 4em;">
+      <br><br><br><br>
+    </div>
+    <h2>
+      CHAPTER 1. Loomings.
+    </h2>
+    <p>
+      Call me Ishmael. Some years ago—never mind how long precisely—having
+      little or no money in my purse, and nothing particular to interest me on
+      shore, I thought I would sail about a little and see the watery part of
+      the world. It is a way I have of driving off the spleen and regulating the
+      circulation. Whenever I find myself growing grim about the mouth; whenever
+      it is a damp, drizzly November in my soul; whenever I find myself
+      involuntarily pausing before coffin warehouses, and bringing up the rear
+      of every funeral I meet; and especially whenever my hypos get such an
+      upper hand of me, that it requires a strong moral principle to prevent me
+      from deliberately stepping into the street, and methodically knocking
+      people’s hats off—then, I account it high time to get to sea as soon
+      as I can. This is my substitute for pistol and ball. With a philosophical
+      flourish Cato throws himself upon his sword; I quietly take to the ship.
+      There is nothing surprising in this. If they but knew it, almost all men
+      in their degree, some time or other, cherish very nearly the same feelings
+      towards the ocean with me.
+    </p>
+    
+</body></html>

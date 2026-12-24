@@ -10,16 +10,17 @@ const NBSP = '\u00a0';
 const ELISIONS = new Set(
   (
     'tis twas twere twill twould tisn twasn twon twouldn tain em cos coz cause bout neath gainst twixt tween ' +
-    'mongst nuff nother scuse spose fraid cept pon tother kerchief'
+    'mongst mid nuff nother n scuse spose fraid cept pon tother kerchief twarn frisco balmed ud uz kase nough bove f'
   ).split(' '),
 );
 
 /** Dropped aitches and similar dialect; also ordinary words, so context decides. */
 const DIALECT = new Set(
   (
-    'e er im is ad as ave aven avin ere ear eard ome ouse orse ope old ow oo ooman igh ard and ead eart ell ' +
-    'elp imself erself ung urt undred alf appen at un til till round way long low board ll d s m re ve t n ' +
-    'arry enry ampstead owever ullo ello alloa ow'
+    'e er im is ad as ave aven avin at a ere ear eard ead eart ell elp ome ouse orse ope oped ' +
+    'old ole ow owever oo ooman igh ard and ands ind imself isself itself erself ung urt ' +
+    'undred alf arf ook art all appen un til till round way long low board ll d s m re ve t ' +
+    'arry enry owl owls owlin owling owled ittin itting eaven eavens ampstead ullo ello alloa'
   ).split(' '),
 );
 
@@ -100,6 +101,9 @@ function nonBreakingSpaces(cells: Cells): void {
   glue(/(?<=\S) (?=[…—])/gu);
 }
 
+/** Words that usually lost their last letter rather than ended a quotation: goin', an', o'. */
+const CLIPPED = /(\p{L}in|(^|\P{L})(an|o|th|wi|ol|lor|mo|fo))$/iu;
+
 /** Position of the mark that could close a single quotation opened at `open`, if there is one. */
 function closingSingle(text: string[], open: number): 'strong' | 'weak' | null {
   let weak = false;
@@ -109,6 +113,7 @@ function closingSingle(text: string[], open: number): 'strong' | 'weak' | null {
     const after = text[i + 1] ?? '';
     if (isSpace(before) || isWord(after)) continue;
     if (!isWord(before)) return 'strong';
+    if (CLIPPED.test(text.slice(Math.max(0, i - 5), i).join(''))) continue;
     // "boys' hats" is a possessive; "'dear me' said" is not. Only the final s is suspicious.
     if (before.toLowerCase() !== 's' || !/^\s\p{Ll}/u.test(after + (text[i + 2] ?? '')))
       return 'strong';
@@ -165,7 +170,7 @@ function quotes(cells: Cells): void {
       if (ELISIONS.has(word)) opening = false;
       else if (/\d/.test(after) && /^\d\ds?(?!\d)/.test(text.slice(i + 1, i + 5).join(''))) {
         opening = false; // '70s, '49
-      } else if (after === '"') opening = !doubleOpen;
+      } else if (after === '"') opening = /[\p{L}\p{N}]/u.test(text[i + 2] ?? '');
       else if (singleOpen) opening = false;
       else if (closer === 'strong') opening = !(DIALECT.has(word) && !quotedPhrase(text, i));
       else if (closer === 'weak') opening = !DIALECT.has(word);

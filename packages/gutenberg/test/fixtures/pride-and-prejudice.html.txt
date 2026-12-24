@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Pride and Prejudice">
+<meta name="dc.creator" content="Austen, Jane, 1775-1817">
+<style>
+.caption { font-weight: normal }
+.caption p { font-size: 75%; text-align: center; text-indent: 0% }
+.figcenter { margin: 3% auto 3% auto; clear: both; text-align: center; text-indent: 0% }
+.lftspc { margin-left: 0.25em }
+.letra { font-size: 250%; float: left; margin-top: -1% }
+.nind { text-indent: 0% }
+.pagenum { font-style: normal; position: absolute; left: 95%; font-size: 55%; text-align: right; color: gray; background-color: #fff; font-variant: normal; font-style: normal; font-weight: normal; text-decoration: none; text-indent: 0 }
+.r { text-align: right; margin-right: 5% }
+.rt { text-align: right }
+.smcap { font-variant: small-caps; font-size: 100% }
+</style></head>
+<body>
+<h1>PRIDE.
+and
+PREJUDICE</h1>
+<h2>
+<a id="Chapter_I"></a>
+<img alt="" height="550" src="images/i_030.jpg" id="img_images_i_030.jpg">
+<br><br>
+Chapter I.</h2>
+
+<p class="nind"><span class="letra">I</span>T is a truth universally acknowledged, that a single man in possession
+of a good fortune must be in want of a wife.</p>
+<p>“But it is,” returned she; “for Mrs. Long has just been here, and she
+told me all about it.”</p>
+
+<p>Mr. Bennet made no answer.</p>
+
+<p>“Do not you want to know who has taken it?” cried his wife, impatiently.</p>
+
+<p>“<i>You</i> want to tell me, and I have no objection to hearing it.”</p>
+
+<div class="figcenter" style="width: 550px;" role="figure" aria-labelledby="ebm_caption0">
+<img alt="" src="images/i_031.jpg" width="550" id="img_images_i_031.jpg">
+<div class="caption" id="ebm_caption0">
+
+<p>
+“He came down to see the place”<br>
+</p>
+
+<p>[<i>Copyright 1894 by George Allen.</i>]</p></div>
+</div>
+
+<p>This was invitation enough.</p>
+<h2>
+<a id="CHAPTER_II"></a><img alt="" src="images/i_035_a.jpg" width="450" id="img_images_i_035_a.jpg">
+<span class="caption">
+I hope Mr. Bingley will like it.
+</span>
+<br><br>CHAPTER II.
+</h2>
+
+<p class="nind"><span class="letra">
+<img alt="M" src="images/i_035_b.png" width="100" id="img_images_i_035_b.png"></span>R. BENNET was among the earliest of those who waited on Mr. Bingley. He
+had always intended to visit him, though to the last always assuring his
+wife that he should not go; and till the evening after the visit was
+paid she had no knowledge of it. It was then disclosed in the following
+manner. Observing his second daughter employed in trimming a hat, he
+suddenly addressed her with,—</p>
+<h2>
+<a id="CHAPTER_VII"></a><img alt="" src="images/i_065_a.jpg" width="450" id="img_images_i_065_a.jpg">
+<br>
+<span class="caption">
+A note for Miss Bennet.
+</span>
+<br><br>CHAPTER VII.</h2>
+
+<p class="nind"><span class="letra">
+<img alt="M" src="images/i_065_b.png" width="100" id="img_images_i_065_b.png"></span>R. BENNET’S property consisted almost entirely in an estate of two
+thousand a year, which, unfortunately for his daughters, was entailed,
+in default of heirs male, on a distant relation; and their mother’s
+fortune, though ample for her situation in life, could but ill supply
+the deficiency of his. Her father had been an<span class="pagenum"><a id="page_37">{37}</a></span> attorney in Meryton, and
+had left her four thousand pounds.</p>
+<div class="blockquot"><p class="nind">“My dear friend,</p>
+
+<p>“If you are not so compassionate as to dine to-day with Louisa and
+me, we shall be in danger of hating each other for the rest of our
+lives; for a whole day’s <i>tête-à-tête</i> between two women can never
+end without a quarrel. Come as soon as you can on the receipt of
+this. My brother and the gentlemen are to dine with the officers.
+Yours ever,</p>
+
+<p class="r">
+“<span class="smcap">Caroline Bingley</span>.”<br>
+</p></div>
+<h2>
+<a id="CHAPTER_XXVII"></a><img alt="" src="images/i_218_a.jpg" width="450" id="img_images_i_218_a.jpg">
+<br><span class="caption">
+“On the Stairs.”
+</span>
+<br><br>CHAPTERXXVII.</h2>
+
+<p class="nind"><span class="letra">
+<img alt="W" src="images/i_218_b.png" width="100" id="img_images_i_218_b.png"></span>ITH no greater events than these in the Longbourn family, and otherwise
+diversified by little beyond the walks to Meryton, sometimes dirty and
+sometimes cold, did January and February pass away. March was to take
+Elizabeth to Hunsford. She had not at first thought very seriously of
+going thither; but Charlotte, she soon found, was depending on the
+plan,<span class="pagenum"><a id="page_190">{190}</a></span> and she gradually learned to consider it herself with greater
+pleasure as well as greater certainty. Absence had increased her desire
+of seeing Charlotte again, and weakened her disgust of Mr. Collins.
+There was novelty in the scheme; and as, with such a mother and such
+uncompanionable sisters, home could not be faultless, a little change
+was not unwelcome for its own sake. The journey would, moreover, give
+her a peep at Jane; and, in short, as the time drew near, she would have
+been very sorry for any delay. Everything, however, went on smoothly,
+and was finally settled according to Charlotte’s first sketch. She was
+to accompany Sir William and his second daughter. The improvement of
+spending a night in London was added in time, and the plan became as
+perfect as plan could be.</p>
+</body></html>

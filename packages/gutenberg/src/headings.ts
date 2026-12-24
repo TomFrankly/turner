@@ -13,7 +13,8 @@ const CHAPTER_WORDS =
   'chapter|chap|letter|canto|stave|scene|fytte|adventure|lecture|essay|night|chapitre|kapitel|capítulo|capitolo';
 
 const LABELLED = new RegExp(
-  `^(${PART_WORDS}|${CHAPTER_WORDS})\\.?\\s+(the\\s+)?(${NUMERAL})(?![\\p{L}\\p{N}])[\\s.:;,—–-]*([\\s\\S]*)$`,
+  // Transcribers do write "CHAPTERXXVII".
+  `^(${PART_WORDS}|${CHAPTER_WORDS})(?:\\.?:?\\s+|(?<=CHAPTER|BOOK))(the\\s+)?(${NUMERAL})(?![\\p{L}\\p{N}])[\\s.:;,—–-]*([\\s\\S]*)$`,
   'iu',
 );
 const ORDINAL_FIRST = new RegExp(
@@ -43,7 +44,7 @@ const CONTENTS =
 /** Notes about how a modern text was prepared, rather than anything in the original book. */
 const TRANSCRIPTION =
   /^(\[?\s*(original )?transcri(ber|ption|ptor)\b.*|(a )?notes? (on|about) (the|this) (text|e-?text|edition|transcription)|index|errata|colophon|credits|advertisements?|other books by\b.*|(books|works|novels) by\b.*|by the same author)$/i;
-const ENDING = /^(the end|finis|fin|end|end of .*)\.?$/i;
+export const ENDING = /^(the end|finis|fin|end|end of .*)\.?$/i;
 
 export interface HeadingMeaning {
   type: 'part' | 'chapter' | 'number' | 'named' | 'contents' | 'transcription' | 'ending';
@@ -116,11 +117,12 @@ function numbered(word: string, number: string, rest: string, article: boolean):
 /** "I. A Scandal in Bohemia" is numbered; "I love my love" and "1914" are not. */
 function isPlausibleNumber(number: string, title: string | undefined, line: string): boolean {
   if (title === undefined) return true;
+  // Letterspaced words and initials: "D R A C U L A", "D. H. Lawrence", "C. Auguste Dupin".
+  if (/^[A-Z](\.|( [A-Z])+$|$)/.test(title)) return false;
   if (!/^\S+[.:)—–-]/.test(line) && !/^\S+\s+[—–-]/.test(line)) {
     return number !== 'I' && title === title.toUpperCase();
   }
-  // Initials: "D. H. Lawrence", "C. Auguste Dupin".
-  return !(number.length === 1 && /[CDLM]/.test(number)) && !/^[A-Z]\./.test(title);
+  return !(number.length === 1 && /[CDLM]/.test(number));
 }
 
 /** Drops the closing full stop printed after headings, but not that of an abbreviation. */
@@ -132,13 +134,15 @@ function headingTitle(text: string): string {
 }
 
 /** Text that is a heading by its wording alone, whatever its markup. */
-export function looksLikeHeading(text: string): boolean {
+export function looksLikeHeading(text: string, maxLength = 90): boolean {
   const line = oneLine(text);
-  if (line.length > 90 || line === '') return false;
+  if (line.length > maxLength || line === '') return false;
   const { type, title } = interpretHeading(line);
   if (type === 'part' || type === 'chapter') {
-    // "Part one of the plan failed." is prose.
-    return title === undefined || (/^[^\p{Ll}]/u.test(title) && !/[a-z][.,;!?]["”]?$/.test(line));
+    // "Part one of the plan failed." is prose; "Chapter 1. Loomings." is not.
+    if (title === undefined) return true;
+    const isPointed = new RegExp(`${NUMERAL}\\s*[.:;—–-]`, 'iu').test(line);
+    return /^[^\p{Ll}]/u.test(title) && (isPointed || !/[a-z][.,;!?]["”]?$/.test(line));
   }
   if (type === 'number') return title === undefined && line.length > 0 && !/^\d{3}$/.test(line);
   return type === 'contents' || (type === 'transcription' && /transcri/i.test(line));
@@ -171,7 +175,7 @@ export function titleCase(text: string): string {
       const isFirst = startsPhrase;
       const isLast = i / 2 === content.length - 1;
       startsPhrase = /[:.!?]$/.test(word);
-      if (letters === '') return word;
+      if (letters === '' || !/\p{Lu}/u.test(letters)) return word;
       if (/^(\p{L}\.){2,}/u.test(word)) return word;
       if (letters.length > 1 && STRICT_ROMAN.test(letters) && !NOT_ROMAN.has(letters)) return word;
       const lower = word.toLowerCase();

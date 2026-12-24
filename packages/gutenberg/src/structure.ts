@@ -1,7 +1,13 @@
 import type { Block, Inline, Section, SectionKind } from '@octavo/core';
 import { attributionOf } from './blocks.ts';
 import type { DropListener, DropReason, Flow, Source } from './flow.ts';
-import { interpretHeading, isDisplayCaps, titleCase, type HeadingMeaning } from './headings.ts';
+import {
+  ENDING,
+  interpretHeading,
+  isDisplayCaps,
+  titleCase,
+  type HeadingMeaning,
+} from './headings.ts';
 import { plainText } from './inline.ts';
 import { typographicInlines, typographicLines, typographicText } from './typography.ts';
 
@@ -56,7 +62,7 @@ export function buildSections(source: Source, options: StructureOptions): Sectio
   };
 
   const flows = withoutBoilerplate(source.flows, drop);
-  const groups = groupByHeading(flows, source.contentsTitles);
+  const groups = withoutStrayNumbers(groupByHeading(flows, source.contentsTitles), drop);
   const kept = selectGroups(groups, options, drop);
   const ranks = rankHeadings(kept);
   const sections = assemble(kept, ranks, options, drop);
@@ -109,10 +115,26 @@ function groupByHeading(flows: Flow[], contentsTitles: Map<string, string>): Gro
   return groups;
 }
 
+/** Some catalogue titles are in sentence case; the book's own title page knows better. */
+export function titleAsPrinted(title: string, flows: Flow[]): string {
+  for (const flow of flows) {
+    if (flow.type !== 'heading') continue;
+    const text = plainText(flow.inlines).replace(/\s+/g, ' ').trim();
+    if (text.toLowerCase() === title.toLowerCase())
+      return isDisplayCaps(text) ? titleCase(text) : text;
+  }
+  return title;
+}
+
 /** Prefers the wording of the contents list where the heading itself is set in capitals. */
 function headingText(flow: HeadingFlow, contentsTitles: Map<string, string>): string {
   const text = plainText(flow.inlines).replace(/\s+/g, ' ').trim();
-  if (!isDisplayCaps(text)) return text;
+  if (!isDisplayCaps(text)) {
+    // "EXTRACTS. (Supplied by a Sub-Sub-Librarian)"
+    return text.replace(/^\p{Lu}{4,}(?=[^\p{L}]+\p{Lu}?\p{Ll})/u, (word) =>
+      /^(CHAPTER|BOOK|PART)$/.test(word) ? word : titleCase(word),
+    );
+  }
   const { title } = interpretHeading(text);
   for (const anchor of flow.anchors) {
     const listed = contentsTitles.get(anchor);
@@ -122,6 +144,32 @@ function headingText(flow: HeadingFlow, contentsTitles: Map<string, string>): st
       return text.replace(title, () => listedTitle);
   }
   return title && isDisplayCaps(title) ? text.replace(title, () => titleCase(title)) : text;
+}
+
+/**
+ * Lone figures between paragraphs are page numbers that escaped the transcriber. Numbered divisions
+ * count up from 1; a figure that follows no predecessor is not one.
+ */
+function withoutStrayNumbers(
+  groups: Group[],
+  drop: (reason: DropReason, flows: Flow[]) => void,
+): Group[] {
+  const kept: Group[] = [];
+  let expected = 1;
+  for (const group of groups) {
+    const { meaning } = group.heading ?? {};
+    if (meaning?.type === 'number' && !meaning.title && /^\d+$/.test(meaning.label!)) {
+      const number = Number(meaning.label);
+      if (number !== 1 && number !== expected && kept.length > 0) {
+        drop('page number', [group.heading!]);
+        kept.at(-1)!.body.push(...group.body);
+        continue;
+      }
+      expected = number + 1;
+    }
+    kept.push(group);
+  }
+  return kept;
 }
 
 // ---- Leaving out what is not the book ----------------------------------------------------------
@@ -135,12 +183,15 @@ function selectGroups(
   const kept: Group[] = [];
   const front: Group = { body: [] };
   let started = false;
+  const firstLabelled = groups.findIndex(({ heading }) => heading?.meaning.label !== undefined);
 
   const dropGroup = (reason: DropReason, group: Group) =>
     drop(reason, [...(group.heading ? [group.heading] : []), ...group.body]);
 
   for (const [index, group] of groups.entries()) {
     const { heading } = group;
+    const ending = group.body.findIndex((flow) => ENDING.test(flowText(flow).trim()));
+    if (ending >= 0) drop('publisher matter', group.body.splice(ending));
     const listed = group.body.filter((flow) => flow.type === 'contents');
     drop('contents', listed);
     group.body = group.body.filter((flow) => flow.type !== 'contents');
@@ -155,13 +206,20 @@ function selectGroups(
     } else if (type === 'transcription') {
       dropGroup('transcriber note', group);
     } else if (type === 'contents') {
-      dropGroup('contents', group);
+      // Whatever reads as prose under an itemised list is no longer the list.
+      const isEntry = (flow: Flow) =>
+        listed.length === 0 || flowText(flow).split(/\s+/).length < 25;
+      drop('contents', [heading, ...group.body.filter(isEntry)]);
+      front.body.push(...group.body.filter((flow) => !isEntry(flow)));
     } else if (type === 'ending') {
-      drop('title page', [heading]);
-      kept.at(-1)?.body.push(...group.body);
+      // What follows "The End" without a heading of its own is the publisher's.
+      dropGroup('publisher matter', group);
     } else if (listed.length > 0 && !hasProse(group)) {
       dropGroup('contents', group); // "Book I" as a heading within the contents list.
-    } else if (!started && isTitleHeading(heading, options, index)) {
+    } else if (
+      (!started && isTitleHeading(heading, options, index)) ||
+      (index < firstLabelled && isRepeatedTitle(heading, options))
+    ) {
       drop('title page', [heading]);
       front.body.push(...group.body);
     } else {
@@ -170,6 +228,12 @@ function selectGroups(
     }
   }
   return [...frontMatter(front.body, options, kept.length === 0, drop), ...kept];
+}
+
+/** The half-title that some books print again after their preliminary matter. */
+function isRepeatedTitle(heading: Heading, { title, author }: StructureOptions): boolean {
+  const found = key(heading.text.replace(/^by\b/i, ''));
+  return found === key(author) || (found.length > 3 && key(title).endsWith(found));
 }
 
 function isTitleHeading(
@@ -247,6 +311,14 @@ function frontMatter(
     if (/^(to|dedicated to|inscribed to)\b/i.test(text) && isShort && flow.block.type !== 'verse') {
       dedicating = true;
       append('dedication', flow);
+    } else if (
+      groups.at(-1)?.heading?.meaning.kind === 'epigraph' &&
+      key(text) === key(options.author)
+    ) {
+      append('epigraph', {
+        type: 'block',
+        block: { type: 'attribution', inlines: [{ text }] },
+      });
     } else if (isShort && (IMPRINT.test(text) || isNameOrTitle(text, options))) {
       dedicating = false;
       drop('title page', [flow]);
@@ -340,7 +412,7 @@ function rankHeadings(groups: Group[]): Rank[] {
   return ranks;
 }
 
-function mostCommon(values: number[]): number {
+export function mostCommon(values: number[]): number {
   const counts = new Map<number, number>();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0];
@@ -361,9 +433,10 @@ function assemble(
   );
   const drafts: Draft[] = [];
   const isNumbered = (i: number) => groups[i]!.heading!.meaning.label !== undefined;
-  const firstStory = ranks.findIndex(
-    (rank, i) => (rank === 'part' || rank === 'chapter') && isNumbered(i),
-  );
+  const isStory = (rank: Rank, i: number) =>
+    (rank === 'part' || rank === 'chapter') && isNumbered(i);
+  const firstStory = ranks.findIndex(isStory);
+  const lastStory = ranks.findLastIndex(isStory);
 
   groups.forEach((group, i) => {
     const { meaning, text, inlines } = group.heading!;
@@ -380,16 +453,20 @@ function assemble(
           block: { type: 'heading', level: 2, inlines: subheading(inlines, text) },
         });
     } else {
+      // A "Note" after the last chapter is not a preface.
+      const named =
+        meaning.kind === 'preface' && lastStory >= 0 && i > lastStory ? 'appendix' : meaning.kind;
+      const title = meaning.title ?? (meaning.label ? takeUnmarkedTitle(group) : undefined);
       const kind: SectionKind =
         kinds.get(key(text)) ??
         (rank === 'part'
           ? 'part'
-          : (meaning.kind ?? (i < firstStory && meaning.type === 'named' ? 'preface' : 'chapter')));
+          : (named ?? (i < firstStory && meaning.type === 'named' ? 'preface' : 'chapter')));
       drafts.push({
         id: '',
         kind,
         ...(meaning.label && { label: meaning.label }),
-        ...(meaning.title && { title: meaning.title }),
+        ...(title && { title: title.charAt(0).toUpperCase() + title.slice(1) }),
         blocks: [],
         flows: [],
       });
@@ -400,6 +477,16 @@ function assemble(
   return drafts
     .map(({ flows, ...section }) => ({ ...section, blocks: joinBlocks(flows) }))
     .filter((section) => section.blocks.length > 0 || section.label || section.title);
+}
+
+/** Takes a title set as an ordinary paragraph under "BOOK III" out of the text. */
+function takeUnmarkedTitle(group: Group): string | undefined {
+  const [first, second] = group.body.filter((flow) => flow.type === 'block');
+  if (first?.block.type !== 'paragraph' || !second) return undefined;
+  const text = plainText(first.block.inlines);
+  if (text.split(' ').length > 8 || !/^\p{Lu}.*[\p{L}\p{N}]$/u.test(text)) return undefined;
+  group.body = group.body.filter((flow) => flow !== first);
+  return text;
 }
 
 /** Keeps the italics of a subheading unless its wording was normalised. */

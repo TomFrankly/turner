@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Leaves of Grass">
+<meta name="dc.creator" content="Whitman, Walt, 1819-1892">
+<style>
+
+</style></head>
+<body>
+<h1>
+      LEAVES OF GRASS
+    </h1>
+<h2>
+      By Walt Whitman
+    </h2>
+<pre>
+     Come, said my soul,
+     Such verses for my Body let us write, (for we are one,)
+     That should I after return,
+     Or, long, long hence, in other spheres,
+     There to some group of mates the chants resuming,
+     (Tallying Earth’s soil, trees, winds, tumultuous waves,)
+     Ever with pleas’d smile I may keep on,
+     Ever and ever yet the verses owning—as, first, I here and now
+     Signing for Soul and Body, set to them my name,
+
+     Walt Whitman
+</pre>
+<h2>
+<a id="link2H_4_0001"></a>
+      BOOK I. INSCRIPTIONS
+    </h2>
+
+
+<h2>
+<a id="link2H_4_0002"></a>
+      One’s-Self I Sing
+    </h2>
+<pre>
+  One’s-self I sing, a simple separate person,
+  Yet utter the word Democratic, the word En-Masse.
+
+  Of physiology from top to toe I sing,
+  Not physiognomy alone nor brain alone is worthy for the Muse, I say
+      the Form complete is worthier far,
+  The Female equally with the Male I sing.
+
+  Of Life immense in passion, pulse, and power,
+  Cheerful, for freest action form’d under the laws divine,
+  The Modern Man I sing.
+</pre>
+
+
+<h2>
+<a id="link2H_4_0003"></a>
+      As I Ponder’d in Silence
+    </h2>
+<pre>
+  As I ponder’d in silence,
+  Returning upon my poems, considering, lingering long,
+  A Phantom arose before me with distrustful aspect,
+  Terrible in beauty, age, and power,
+  The genius of poets of old lands,
+  As to me directing like flame its eyes,
+  With finger pointing to many immortal songs,
+  And menacing voice, What singest thou? it said,
+  Know’st thou not there is but one theme for ever-enduring bards?
+  And that is the theme of War, the fortune of battles,
+  The making of perfect soldiers.
+
+  Be it so, then I answer’d,
+  I too haughty Shade also sing war, and a longer and greater one than any,
+  Waged in my book with varying fortune, with flight, advance
+      and retreat, victory deferr’d and wavering,
+  (Yet methinks certain, or as good as certain, at the last,) the
+      field the world,
+  For life and death, for the Body and for the eternal Soul,
+  Lo, I too am come, chanting the chant of battles,
+  I above all promote brave soldiers.
+</pre>
+<h2>BOOK III</h2>
+<p>
+      Song of Myself
+    </p>
+<pre>
+       1
+  I celebrate myself, and sing myself,
+  And what I assume you shall assume,
+  For every atom belonging to me as good belongs to you.
+
+  I loafe and invite my soul,
+  I lean and loafe at my ease observing a spear of summer grass.
+
+  </pre>
+</body></html>

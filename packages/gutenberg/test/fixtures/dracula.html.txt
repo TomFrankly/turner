@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Dracula">
+<meta name="dc.creator" content="Stoker, Bram, 1847-1912">
+<style>
+.c { text-align: center; text-indent: 0% }
+.cb { text-align: center; text-indent: 0%; font-weight: bold }
+.letra { margin: 2% auto 1% auto; text-align: center; text-indent: 0% }
+.nind { text-indent: 0% }
+.r { text-align: right; margin-right: 5% }
+.smcap { font-variant: small-caps; font-size: 100% }
+.poem { margin-left: 20%; text-indent: 0%; font-size: 0.9em }
+.poem .stanza { margin-top: 1em; margin-bottom: 1em }
+.poem span.i0 { display: block; margin-left: 0; padding-left: 3em; text-indent: -3em }
+.poem span.i4 { display: block; margin-left: 2em; padding-left: 3em; text-indent: -3em }
+</style></head>
+<body>
+<h1>D R A C U L A</h1>
+<p class="cb">
+TO<br>
+<br>
+MY DEAR FRIEND<br>
+<br>
+HOMMY-BEG<br>
+</p>
+<h2>Contents</h2>
+<table><tr><td><a href="#chap01">CHAPTER I. Jonathan Harker’s Journal</a></td></tr>
+<tr><td><a href="#chap05">CHAPTER V. Letters—Lucy and Mina</a></td></tr></table>
+<p class="nind">
+How these papers have been placed in sequence will be made manifest in the
+reading of them. All needless matters have been eliminated, so that a history
+almost at variance with the possibilities of later-day belief may stand forth
+as simple fact. There is throughout no statement of past things wherein memory
+may err, for all the records chosen are exactly contemporary, given from the
+standpoints and within the range of knowledge of those who made them.
+</p>
+<h2><a id="chap01"></a>CHAPTER I<br><br>
+<small>JONATHAN HARKER’S JOURNAL</small></h2>
+
+<p class="c">(<i>Kept in shorthand.</i>)</p>
+
+<p><i>3 May. Bistritz.</i>—Left Munich at 8:35 <span class="smcap">P. M.</span>, on 1st May, arriving at
+Vienna early next morning; should have arrived at 6:46, but train was an
+hour late. Buda-Pesth seems a wonderful place, from the glimpse which I
+got of it from the train and the little I could walk through the
+streets. I feared to go very far from the station, as we had arrived
+late and would start as near the correct time as possible. The
+impression I had was that we were leaving the West and entering the
+East; the most western of splendid bridges over the Danube, which is
+here of noble width and depth, took us among the traditions of Turkish
+rule.</p>
+
+<p>We left in pretty good time, and came after nightfall to Klausenburgh.
+Here I stopped for the night at the Hotel Royale. I had for dinner, or
+rather supper, a chicken done up some way with red pepper, which was
+very good but thirsty. (<i>Mem.</i>, get recipe for Mina.) I asked the
+waiter, and he said it was called “paprika hendl,” and that, as it was a
+national dish, I should be able to get it anywhere along the
+Carpathians. I found my smattering of German very useful here; indeed, I
+don’t know how I should be able to get on without it.</p>
+<h2><a id="chap05"></a>CHAPTER V</h2>
+
+<p class="c"><i>Letter from Miss Mina Murray to Miss Lucy Westenra.</i></p>
+
+<p class="r">
+“<i>9 May.</i><br>
+</p>
+
+<p class="nind">
+“My dearest Lucy,—<br>
+</p>
+<p>“Tell me all the news when you write. You have not told me anything for
+a long time. I hear rumours, and especially of a tall, handsome,
+curly-haired man???”</p>
+<div class="poem"><div class="stanza">
+<span class="i0">“We thought her dying whilst she slept,<br></span>
+<span class="i4">And sleeping when she died.”<br></span>
+</div></div>
+<p class="c">
+THE END<br>
+</p>
+<p class="c">There’s More to Follow!</p>
+</body></html>

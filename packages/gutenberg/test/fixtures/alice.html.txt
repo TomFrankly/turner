@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Alice&#39;s Adventures in Wonderland">
+<meta name="dc.creator" content="Carroll, Lewis, 1832-1898">
+<style>
+p.poem { text-indent: 0%; margin-left: 10%; font-size: 90%; margin-top: 1em; margin-bottom: 1em }
+p.noindent { text-indent: 0% }
+p.center { text-align: center; text-indent: 0; margin-top: 1em; margin-bottom: 1em }
+p.asterism { margin-left: 25%; text-indent: 0%; letter-spacing: 0.12em; margin-top: 1em; margin-bottom: 1em }
+</style></head>
+<body>
+<h1>Alice’s Adventures in Wonderland</h1>
+<h2>by Lewis Carroll</h2>
+<h4>THE MILLENNIUM FULCRUM EDITION 3.0</h4>
+<div class="chapter">
+<h2><a id="chap01"></a>CHAPTER I.<br>
+Down the Rabbit-Hole</h2>
+<p>
+Alice was beginning to get very tired of sitting by her sister on the bank, and
+of having nothing to do: once or twice she had peeped into the book her sister
+was reading, but it had no pictures or conversations in it, “and what is the
+use of a book,” thought Alice “without pictures or conversations?”
+</p>
+<p class="asterism">
+*      *      *      *      *      *      *<br>
+<br>
+    *      *      *      *      *      *<br>
+<br>
+*      *      *      *      *      *      *<br>
+</p>
+<p>
+“What a curious feeling!” said Alice; “I must be shutting up like a telescope.”
+</p>
+</div>
+<div class="chapter">
+<h2><a id="chap02"></a>CHAPTER II.<br>
+The Pool of Tears</h2>
+<pre>
+     <i>Alice’s Right Foot, Esq.,
+       Hearthrug,
+         near the Fender,</i>
+           (<i>with Alice’s love</i>).
+</pre>
+<p class="noindent">
+Oh dear, what nonsense I’m talking!”
+</p>
+<p class="poem">
+“How doth the little crocodile<br>
+    Improve his shining tail,<br>
+And pour the waters of the Nile<br>
+    On every golden scale!<br>
+<br>
+“How cheerfully he seems to grin,<br>
+    How neatly spread his claws,<br>
+And welcome little fishes in<br>
+    With gently smiling jaws!”
+</p>
+</div>
+<h2>THE END</h2>
+</body></html>

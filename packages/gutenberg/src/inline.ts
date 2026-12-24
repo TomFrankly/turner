@@ -25,6 +25,7 @@ export function mergeInlines(inlines: readonly Inline[]): Inline[] {
   const out: Inline[] = [];
   for (const run of inlines) {
     const last = out.at(-1);
+    if (last?.break && run.text === '') continue; // Blank lines within a paragraph are padding.
     if (last && !last.break && (sameStyles(last, run) || run.text === '')) {
       last.text += run.text;
       if (run.break) last.break = true;

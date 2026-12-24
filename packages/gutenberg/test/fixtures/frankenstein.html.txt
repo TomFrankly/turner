@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="dc.title" content="Frankenstein; or, the modern prometheus">
+<meta name="dc.creator" content="Shelley, Mary Wollstonecraft, 1797-1851">
+<style>
+p.poem { text-indent: 0%; margin-left: 10%; font-size: 90%; margin-top: 1em; margin-bottom: 1em }
+p.letter { text-indent: 0%; margin-top: 1.5em; margin-left: 10%; margin-right: 10% }
+p.letter2 { text-align: center; margin-top: 1em; margin-bottom: 1em }
+p.right { text-align: right; margin-right: 10%; margin-top: 1em; margin-bottom: 1em }
+p.noindent { text-indent: 0% }
+</style></head>
+<body>
+<h1>Frankenstein;</h1>
+
+<h3>or, the Modern Prometheus</h3>
+
+<h2 class="no-break">by Mary Wollstonecraft (Godwin) Shelley</h2>
+<div class="chapter">
+<h2><a id="letter1"></a>Letter 1</h2>
+
+<p class="letter2">
+<i>To Mrs. Saville, England.</i>
+</p>
+
+<p class="right">
+St. Petersburgh, Dec. 11th, 17—.
+</p>
+
+<p>
+You will rejoice to hear that no disaster has accompanied the commencement of
+an enterprise which you have regarded with such evil forebodings. I arrived
+here yesterday, and my first task is to assure my dear sister of my welfare and
+increasing confidence in the success of my undertaking.
+</p>
+<p class="right">
+Your affectionate brother,<br>
+R. Walton
+</p>
+</div>
+<div class="chapter">
+<h2><a id="chap01"></a>Chapter 1</h2>
+
+<p>
+I am by birth a Genevese, and my family is one of the most distinguished of
+that republic. My ancestors had been for many years counsellors and syndics,
+and my father had filled several public situations with honour and reputation.
+He was respected by all who knew him for his integrity and indefatigable
+attention to public business. He passed his younger days perpetually occupied
+by the affairs of his country; a variety of circumstances had prevented his
+marrying early, nor was it until the decline of life that he became a husband
+and the father of a family.
+</p>
+</div>
+</body></html>

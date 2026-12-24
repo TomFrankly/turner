@@ -4,7 +4,7 @@ import { descendants, textOf } from './dom.ts';
 import type { DropListener } from './flow.ts';
 import { readHtml } from './html.ts';
 import { completeMeta, metaFromHeader, metaFromHtml } from './metadata.ts';
-import { buildSections } from './structure.ts';
+import { buildSections, titleAsPrinted } from './structure.ts';
 import { Stylesheet } from './stylesheet.ts';
 import { readText, splitBoilerplate } from './text.ts';
 
@@ -38,6 +38,7 @@ export function parseGutenbergHtml(
   const meta = completeMeta(metaFromHtml(document), overrides);
   const onDrop = options.onDrop ?? (() => {});
   const source = readHtml(document, new Stylesheet(css), onDrop);
+  if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
   return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
 }
 
@@ -53,6 +54,7 @@ export function parseGutenbergText(
   const onDrop = options.onDrop ?? (() => {});
   for (const part of [header, footer]) if (part.trim()) onDrop('boilerplate', part);
   const source = readText(body, onDrop);
+  if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
   return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
 }
 
