@@ -69,6 +69,7 @@ export class BookInteraction {
   private lastTime = 0;
   private peek: { leaf: FlyingLeaf; side: Side; foot: boolean } | null = null;
   private cursor = '';
+  private readonly touchAction: string;
 
   constructor(
     book: BookObject,
@@ -80,6 +81,7 @@ export class BookInteraction {
     this.camera = camera;
     this.element = element;
     this.options = options;
+    this.touchAction = element.style.touchAction;
     element.style.touchAction = 'none';
     // Capturing puts `active` up before camera controls on the same element see the event.
     const listen = { signal: this.abort.signal, capture: true };
@@ -101,6 +103,7 @@ export class BookInteraction {
     this.letGo();
     this.setPeek(null);
     this.setCursor('');
+    this.element.style.touchAction = this.touchAction;
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
