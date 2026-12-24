@@ -1,3 +1,4 @@
+import { FEEL } from './feel.ts';
 import { SheetSolver, TICK } from './solver.ts';
 import type {
   PaperMaterial,
@@ -23,8 +24,7 @@ export const PAPER_100GSM: Readonly<PaperMaterial> = {
  * instead of catching up, so a slow frame costs at most twice a normal one and cannot snowball.
  */
 export const MAX_FRAME = 1 / 30;
-/** How the fingertips follow the pointer: natural frequency (1/s; the lag is 2/ω) and top speed (cm/s). */
-const HAND_RESPONSE = 75;
+/** Top speed of the fingertips, cm/s. */
 const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
@@ -305,7 +305,15 @@ export class PaperSheet {
     this.rememberTick();
     this.solver.setTurned(this._progress);
     this.moveHand();
-    if (!this.grabbed) this.guideFall();
+    this.solver.cushion = FEEL.cushion;
+    // A page in the hand should not seem to stick to the stack.
+    this.solver.clinging = !this.grabbed;
+    if (this.held) {
+      this.steady(FEEL.heldDamping, this.handSpin());
+    } else if (!this.grabbed) {
+      this.steady(FEEL.fallDamping, this.pageSpin());
+      this.guideFall();
+    }
     this.solver.beginTick();
   }
 
@@ -386,25 +394,23 @@ export class PaperSheet {
     const raised = floor + 2 * TIGHTEST_CURL * loop * (2 - loop);
     if (!(y > raised)) y = raised;
 
-    let dx = x - solver.spineX;
-    let dy = y - solver.spineY;
-    let dz = z - anchorZ;
-    const distance = Math.hypot(dx, dy, dz);
-    if (distance > 1e-6) {
-      dx /= distance;
-      dy /= distance;
-      dz /= distance;
-      // The bound edge is a whole line of anchors. A hold that slides along z is limited by the far
-      // end of the spine, at distance `far` from the anchor: |t·d|² + 2·t·|dz|·far ≤ reach².
-      // At that limit the page would hang from one point of the spine; TAUTNESS keeps well clear.
-      const far = this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1);
-      const b = Math.abs(dz) * far * TAUTNESS;
-      const limit = Math.sqrt(b * b + reach * reach) - b;
-      const t = Math.min(distance, limit);
-      goal[0] = solver.spineX + dx * t;
-      goal[1] = solver.spineY + dy * t;
-      goal[2] = anchorZ + dz * t;
-    }
+    // The bound edge is a whole line of anchors. A hold that slides by ζ along the spine is limited by
+    // its far end, at distance `far` from the anchor: ρ² + ζ² + 2·ζ·far ≤ reach², with ρ the distance
+    // from the spine. At that limit the page would hang from one point; TAUTNESS keeps well clear.
+    // In terms of ρ and ζ + b this is a circle, on which the nearest point is easily found.
+    const dx = x - solver.spineX;
+    const dy = y - solver.spineY;
+    const dz = z - anchorZ;
+    const radius = Math.hypot(dx, dy);
+    const far = this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1);
+    const b = far * TAUTNESS;
+    const distance = Math.hypot(radius, Math.abs(dz) + b);
+    const shrink = Math.min(Math.sqrt(b * b + reach * reach) / distance, 1);
+    const slide = (Math.abs(dz) + b) * shrink - b;
+    const kept = slide > 0 ? shrink : Math.min(reach / radius, 1);
+    goal[0] = solver.spineX + dx * kept;
+    goal[1] = solver.spineY + dy * kept;
+    goal[2] = anchorZ + Math.sign(dz) * Math.max(slide, 0);
   }
 
   private moveHand(): void {
@@ -433,9 +439,13 @@ export class PaperSheet {
     const ax = goal[0]! - solver.handX;
     const ay = goal[1]! - solver.handY;
     const az = goal[2]! - solver.handZ;
-    const k = HAND_RESPONSE * TICK;
+    const pace = Math.hypot(handVelocity[0]!, handVelocity[1]!, handVelocity[2]!);
+    const response =
+      FEEL.calmResponse +
+      (FEEL.briskResponse - FEEL.calmResponse) * Math.min(pace / FEEL.briskSpeed, 1);
+    const k = response * TICK;
     const damp = 1 / (1 + 2 * k + k * k);
-    const pull = k * HAND_RESPONSE * damp;
+    const pull = k * response * damp;
     let vx = handVelocity[0]! * damp + ax * pull;
     let vy = handVelocity[1]! * damp + ay * pull;
     let vz = handVelocity[2]! * damp + az * pull;
@@ -452,6 +462,45 @@ export class PaperSheet {
     solver.handX += vx * TICK;
     solver.handY += vy * TICK;
     solver.handZ += vz * TICK;
+  }
+
+  /**
+   * Calms flapping and swinging at `rate` (1/s): slows whatever motion is not part of the page's
+   * turning about the spine at `spin` rad/s, so that the page neither trails nor stalls.
+   */
+  private steady(rate: number, spin: number): void {
+    const { solver, columns } = this;
+    const { count, x, y, vx, vy, vz } = solver;
+    const loss = 1 - Math.exp(-rate * TICK);
+    for (let i = 0; i < count; i++) {
+      if (i % columns === 0) continue;
+      vx[i] = vx[i]! - loss * (vx[i]! + spin * (y[i]! - solver.spineY));
+      vy[i] = vy[i]! - loss * (vy[i]! - spin * (x[i]! - solver.spineX));
+      vz[i] = vz[i]! * (1 - loss);
+    }
+  }
+
+  /** Angular velocity of the hand about the spine, rad/s. */
+  private handSpin(): number {
+    const { solver, handVelocity } = this;
+    const rx = solver.handX - solver.spineX;
+    const ry = solver.handY - solver.spineY;
+    return (rx * handVelocity[1]! - ry * handVelocity[0]!) / Math.max(rx * rx + ry * ry, 16);
+  }
+
+  /** Angular velocity about the spine of the page as a whole, rad/s. */
+  private pageSpin(): number {
+    const { solver } = this;
+    const { count, x, y, vx, vy } = solver;
+    let momentum = 0;
+    let inertia = 0;
+    for (let i = 0; i < count; i++) {
+      const rx = x[i]! - solver.spineX;
+      const ry = y[i]! - solver.spineY;
+      momentum += rx * vy[i]! - ry * vx[i]!;
+      inertia += rx * rx + ry * ry;
+    }
+    return momentum / inertia;
   }
 
   /**

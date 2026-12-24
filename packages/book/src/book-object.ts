@@ -41,11 +41,26 @@ export interface BookMotion {
   leaves: number;
 }
 
+/** A page has come down on a stack: the moment it is heard. It may take a little longer to lie flat. */
+export interface PageContact {
+  /** The same from lift to landing for one sheet in the air. */
+  leaf: number;
+  side: Side;
+  /** From the sheet's recent motion: 0 laid down, 1 turned briskly. */
+  strength: number;
+  /** Leaves carried by the sheet; more than one in a riffle. */
+  leaves: number;
+  /** Middle of the fore-edge, world centimetres. */
+  position: Vector3;
+}
+
 export interface BookEventMap extends Object3DEventMap {
   spreadchange: { state: BookState };
   statechange: { state: BookState };
   /** `motion` is reused between events; copy what you keep. */
   motion: { motion: BookMotion };
+  /** Precedes the `land` of the page's motion. `contact` is reused between events. */
+  contact: { contact: PageContact };
 }
 
 export interface BookObjectOptions {
@@ -114,6 +129,13 @@ export class BookObject extends Group<BookEventMap> {
     position: new Vector3(),
     velocity: new Vector3(),
     leaves: 1,
+  };
+  private readonly contact: PageContact = {
+    leaf: 0,
+    side: 'left',
+    strength: 0,
+    leaves: 1,
+    position: new Vector3(),
   };
   private readonly coverEdge = new Vector3();
   private coverDown = true;
@@ -439,7 +461,9 @@ export class BookObject extends Group<BookEventMap> {
         if (side !== leaf.lastSide) this.model.redirect(flight, side);
         else if (side !== flight.side) sheet.turnTo(flight.side);
         leaf.lastSide = sheet.side;
-        if (leaf.down && !flight.landed) {
+        const block = flight.side === 'left' ? this.leftBlock : this.rightBlock;
+        if (!flight.landed && leaf.takeTouch(block.profile)) this.reportContact(leaf, flight);
+        if (!flight.landed && leaf.isDown(block.profile)) {
           this.report('page', 'land', leaf.edge, leaf.edgeVelocity, flight.last - flight.first + 1);
           this.model.land(flight, (settled) => this.settle(settled));
         }
@@ -553,6 +577,16 @@ export class BookObject extends Group<BookEventMap> {
     if (down && !this.coverDown) this.report('cover', 'land', this.coverEdge, velocity, 0);
     if (!down && this.coverDown) this.report('cover', 'lift', this.coverEdge, velocity, 0);
     this.coverDown = down;
+  }
+
+  private reportContact(leaf: FlyingLeaf, flight: Flight): void {
+    const { contact } = this;
+    contact.leaf = flight.id;
+    contact.side = flight.side;
+    contact.strength = leaf.strength;
+    contact.leaves = flight.last - flight.first + 1;
+    this.local.localToWorld(contact.position.copy(leaf.edge));
+    this.dispatchEvent({ type: 'contact', contact });
   }
 
   private report(

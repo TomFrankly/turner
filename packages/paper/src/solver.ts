@@ -131,6 +131,13 @@ export class SheetSolver {
   spineX: number;
   spineY: number;
 
+  /**
+   * Resistance of the air squeezed between the sheet and what it nears, g/(cm²·s) at 1 cm, and
+   * whether it also resists parting, as it does until air has flowed back in.
+   */
+  cushion = 0.28;
+  clinging = false;
+
   /** Hand: held points, their weights (summing to 1), and where the fingertips are. */
   handCount = 0;
   handX = 0;
@@ -508,7 +515,7 @@ export class SheetSolver {
     const { count, x, y, z, vx, vy, vz, nx, ny, nz, near, slopeX, slopeZ, w, material } = this;
     const { seenX, seenY, seenZ } = this;
     const drag = ((0.5 * 1.2e-3 * 1.6) / material.density) * material.airDrag;
-    const cushion = 0.28 / material.density;
+    const cushion = this.cushion / material.density;
     const e = 0.05;
     for (let i = 0; i < count; i++) {
       if (w[i] === 0) continue;
@@ -529,7 +536,8 @@ export class SheetSolver {
       }
       const vn = vx[i]! * nx[i]! + vy[i]! * ny[i]! + vz[i]! * nz[i]!;
       let rate = 0.4 + drag * Math.abs(vn);
-      if (vy[i]! < 0) rate += (cushion * Math.abs(ny[i]!)) / (Math.max(gap, 0) + 0.6);
+      if (this.clinging || vy[i]! < 0)
+        rate += (cushion * Math.abs(ny[i]!)) / (Math.max(gap, 0) + 0.6);
       const dv = -vn * (1 - 1 / (1 + rate * TICK));
       vx[i] = vx[i]! + dv * nx[i]!;
       vy[i] = vy[i]! + dv * ny[i]!;

@@ -19,9 +19,17 @@ import type { StackProfile } from './stack-profile.ts';
 const LIFT_BLEND = 0.05;
 /** The same on landing. */
 const LANDING_BLEND = 0.1;
-/** A free sheet has landed, though not quite come to rest, when its edge is slower than this, cm/s. */
-const LANDING_SPEED = 14;
-const LANDING_PROGRESS = 0.985;
+/** A free sheet has landed, though not quite come to rest, when it is this close to the stack, cm. */
+const LANDING_DISTANCE = 0.15;
+/** Below this progress there is no need to measure. */
+const LANDING_PROGRESS = 0.98;
+/** It is heard to touch when this share of its outer half is within this distance of the stack, cm. */
+const TOUCH_SHARE = 0.3;
+const TOUCH_DISTANCE = 0.25;
+const TOUCH_PROGRESS = 0.85;
+/** Edge speed of a leaf turned briskly by hand, cm/s, and how quickly past speed is forgotten, s. */
+const BRISK = 90;
+const MOMENTUM_MEMORY = 0.35;
 /** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs a quarter as much. */
 export const GRIDS = { fine: [21, 29], coarse: [13, 17] } as const;
 const SUBDIVISIONS = { fine: 4, coarse: 5 } as const;
@@ -47,6 +55,10 @@ export class FlyingLeaf {
   /** Middle of the fore-edge and its velocity, book-local. */
   readonly edge = new Vector3();
   readonly edgeVelocity = new Vector3();
+
+  /** Greatest speed of the edge of late, fading, cm/s. */
+  private recentSpeed = 0;
+  private touched = false;
 
   private readonly surface: SheetSurface;
   private readonly dimensions: BookDimensions;
@@ -101,15 +113,50 @@ export class FlyingLeaf {
     return this.mesh.visible;
   }
 
-  /** Whether the sheet has come down on the stack it was bound for. */
-  get down(): boolean {
-    if (this.held || !this.flight) return false;
-    if (this.sheet.atRest) return true;
-    const { progress } = this.sheet;
-    const near = this.flight.side === 'left' ? progress : 1 - progress;
-    return (
-      near > LANDING_PROGRESS && !this.sheet.grabbed && this.edgeVelocity.length() < LANDING_SPEED
-    );
+  /** Whether the sheet has come down, in all its parts, on the stack of the given shape. */
+  isDown(profile: StackProfile): boolean {
+    const { flight, sheet, point } = this;
+    if (this.held || !flight) return false;
+    if (sheet.atRest) return true;
+    const near = flight.side === 'left' ? sheet.progress : 1 - sheet.progress;
+    if (near < LANDING_PROGRESS || sheet.grabbed) return false;
+    const { columns, rows, positions } = sheet;
+    for (const c of [columns >> 1, columns - 1]) {
+      profile.pointAt(c / (columns - 1), point);
+      for (let r = 0; r < rows; r++) {
+        const i = (r * columns + c) * 3;
+        const distance = Math.hypot(positions[i]! - point.x, positions[i + 1]! - point.y);
+        if (distance > LANDING_DISTANCE) return false;
+      }
+    }
+    return true;
+  }
+
+  /** How hard the sheet would come down, judged by its recent motion: 0 laid down, 1 turned briskly. */
+  get strength(): number {
+    return Math.min(1, this.recentSpeed / BRISK);
+  }
+
+  /** True once per descent, when enough of the sheet first meets the stack of the given shape. */
+  takeTouch(profile: StackProfile): boolean {
+    const { flight, sheet, point } = this;
+    if (this.held || !flight) return false;
+    const near = flight.side === 'left' ? sheet.progress : 1 - sheet.progress;
+    if (near < TOUCH_PROGRESS) this.touched = false;
+    if (near < TOUCH_PROGRESS || this.touched) return false;
+    const { columns, rows, positions } = sheet;
+    const from = columns >> 1;
+    let close = 0;
+    for (let c = from; c < columns; c++) {
+      profile.pointAt(c / (columns - 1), point);
+      for (let r = 0; r < rows; r++) {
+        const i = (r * columns + c) * 3;
+        const distance = Math.hypot(positions[i]! - point.x, positions[i + 1]! - point.y);
+        if (distance < TOUCH_DISTANCE) close++;
+      }
+    }
+    this.touched = close >= TOUCH_SHARE * (columns - from) * rows;
+    return this.touched;
   }
 
   /** Lifts off from `side`, whose top page has the shape of `profile`. */
@@ -125,6 +172,8 @@ export class FlyingLeaf {
     this.surface.update(this.sheet.positions);
     this.readEdge();
     this.edgeVelocity.set(0, 0, 0);
+    this.recentSpeed = 0;
+    this.touched = false;
   }
 
   /** The leaf has joined a stack; from here on the mesh only eases into that stack's shape. */
@@ -156,6 +205,10 @@ export class FlyingLeaf {
     this.readEdge();
     if (dt > 0) {
       this.edgeVelocity.set(this.edge.x - x, this.edge.y - y, this.edge.z - z).divideScalar(dt);
+      this.recentSpeed = Math.max(
+        this.edgeVelocity.length(),
+        this.recentSpeed * Math.exp(-dt / MOMENTUM_MEMORY),
+      );
     }
   }
 

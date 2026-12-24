@@ -1,4 +1,4 @@
-import type { BookMotion } from '@turner/book';
+import type { BookMotion, PageContact } from '@turner/book';
 import type { Mood } from '@turner/scene';
 import type { ReadingSession } from '../session.ts';
 import type { SoundMode } from './mode.ts';
@@ -48,8 +48,14 @@ export class Sounds {
         closing: state.phase === 'closing',
       });
     };
+    const onContact = ({ contact }: { contact: PageContact }) =>
+      this.settle(contact.position.x / session.book.dimensions.pageWidth, contact.strength);
     session.addEventListener('motion', onMotion);
-    return () => session.removeEventListener('motion', onMotion);
+    session.addEventListener('contact', onContact);
+    return () => {
+      session.removeEventListener('motion', onMotion);
+      session.removeEventListener('contact', onContact);
+    };
   }
 
   get mode(): SoundMode {

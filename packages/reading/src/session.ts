@@ -4,6 +4,7 @@ import {
   type BookMotion,
   type BookPhase,
   type JacketArt,
+  type PageContact,
   type PageTexturesOptions,
 } from '@turner/book';
 import type { BookDimensions, TocEntry } from '@turner/core';
@@ -74,6 +75,8 @@ export interface ReadingEvents {
   place: { page: number | null };
   /** `motion` is reused between events; copy what you keep. */
   motion: { motion: BookMotion };
+  /** A page has come down on a stack. `contact` is reused between events too. */
+  contact: { contact: PageContact };
   /** The pointer has taken hold of the book, or let go. */
   hold: { active: boolean };
   /** A book put down on a desk has touched it, at this place in the world. */
@@ -496,6 +499,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       this.#announcePlace();
     });
     book.addEventListener('motion', ({ motion }) => this.dispatchEvent({ type: 'motion', motion }));
+    book.addEventListener('contact', ({ contact }) =>
+      this.dispatchEvent({ type: 'contact', contact }),
+    );
     this.stage.anchor.add(book);
     book.visible = true;
     this.stage.views?.setBookExtent(extentOf(book.dimensions));
