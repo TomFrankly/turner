@@ -442,8 +442,8 @@ export function trim(j: Joiner, spec: BookcaseSpec, width: number, cases: number
   );
 }
 
-/** A brass frame for a card, 11 by 3.6 cm, its back at z = 0. */
-export const LABEL = { width: 11, height: 3.6, card: { width: 9.9, height: 2.7 } } as const;
+/** A brass frame for a card, its back at z = 0; as large as the frieze allows, to be read across a room. */
+export const LABEL = { width: 21, height: 5, card: { width: 20, height: 4.1 } } as const;
 
 export function labelHolder(): BufferGeometry {
   const j = new Joiner();

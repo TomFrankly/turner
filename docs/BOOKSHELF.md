@@ -24,6 +24,10 @@ source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶
 | `apps/library`    | The shelf and the reader together                                                                            |
 | `apps/notion`     | The library as a Notion custom block                                                                         |
 
+The shelf and an opened book show the same design: `TakenBook.artwork()` composes at reading resolution what the shelf
+paints small. Books of 24 pages or fewer are stapled pamphlets, about 0.3 cm thick. A `BookObject` cannot be as thin, so
+the reader scales it to `TakenBook.size`.
+
 The types that join them are in `packages/core/src/library.ts`.
 
 ## Entry points
@@ -37,14 +41,18 @@ fromRows(rows: Iterable<Row>, mapping: ColumnMapping): ShelfBook[];   // SQLite,
 
 // @turner/shelf
 class ShelfScene {
-  constructor(options: { arrangement: LibraryArrangement; books: ShelfBook[]; artwork: ArtworkSource });
+  /** Books are designed by `@turner/cover`; `artwork` supplies finished jackets instead, where there are any. */
+  constructor(options: { arrangement; books: ShelfBook[]; artwork?: ArtworkSource; setting?: 'room' | 'plain'; mood?; quality? });
   readonly object: THREE.Group;
   setArrangement(arrangement, books): void;           // books slide to their new places
   pick(raycaster): string | null;  hover(bookId | null): void;
   /** Lifts a book out and hands over its world pose, so that a real `BookObject` can take its place. */
-  take(bookId): TakenBook;  putBack(bookId): Promise<void>;
-  update(dt): boolean;  dispose(): void;
+  take(bookId, options?: { to?: Pose }): TakenBook;  putBack(bookId, options?: { from?: Pose }): Promise<void>;
+  /** Paints and moves what is due, for the view about to be rendered. False if the picture is unchanged. */
+  update(dt, view: { renderer: WebGLRenderer; camera: PerspectiveCamera }): boolean;
+  dispose(): void;
 }
+class ShelfStage {}                                   // renderer, scene, camera and browser for one canvas
 class ShelfBrowser {}                                 // camera and input: pan along the wall, step to a bookcase, focus a book
 ```
 

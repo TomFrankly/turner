@@ -1,5 +1,5 @@
 import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { AdaptiveResolution, Pipeline, QUALITY } from './neighbours.ts';
+import { AdaptiveResolution, Pipeline, QUALITY } from '@turner/scene';
 import { ShelfBrowser, type ShelfBrowserOptions } from './shelf-browser.ts';
 import { ShelfScene, type ShelfSceneOptions } from './shelf-scene.ts';
 

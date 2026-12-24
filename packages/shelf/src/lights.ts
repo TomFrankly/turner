@@ -24,7 +24,7 @@ import {
   WebGLRenderTarget,
   type WebGLRenderer,
 } from 'three';
-import { NOISE } from './neighbours.ts';
+import { NOISE } from '@turner/scene';
 import type { Plan } from './setting.ts';
 
 export type Mood = 'afternoon' | 'evening';
@@ -279,14 +279,16 @@ export class Lights extends Group {
     const lit = Math.min(1, Math.max(0, (dusk - 0.35) / 0.5));
     const wasOn = this.lampOn;
     const lamplight = Math.max(lit * lit * (3 - 2 * lit), 1.1 * this.turned);
-    this.lamp.intensity = 88000 * lamplight * this.spread ** 2;
+    this.lamp.intensity = 88000 * lamplight * this.spread ** 2.35;
     if (this.lampOn !== wasOn) this.refresh();
   }
 
   /** Strength of the light the room reflects. */
   get environmentIntensity(): number {
     const { afternoon: a, evening: b } = LEVELS;
-    return a.environment + (b.environment - a.environment) * this.dusk;
+    // Eyes adapt: seen from further off, a dark library shows more of itself.
+    const evening = b.environment * (1 + 0.45 * (this.spread - 1));
+    return a.environment + (evening - a.environment) * this.dusk;
   }
 
   paint(renderer: WebGLRenderer, time: number, animate: boolean): void {

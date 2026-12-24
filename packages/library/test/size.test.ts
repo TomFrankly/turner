@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ShelfBook } from '@turner/core';
-import { bindingOf, deriveColor, deriveSize, parseColor, syntheticLibrary } from '../src/index.ts';
+import {
+  bindingOf,
+  deriveColor,
+  deriveSize,
+  isPamphlet,
+  parseColor,
+  syntheticLibrary,
+} from '../src/index.ts';
 
 const book = (rest: Partial<ShelfBook> = {}): ShelfBook => ({
   id: 'x',
@@ -66,6 +73,17 @@ describe('deriveSize', () => {
         expect(side).toBeGreaterThan(0);
         expect(side).toBeLessThanOrEqual(60);
       }
+  });
+
+  it('stitches a few pages into a pamphlet, without boards', () => {
+    const note = book({ wordCount: 180 });
+    expect(isPamphlet(note)).toBe(true);
+    expect(deriveSize(note).thickness).toBeCloseTo(0.3, 2);
+    expect(bindingOf(note)).toMatchObject({ boardSquare: 0, leafCount: 6 });
+    expect(deriveSize(book({ wordCount: 6000 })).thickness).toBeLessThan(0.5);
+    expect(deriveSize(book({ pageCount: 25 })).thickness).toBeGreaterThan(0.7);
+    // Of unknown length, a book is taken for a book.
+    expect(isPamphlet(book({}))).toBe(false);
   });
 
   it('matches the book that the reader binds', () => {

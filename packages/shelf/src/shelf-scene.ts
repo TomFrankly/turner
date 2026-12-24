@@ -6,7 +6,7 @@ import type {
   LibraryArrangement,
   ShelfBook,
 } from '@turner/core';
-import type { JacketPalette } from '@turner/cover';
+import type { Binding, JacketPalette } from '@turner/cover';
 import {
   EventDispatcher,
   Group,
@@ -16,6 +16,7 @@ import {
   Mesh,
   type MeshStandardMaterial,
   type PerspectiveCamera,
+  type PlaneGeometry,
   Quaternion,
   type Raycaster,
   Vector2,
@@ -24,7 +25,6 @@ import {
   type WebGLRenderTarget,
 } from 'three';
 import { Atmosphere } from './atmosphere.ts';
-import type { BindingKind } from './dress.ts';
 import {
   carcaseGeometry,
   Joiner,
@@ -36,10 +36,10 @@ import {
   standGeometry,
   trim,
 } from './joinery.ts';
-import { Labels } from './labels.ts';
+import { caseLabels, Labels, shelfLabels } from './labels.ts';
 import { bakeReflections, Lights, type Mood } from './lights.ts';
 import { gliding, type Motion, moving, reversed, taking } from './motion.ts';
-import { type Quality, QUALITY, Spring } from './neighbours.ts';
+import { type Quality, QUALITY, Spring } from '@turner/scene';
 import {
   copyPose,
   fromReader,
@@ -55,8 +55,13 @@ import { brass, Walnut } from './surfaces.ts';
 import { type Volume, Volumes } from './volumes.ts';
 import { type ArtworkSource, Wardrobe } from './wardrobe.ts';
 
+/** An arrangement and, optionally, the names of the groups in it, each set on the shelf where it begins. */
+export interface ShelfArrangement extends LibraryArrangement {
+  shelfLabels?: readonly { bookcase: number; shelf: number; x: number; text: string }[];
+}
+
 export interface ShelfSceneOptions {
-  arrangement: LibraryArrangement;
+  arrangement: ShelfArrangement;
   books: readonly ShelfBook[];
   /** Finished jackets, for books that have them. */
   artwork?: ArtworkSource;
@@ -82,11 +87,11 @@ export interface TakenBook {
    */
   position: Vector3;
   quaternion: Quaternion;
-  binding: BindingKind;
+  binding: Binding;
   palette: JacketPalette;
   /** Resolves once the book has arrived where it is to be held. */
   settled: Promise<void>;
-  /** The case as it looks here, at reading resolution, for `BookObjectOptions.cover`. */
+  /** The same design at reading resolution, for `BookObjectOptions.cover`. */
   artwork(): Promise<CoverArt>;
   /** Stops drawing the book, once something else stands in its place. */
   release(): void;
@@ -146,7 +151,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
   /** Movements become short glides, and the air is still. Follows the system preference. */
   reducedMotion: boolean;
 
-  private current: LibraryArrangement;
+  private current: ShelfArrangement;
   private readonly quality;
   private readonly plain: boolean;
   private readonly wardrobe: Wardrobe;
@@ -159,14 +164,16 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
   private readonly trimWood = new Walnut();
   private readonly brass = brass();
   private readonly setting: Setting;
-  private readonly labels = new Labels();
+  private readonly labels = new Labels(caseLabels());
+  private readonly groups = new Labels(shelfLabels());
   private readonly lights: Lights;
   private readonly atmosphere: Atmosphere | null;
   private reflections: WebGLRenderTarget | null = null;
   /** The specification and floor plan that the furniture was built for. */
   private furnished = '';
   private furniture: Mesh[] = [];
-  private stands: InstancedMesh | null = null;
+  /** What changes with the books: stands and the names of groups. */
+  private fittings: InstancedMesh[] = [];
   private ladders: Ladder[] = [];
 
   private readonly dusk: Spring;
@@ -217,7 +224,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.ready = Promise.all([assets, lettered]).then(() => undefined);
   }
 
-  get arrangement(): LibraryArrangement {
+  get arrangement(): ShelfArrangement {
     return this.current;
   }
 
@@ -249,10 +256,12 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
   }
 
   /** Moves to another arrangement, of the same books or others. Books slide to their new places. */
-  setArrangement(arrangement: LibraryArrangement, books: readonly ShelfBook[]): void {
+  setArrangement(arrangement: ShelfArrangement, books: readonly ShelfBook[]): void {
     this.current = arrangement;
     this.hover(null);
-    if (books.length > this.volumes.capacity) this.enlarge(books.length);
+    // Books on their way out keep their places until they are gone.
+    const needed = this.entries.size + books.filter(({ id }) => !this.entries.has(id)).length;
+    if (needed > this.volumes.capacity) this.enlarge(needed);
     this.volumes.reserveCovers(countFacing(arrangement));
     this.furnish();
     this.stock(books, true);
@@ -266,8 +275,12 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     return this.entries.get(bookId)?.placement;
   }
 
-  /** The book under a ray, or null. */
+  /** The book under a ray, or null. A pamphlet is thin, so a near miss counts where nothing else is hit. */
   pick(raycaster: Raycaster): string | null {
+    return this.nearest(raycaster, 0) ?? this.nearest(raycaster, 0.5);
+  }
+
+  private nearest(raycaster: Raycaster, margin: number): string | null {
     const ray = raycaster.ray.clone().applyMatrix4(this.object.matrixWorld.clone().invert());
     let nearest = this.obstacle(ray.origin, ray.direction);
     let found: string | null = null;
@@ -287,8 +300,8 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
       const t = enterBox(
         origin,
         direction,
-        [-size.thickness / 2, 0, -size.width / 2],
-        [size.thickness / 2, size.height, size.width / 2],
+        [-size.thickness / 2 - margin, 0, -size.width / 2],
+        [size.thickness / 2 + margin, size.height, size.width / 2],
       );
       if (t < nearest) [nearest, found] = [t, volume.book.id];
     }
@@ -378,7 +391,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     entry.ease.snap(0);
     entry.state = 'taken';
     const settled = this.play(entry, motion);
-    const { binding, palette } = this.wardrobe.look(book);
+    const { binding, palette } = this.wardrobe.look(book, size);
     entry.taken = {
       book,
       size,
@@ -473,6 +486,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     const height = renderer.getDrawingBufferSize(drawingBuffer).y;
     if (this.loaded) {
       if (this.labels.paint(renderer)) changed = true;
+      if (this.groups.paint(renderer)) changed = true;
       if (this.volumes.prepare(renderer, camera, height, step)) changed = true;
       if (this.onLettered && !this.volumes.unlettered) {
         this.onLettered();
@@ -492,6 +506,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.volumes.dispose();
     this.setting.dispose();
     this.labels.dispose();
+    this.groups.dispose();
     this.lights.dispose();
     this.atmosphere?.dispose();
     this.reflections?.dispose();
@@ -538,6 +553,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
       this.trimWood,
       this.brass,
       this.labels.material,
+      this.groups.material,
       ...this.setting.materials,
     ];
   }
@@ -786,7 +802,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
   private furnish(): void {
     const { spec, bookcases } = this.current;
     const plan = JSON.stringify([spec, bookcases]);
-    this.clearStands();
+    this.clearFittings();
     if (plan !== this.furnished) {
       this.furnished = plan;
       this.runs = findRuns(this.current);
@@ -794,6 +810,7 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
       this.build();
     }
     this.placeStands();
+    this.nameGroups();
     this.volumes.shadowsChanged = true;
   }
 
@@ -888,19 +905,52 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     });
     stands.castShadow = stands.receiveShadow = true;
     stands.computeBoundingSphere();
-    this.stands = stands;
+    this.fittings.push(stands);
     this.object.add(stands);
   }
 
-  private clearStands(): void {
-    this.stands?.geometry.dispose();
-    this.stands?.removeFromParent();
-    this.stands?.dispose();
-    this.stands = null;
+  /** Letters the front edge of a shelf where a group of books begins above it. */
+  private nameGroups(): void {
+    const { shelfLabels, spec, bookcases } = this.current;
+    if (!shelfLabels?.length) return;
+    const cases = new Map(bookcases.map((place) => [place.index, place]));
+    const { floors } = measure(spec);
+    const key = ({ bookcase, shelf }: { bookcase: number; shelf: number }) =>
+      `${bookcase}/${shelf}`;
+    // Where groups are short, a name gives way to the next.
+    const shown = shelfLabels.filter((label, i) => {
+      const next = shelfLabels[i + 1];
+      const end = next && key(next) === key(label) ? next.x : spec.shelfWidth / 2;
+      return cases.has(label.bookcase) && end - label.x > label.text.length * 0.8;
+    });
+    if (!shown.length) return;
+    const names = this.groups.build(shown.map(({ text }) => text));
+    shown.forEach(({ bookcase, shelf, x }, i) => {
+      const { width } = (names.geometry as PlaneGeometry).parameters;
+      const at = new Matrix4().makeTranslation(
+        Math.max(x, -spec.shelfWidth / 2 + 0.6) + width / 2,
+        floors[shelf]! - spec.board / 2,
+        spec.shelfDepth - 0.09,
+      );
+      names.setMatrixAt(i, caseMatrix(cases.get(bookcase)!).multiply(at));
+    });
+    names.receiveShadow = true;
+    names.computeBoundingSphere();
+    this.fittings.push(names);
+    this.object.add(names);
+  }
+
+  private clearFittings(): void {
+    for (const mesh of this.fittings) {
+      mesh.geometry.dispose();
+      mesh.removeFromParent();
+      mesh.dispose();
+    }
+    this.fittings = [];
   }
 
   private clearFurniture(): void {
-    this.clearStands();
+    this.clearFittings();
     for (const mesh of this.furniture) {
       mesh.removeFromParent();
       mesh.geometry.dispose();
@@ -1031,7 +1081,12 @@ const sameBook = (a: ShelfBook, b: ShelfBook): boolean =>
     a.author === b.author &&
     a.year === b.year &&
     a.color === b.color &&
-    a.coverUrl === b.coverUrl);
+    a.category === b.category &&
+    a.date === b.date &&
+    a.pageCount === b.pageCount &&
+    a.wordCount === b.wordCount &&
+    a.coverUrl === b.coverUrl &&
+    JSON.stringify(a.icon) === JSON.stringify(b.icon));
 
 /** Distance along a ray to a box, or Infinity. */
 function enterBox(

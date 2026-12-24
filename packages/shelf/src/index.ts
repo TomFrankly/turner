@@ -1,5 +1,6 @@
 export {
   ShelfScene,
+  type ShelfArrangement,
   type ShelfEventMap,
   type ShelfSceneOptions,
   type ShelfView,
@@ -13,6 +14,5 @@ export {
 } from './shelf-browser.ts';
 export { ShelfStage, type ShelfStageOptions } from './shelf-stage.ts';
 export { fromReader, toReader, type Pose } from './pose.ts';
-export type { BindingKind } from './dress.ts';
 export type { Mood } from './lights.ts';
 export type { ArtworkSource } from './wardrobe.ts';

@@ -10,7 +10,7 @@ import {
   Vector4,
 } from 'three';
 import { measure } from './joinery.ts';
-import { NOISE } from './neighbours.ts';
+import { NOISE } from '@turner/scene';
 
 const WALNUT = {
   color: new URL('../assets/walnut-color.webp', import.meta.url).href,

@@ -1,38 +1,54 @@
 import type { BookSize, CoverArt, ShelfBook } from '@turner/core';
-import { type BookDress, dress, paletteAround } from './dress.ts';
-import { hash, loadFonts, paletteFromPixels } from './neighbours.ts';
-import { drawImageCover, paintBack, paintFront, paintSpine } from './paint.ts';
+import {
+  composeCover,
+  composeJacket,
+  type CoverDesign,
+  type CoverImage,
+  designCover,
+  loadBookImages,
+  loadFonts,
+  paintFront,
+  paintSpine,
+  type JacketSpec,
+  type PaintOptions,
+} from '@turner/cover';
 import type { Context2D, Rect } from './sheet.ts';
 
 /**
  * Where finished artwork comes from, for books that have more than a `coverUrl`: a composed jacket, for
- * instance. Panels left out are designed here to match the front.
+ * instance. Panels left out are designed here, in the colour of the rest.
  */
 export interface ArtworkSource {
   artwork(book: ShelfBook, size: BookSize): Promise<Partial<CoverArt> | undefined>;
 }
 
-type Panel = CoverArt['front'];
-
+/** What has been found for a book: finished panels, or pictures to design with. */
 interface Art {
-  front?: Panel;
-  spine?: Panel;
-  back?: Panel;
-  colors?: { cloth?: string; endpaper?: string };
+  given?: Partial<CoverArt>;
+  art?: CoverImage;
+  icon?: CoverImage;
 }
+
+/** Marks gold leaf in the alpha channel of a painted panel: this is gold, 1 is anything else. */
+export const LEAF_ALPHA = 0.5;
 
 /** Pictures being fetched at once, and decoded ones kept. */
 const CONCURRENCY = 6;
 const KEPT = 48;
 /** Tall enough for the largest cover on the shelf; the book in the hand loads its own. */
-const PICTURE_HEIGHT = 1100;
+const PICTURE_SIZE = 1100;
+/** Pictures that take longer than this are done without, ms. */
+const PATIENCE = 20_000;
 
 /** Decides how each book looks, and draws it. */
 export class Wardrobe {
   readonly ready: Promise<void>;
-  private readonly looks = new Map<string, BookDress>();
-  private readonly pictures = new Map<string, Art | null>();
-  private readonly pending = new Map<string, Promise<Art | null>>();
+  private readonly looks = new Map<string, JacketSpec>();
+  /** Decoded pictures, the latest used last. */
+  private readonly pictures = new Map<string, Art>();
+  /** Books whose pictures have been asked for and answered, whether or not they are still in memory. */
+  private readonly studied = new Set<string>();
+  private readonly pending = new Map<string, Promise<void>>();
   private readonly waiting: (() => void)[] = [];
   private active = 0;
 
@@ -41,31 +57,35 @@ export class Wardrobe {
     this.ready = loadFonts().catch(() => undefined);
   }
 
-  look(book: ShelfBook): BookDress {
+  look(book: ShelfBook, size: BookSize): CoverDesign {
     let look = this.looks.get(book.id);
-    if (!look) this.looks.set(book.id, (look = dress(book)));
-    return look;
+    if (!look) {
+      look = designCover(book, undefined, { size });
+      this.looks.set(book.id, look);
+    }
+    return look.design!;
   }
 
   /** Forgets a book whose details have changed. */
   forget(id: string): void {
     this.looks.delete(id);
-    this.pictures.delete(id);
+    this.studied.delete(id);
+    this.release(id);
   }
 
-  hasArt(book: ShelfBook): boolean {
-    return this.source !== undefined || book.coverUrl !== undefined;
+  /** Whether there may be pictures of a book that its design does not yet take into account. */
+  awaitsArt(book: ShelfBook): boolean {
+    return hasPictures(book, this.source) && !this.studied.has(book.id);
   }
 
-  /** Artwork already in memory: undefined if never asked for, null if there is none. */
-  peek(book: ShelfBook): Art | null | undefined {
-    return this.pictures.get(book.id);
+  /** Whether everything that a design shows is at hand, so that it can be painted now. */
+  isPaintable(book: ShelfBook): boolean {
+    return !hasPictures(book, this.source) || this.pictures.has(book.id);
   }
 
-  /** Fetches artwork. Afterwards `look` may answer with colours taken from it. */
-  load(book: ShelfBook, size: BookSize): Promise<Art | null> {
-    const known = this.pictures.get(book.id);
-    if (known !== undefined) return Promise.resolve(known);
+  /** Fetches pictures, after which `look` answers with a design made for them. Never rejects. */
+  load(book: ShelfBook, size: BookSize): Promise<void> {
+    if (this.pictures.has(book.id)) return Promise.resolve();
     let request = this.pending.get(book.id);
     if (!request) {
       request = this.fetch(book, size).finally(() => this.pending.delete(book.id));
@@ -75,111 +95,115 @@ export class Wardrobe {
   }
 
   spine(ctx: Context2D, area: Rect, book: ShelfBook, size: BookSize): void {
-    const panel = this.peek(book)?.spine;
-    if (panel) drawImageCover(ctx, panel, area, size.thickness / size.height);
-    else paintSpine(ctx, area, book, this.look(book), size);
+    const panel = this.recall(book)?.given?.spine;
+    if (panel) drawPanel(ctx, panel, area, size.thickness / size.height);
+    else paintSpine(ctx, area, this.look(book, size), size, this.options(book));
   }
 
   front(ctx: Context2D, area: Rect, book: ShelfBook, size: BookSize): void {
-    const panel = this.peek(book)?.front;
-    if (panel) drawImageCover(ctx, panel, area, size.width / size.height);
-    else paintFront(ctx, area, book, this.look(book), size);
+    const panel = this.recall(book)?.given?.front;
+    if (panel) drawPanel(ctx, panel, area, size.width / size.height);
+    else paintFront(ctx, area, this.look(book, size), size, this.options(book));
   }
 
-  /** The whole case at reading resolution, drawn exactly as on the shelf. */
-  async compose(book: ShelfBook, size: BookSize, pixelsPerCm = 72): Promise<CoverArt> {
-    await this.ready;
-    const art = await this.load(book, size);
-    const look = this.look(book);
-    const panel = (width: number, draw: (ctx: Context2D, area: Rect) => void) => {
-      const canvas = new OffscreenCanvas(
-        Math.max(1, Math.round(width * pixelsPerCm)),
-        Math.round(size.height * pixelsPerCm),
-      );
-      const ctx = canvas.getContext('2d')!;
-      draw(ctx, { x: 0, y: 0, width: canvas.width, height: canvas.height });
-      // The alpha channel carries the gold; here the leaf is only a colour.
-      ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = look.palette.accent;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      return canvas;
-    };
-    return {
-      front: panel(size.width, (ctx, area) => this.front(ctx, area, book, size)),
-      spine: panel(size.thickness, (ctx, area) => this.spine(ctx, area, book, size)),
-      back: art?.back ?? panel(size.width, (ctx, area) => paintBack(ctx, area, book, look, size)),
-      clothColor: look.palette.accent,
-      endpaperColor: art?.colors?.endpaper ?? look.palette.endpaper,
-    };
+  /** The whole cover at reading resolution. */
+  async compose(book: ShelfBook, size: BookSize): Promise<CoverArt> {
+    const given = await this.source?.artwork(book, size).catch(() => undefined);
+    if (given?.front && given.spine && given.back && given.clothColor && given.endpaperColor)
+      return given as CoverArt;
+    if (!given) return composeCover(book, { size });
+    // The panels that are missing, as they are on the shelf.
+    await this.load(book, size);
+    return { ...(await composeJacket(this.looks.get(book.id)!)), ...given };
   }
 
-  private async fetch(book: ShelfBook, size: BookSize): Promise<Art | null> {
+  private options(book: ShelfBook): PaintOptions {
+    const pictures = this.recall(book);
+    return { art: pictures?.art, icon: pictures?.icon, leafAlpha: LEAF_ALPHA };
+  }
+
+  private recall(book: ShelfBook): Art | undefined {
+    const art = this.pictures.get(book.id);
+    if (art) {
+      this.pictures.delete(book.id);
+      this.pictures.set(book.id, art);
+    }
+    return art;
+  }
+
+  private async fetch(book: ShelfBook, size: BookSize): Promise<void> {
     if (this.active >= CONCURRENCY) await new Promise<void>((go) => this.waiting.push(go));
     this.active++;
-    let art: Art | null = null;
     try {
-      const given = await this.source?.artwork(book, size);
-      if (given) {
-        art = { ...given, colors: { cloth: given.clothColor, endpaper: given.endpaperColor } };
-      } else if (book.coverUrl) {
-        art = { front: await loadPicture(book.coverUrl) };
-      }
-      if (art) this.recolour(book, art);
-    } catch {
-      // A missing picture is not worth an error: the book keeps its designed cover.
-      art = null;
+      const given = await this.source?.artwork(book, size).catch(() => undefined);
+      const finished = given?.front && given.spine;
+      const images = finished
+        ? {}
+        : await loadBookImages(book, {
+            maxSize: PICTURE_SIZE,
+            signal: AbortSignal.timeout(PATIENCE),
+          });
+      const spec = designCover(dyed(book, given), images.art, { size });
+      this.looks.set(book.id, given?.front ? asJacket(spec) : spec);
+      this.pictures.set(book.id, { ...images, ...(given && { given }) });
+      this.studied.add(book.id);
+      this.evict();
     } finally {
       this.active--;
       this.waiting.shift()?.();
     }
-    this.pictures.set(book.id, art);
-    this.evict();
-    return art;
-  }
-
-  /** Takes the colour of the spine from the front, unless the owner chose one. */
-  private recolour(book: ShelfBook, art: Art): void {
-    const look = this.look(book);
-    const pick = hash(book.title) / 2 ** 32;
-    let accent = art.colors?.cloth;
-    if (!accent && !book.color && art.front)
-      accent = paletteFromPixels(thumbnail(art.front)).accent;
-    if (!accent || !/^#[0-9a-f]{6}$/i.test(accent)) return;
-    this.looks.set(book.id, {
-      ...look,
-      binding: 'jacket',
-      gilt: false,
-      palette: paletteAround(accent, pick),
-    });
   }
 
   private evict(): void {
-    for (const [id, art] of this.pictures) {
+    for (const id of this.pictures.keys()) {
       if (this.pictures.size <= KEPT) return;
-      if (!art) continue;
-      if (art.front instanceof ImageBitmap) art.front.close();
-      this.pictures.delete(id);
+      this.release(id);
     }
+  }
+
+  private release(id: string): void {
+    const art = this.pictures.get(id);
+    art?.art?.bitmap.close();
+    art?.icon?.bitmap.close();
+    this.pictures.delete(id);
   }
 }
 
-async function loadPicture(url: string): Promise<ImageBitmap> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load ${url}: ${response.status}`);
-  const full = await createImageBitmap(await response.blob());
-  if (full.height <= PICTURE_HEIGHT) return full;
-  const reduced = await createImageBitmap(full, {
-    resizeHeight: PICTURE_HEIGHT,
-    resizeWidth: Math.round((full.width * PICTURE_HEIGHT) / full.height),
-    resizeQuality: 'high',
-  });
-  full.close();
-  return reduced;
+const hasPictures = (book: ShelfBook, source: ArtworkSource | undefined): boolean =>
+  source !== undefined ||
+  book.coverUrl !== undefined ||
+  (book.icon !== undefined && 'url' in book.icon);
+
+/** A book in the colour of the panels that its owner supplied. */
+const dyed = (book: ShelfBook, given: Partial<CoverArt> | undefined): ShelfBook =>
+  given?.clothColor ? { ...book, color: given.clothColor } : book;
+
+/** Finished artwork is printed on paper, whatever would have been designed for the book. */
+function asJacket(spec: JacketSpec): JacketSpec {
+  const design = spec.design!;
+  if (design.binding === 'booklet') return spec;
+  return { ...spec, design: { ...design, binding: 'jacket', gilt: false } };
 }
 
-function thumbnail(image: Panel): Uint8ClampedArray {
-  const canvas = new OffscreenCanvas(32, 48);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(image, 0, 0, 32, 48);
-  return ctx.getImageData(0, 0, 32, 48).data;
+/** Fills an area with a picture, trimmed to the shape of the panel that the area stands for. */
+function drawPanel(
+  ctx: Context2D,
+  image: CoverArt['front'],
+  { x, y, width, height }: Rect,
+  aspect: number,
+): void {
+  const crop = Math.min(image.width, image.height * aspect);
+  const tall = Math.min(image.height, image.width / aspect);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(
+    image,
+    (image.width - crop) / 2,
+    (image.height - tall) / 2,
+    crop,
+    tall,
+    x,
+    y,
+    width,
+    height,
+  );
 }

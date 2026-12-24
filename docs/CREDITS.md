@@ -1,7 +1,7 @@
 # Credits
 
 Every third-party asset bundled with the project, with its source and licence. The credits of each package
-sit beside its assets: [cover](../packages/cover/CREDITS.md), [scene](../packages/scene/CREDITS.md) and
+sit beside its assets: [cover](../packages/cover/CREDITS.md), [scene](../packages/scene/CREDITS.md), [shelf](../packages/shelf/CREDITS.md) and
 [typeset](../packages/typeset/CREDITS.md).
 
 ## Texts
@@ -22,11 +22,16 @@ The jacket is designed for this project around the painting.
 
 All under the SIL Open Font License 1.1, whose text accompanies the files.
 
-| Files                                     | Design                           | Authors                                                        | Source                                                                   |
-| ----------------------------------------- | -------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `packages/typeset/fonts/EBGaramond-*.ttf` | EB Garamond 1.003                | The EB Garamond Project Authors (Georg Duffner, Octavio Pardo) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/ebgaramond) |
-| `packages/cover/fonts/Imbue-*.woff2`      | Imbue, instanced and subset      | The Imbue Project Authors (Etcetera Type Co)                   | [google/fonts](https://github.com/google/fonts/tree/main/ofl/imbue)      |
-| `packages/cover/fonts/Newsreader-*.woff2` | Newsreader, instanced and subset | The Newsreader Project Authors (Production Type)               | [google/fonts](https://github.com/google/fonts/tree/main/ofl/newsreader) |
+| Files                                             | Design                                   | Authors                                                         | Source                                                                          |
+| ------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `packages/typeset/fonts/EBGaramond-*.ttf`         | EB Garamond 1.003                        | The EB Garamond Project Authors (Georg Duffner, Octavio Pardo)  | [google/fonts](https://github.com/google/fonts/tree/main/ofl/ebgaramond)        |
+| `packages/cover/fonts/Imbue-*.woff2`              | Imbue, instanced and subset              | The Imbue Project Authors (Etcetera Type Co)                    | [google/fonts](https://github.com/google/fonts/tree/main/ofl/imbue)             |
+| `packages/cover/fonts/Newsreader-*.woff2`         | Newsreader, instanced and subset         | The Newsreader Project Authors (Production Type)                | [google/fonts](https://github.com/google/fonts/tree/main/ofl/newsreader)        |
+| `packages/cover/fonts/CourierPrime-Regular.woff2` | Courier Prime, subset                    | The Courier Prime Project Authors (Quote-Unquote Apps)          | [google/fonts](https://github.com/google/fonts/tree/main/ofl/courierprime)      |
+| `packages/cover/fonts/Cormorant-SemiBold.woff2`   | Cormorant Garamond, instanced and subset | The Cormorant Project Authors (Catharsis Fonts)                 | [google/fonts](https://github.com/google/fonts/tree/main/ofl/cormorantgaramond) |
+| `packages/cover/fonts/Fraunces-Display.woff2`     | Fraunces, instanced and subset           | The Fraunces Project Authors (Undercase Type)                   | [google/fonts](https://github.com/google/fonts/tree/main/ofl/fraunces)          |
+| `packages/cover/fonts/Jost-Medium.woff2`          | Jost, instanced and subset               | The Jost Project Authors (Indestructible Type)                  | [google/fonts](https://github.com/google/fonts/tree/main/ofl/jost)              |
+| `packages/cover/fonts/LeagueGothic-Regular.woff2` | League Gothic, instanced and subset      | The League Gothic Project Authors (The League of Moveable Type) | [google/fonts](https://github.com/google/fonts/tree/main/ofl/leaguegothic)      |
 
 ## Desk and objects
 
@@ -41,6 +46,16 @@ All from [Poly Haven](https://polyhaven.com), released under
 | `props.glb`: `volume_a`, `volume_b`, `volume_c`              | [Book Encyclopedia Set 01](https://polyhaven.com/a/book_encyclopedia_set_01) | John Malcolm                                              |
 | `props.glb`: `spectacles`                                    | [Round Spectacles](https://polyhaven.com/a/round_spectacles)                 | Sean Buckley                                              |
 | `props.glb`: `pocket_watch`                                  | [Pocket Watch](https://polyhaven.com/a/pocket_watch)                         | PierreB3D                                                 |
+
+## Bookcase and library
+
+From [Poly Haven](https://polyhaven.com), released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), in `packages/shelf/assets/`.
+
+| File                                      | Source                                                       | Author              |
+| ----------------------------------------- | ------------------------------------------------------------ | ------------------- |
+| `walnut-color.webp`, `walnut-normal.webp` | [Walnut Veneer 02](https://polyhaven.com/a/walnut_veneer_02) | Jenelle van Heerden |
+| `floor-color.webp`, `floor-normal.webp`   | [Wood Floor](https://polyhaven.com/a/wood_floor)             | Dimitrios Savva     |
 
 ## Sounds
 

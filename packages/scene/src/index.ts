@@ -9,3 +9,9 @@ export {
   type StudyView,
 } from './framing.ts';
 export type { Quality } from './quality.ts';
+// For other rooms in the same light.
+export { AdaptiveResolution } from './AdaptiveResolution.ts';
+export { NOISE } from './glsl.ts';
+export { Pipeline } from './Pipeline.ts';
+export { QUALITY } from './quality.ts';
+export { Spring } from './spring.ts';

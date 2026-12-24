@@ -8,7 +8,7 @@ export {
   type ShelfLabel,
   type SortKey,
 } from './arrange.ts';
-export { bindingOf, deriveSize, estimatePageCount } from './size.ts';
+export { bindingOf, deriveSize, estimatePageCount, isPamphlet } from './size.ts';
 export { CLOTHS, deriveColor, parseColor } from './color.ts';
 export { authorSurname, compareTitles, sortTitle } from './names.ts';
 export {

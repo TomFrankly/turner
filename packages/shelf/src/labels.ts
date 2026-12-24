@@ -1,4 +1,5 @@
 import {
+  Color,
   InstancedBufferAttribute,
   InstancedMesh,
   MeshStandardMaterial,
@@ -6,16 +7,79 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { LABEL } from './joinery.ts';
-import { Sheet } from './sheet.ts';
+import { type Context2D, type Rect, Sheet } from './sheet.ts';
 
-/** Written cards in the brass holders on the bookcases. */
+export interface LabelKind {
+  /** Size of a card, cm. */
+  width: number;
+  height: number;
+  /** Pixels per centimetre. */
+  resolution: number;
+  material: MeshStandardMaterial;
+  draw(ctx: Context2D, area: Rect, text: string): void;
+}
+
+function letter(ctx: Context2D, text: string, size: number, room: number, spacing: number): number {
+  const set = (size: number) => {
+    ctx.font = `${size}px "Jacket Text", Georgia, serif`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * spacing}px`;
+    return ctx.measureText(text).width;
+  };
+  const fitted = Math.min(size, (size * room) / set(size));
+  set(fitted);
+  return fitted;
+}
+
+/** Written cards, for the brass holders on the bookcases. */
+export const caseLabels = (): LabelKind => ({
+  ...LABEL.card,
+  resolution: 26,
+  material: new MeshStandardMaterial({ roughness: 0.9 }),
+  draw(ctx, { width, height }, text) {
+    ctx.fillStyle = '#cfc0a0';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#1d1510';
+    ctx.textAlign = 'center';
+    const words = text.toLocaleUpperCase();
+    const size = letter(ctx, words, height * 0.86, width * 0.92, 0.06);
+    // Letter spacing also follows the last letter.
+    ctx.fillText(words, width / 2 + size * 0.03, height / 2 + size * 0.34);
+  },
+});
+
+/** Names of groups, in gold leaf on the edges of the shelves. */
+export function shelfLabels(): LabelKind {
+  const material = new MeshStandardMaterial({
+    color: new Color(0.72, 0.52, 0.27),
+    metalness: 0.7,
+    roughness: 0.5,
+    transparent: true,
+    depthWrite: false,
+  });
+  return {
+    width: 24,
+    height: 2,
+    resolution: 24,
+    material,
+    draw(ctx, { width, height }, text) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'left';
+      letter(ctx, text, height * 0.78, width, 0.03);
+      ctx.fillText(text, 0, height * 0.74);
+    },
+  };
+}
+
+/** Many small pieces of lettering in one draw call. */
 export class Labels {
-  readonly material = new MeshStandardMaterial({ roughness: 0.9 });
   private sheet: Sheet | null = null;
   private pending: { cell: number; text: string }[] = [];
 
-  constructor() {
-    this.material.onBeforeCompile = (shader) => {
+  constructor(private readonly kind: LabelKind) {
+    const { material } = kind;
+    material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec4 cell;')
         .replace(
@@ -25,42 +89,44 @@ export class Labels {
             vMapUv = cell.xy + vec2(uv.x, 1.0 - uv.y) * cell.zw;
           #endif`,
         );
+      if (!material.transparent) return;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          diffuseColor.a *= texture2D(map, vMapUv).r;
+        #endif`,
+      );
     };
+    material.customProgramCacheKey = () => `turner-shelf-label-${material.transparent}`;
+  }
+
+  get material(): MeshStandardMaterial {
+    return this.kind.material;
   }
 
   build(texts: string[]): InstancedMesh {
+    const { width, height, resolution, material } = this.kind;
     this.sheet?.dispose();
-    const sheet = new Sheet(396, 108, texts.length);
+    const sheet = new Sheet(
+      Math.round(width * resolution),
+      Math.round(height * resolution),
+      texts.length,
+    );
     this.sheet = sheet;
-    this.material.map = sheet.texture;
-    this.material.needsUpdate = true;
+    material.map = sheet.texture;
+    material.needsUpdate = true;
     const cells = new Float32Array(texts.length * 4);
     texts.forEach((_, i) => sheet.rect(i % sheet.capacity, cells, i * 4));
     this.pending = texts.slice(0, sheet.capacity).map((text, cell) => ({ cell, text }));
-    const { width, height } = LABEL.card;
     const geometry = new PlaneGeometry(width, height).translate(0, 0, 0.12);
     geometry.setAttribute('cell', new InstancedBufferAttribute(cells, 4));
-    return new InstancedMesh(geometry, this.material, texts.length);
+    return new InstancedMesh(geometry, material, texts.length);
   }
 
   paint(renderer: WebGLRenderer): boolean {
     if (!this.pending.length || !this.sheet) return false;
     for (const { cell, text } of this.pending) {
-      this.sheet.paint(renderer, cell, (ctx, { width, height }) => {
-        ctx.fillStyle = '#cfc0a0';
-        ctx.fillRect(0, 0, width, height);
-        ctx.fillStyle = '#1d1510';
-        ctx.textAlign = 'center';
-        const words = text.toLocaleUpperCase();
-        const set = (size: number) => {
-          ctx.font = `${size}px "Jacket Text", Georgia, serif`;
-          if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * 0.09}px`;
-          return ctx.measureText(words).width;
-        };
-        const size = Math.min(46, (46 * (width - 36)) / set(46));
-        set(size);
-        ctx.fillText(words, width / 2 + size * 0.045, height / 2 + size * 0.33);
-      });
+      this.sheet.paint(renderer, cell, (ctx, area) => this.kind.draw(ctx, area, text));
     }
     this.sheet.flush(renderer);
     this.pending = [];

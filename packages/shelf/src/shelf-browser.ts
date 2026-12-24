@@ -11,7 +11,7 @@ import {
 } from 'three';
 import { measure } from './joinery.ts';
 import { smooth } from './motion.ts';
-import { Spring } from './neighbours.ts';
+import { Spring } from '@turner/scene';
 import { type Pose, pose } from './pose.ts';
 import type { ShelfScene, TakenBook } from './shelf-scene.ts';
 
@@ -38,8 +38,11 @@ const FIELD_OF_VIEW = 34;
 const READABLE = 3.6;
 /** Smallest height of view, cm. */
 const CLOSEST = 36;
-/** Height of a book on screen, in CSS pixels, below which a click means "come closer". */
-const TOO_SMALL = 64;
+/**
+ * Least size on screen, in CSS pixels, at which a click takes a book; one on a smaller book brings it closer.
+ * A fingertip needs more room than a mouse, which also shows what it points at.
+ */
+const TAKEABLE = { height: 44, mouse: 2.5, finger: 7 };
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
 /** Time for a flick to lose 63% of its speed, seconds. */
@@ -459,9 +462,7 @@ export class ShelfBrowser extends EventDispatcher<BrowserEventMap> {
     }
     this.aim();
     const id = this.shelf.pick(this.raycaster);
-    const size = id ? this.shelf.placement(id)!.size : null;
-    const pixels = size ? (size.height / this.extent.value) * this.viewport.height : 0;
-    if (id && this.mode === 'shelves' && pixels >= TOO_SMALL) {
+    if (id && this.mode === 'shelves' && this.isTakeable(id)) {
       this.choose(id);
       return;
     }
@@ -479,6 +480,16 @@ export class ShelfBrowser extends EventDispatcher<BrowserEventMap> {
         : this.height.goal + (this.pointer.y * this.extent.goal) / 2;
       this.approach(bookcase, { height, extent: Math.min(this.reading(), this.close()) });
     } else if (placement) this.choose(placement.bookId);
+  }
+
+  private isTakeable(bookId: string): boolean {
+    const { size, display } = this.shelf.placement(bookId)!;
+    const scale = this.viewport.height / this.extent.value;
+    const across = display === 'cover' ? size.width : size.thickness;
+    return (
+      size.height * scale >= TAKEABLE.height &&
+      across * scale >= (this.pointing ? TAKEABLE.mouse : TAKEABLE.finger)
+    );
   }
 
   /** Pans by centimetres. Past the end of a run it goes on to the next. */

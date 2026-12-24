@@ -15,6 +15,23 @@ export const BINDING = {
   slack: 0.1,
 } as const;
 
+/**
+ * A few leaves stitched into a paper cover, with nothing to overhang them. A `BookObject` cannot be as thin: whoever
+ * puts one in place of a pamphlet on the shelf scales it to `deriveSize`.
+ */
+const PAMPHLET: Record<keyof typeof BINDING, number> = {
+  boardThickness: 0.06,
+  boardSquare: 0,
+  spine: 0.4,
+  slack: 0.1,
+};
+/** The thinnest boards whose rounded edges stay inside the jacket of a `BookObject`. */
+const THINNEST_BOARD = 0.12;
+/** Up to so many pages are not worth a case. Covers are designed for the same limits: see `@turner/cover`. */
+const PAMPHLET_PAGES = 24;
+const PAMPHLET_THICKNESS = 0.7;
+const FEWEST_PAGES = 12;
+
 /** Antique wove, as in novels of the 1920s. */
 const LEAF = 0.0125;
 /** Longer books are printed on thinner stock, down to bible paper. */
@@ -27,6 +44,7 @@ const USUAL_PAGE = 293;
 const WORDS_PER_CM2 = 0.956;
 
 const SMALLEST = 1;
+const THINNEST = 0.3;
 const LARGEST = 60;
 
 type Kind = 'fiction' | 'poetry' | 'children' | 'art' | 'reference' | 'other';
@@ -139,8 +157,21 @@ const TYPICAL_WORDS: Record<Kind, [number, number]> = {
 const positive = (value: number | undefined): value is number =>
   value !== undefined && Number.isFinite(value) && value > 0;
 
-const known = (value: number | undefined): number | undefined =>
-  positive(value) ? Math.min(LARGEST, Math.max(SMALLEST, value)) : undefined;
+const known = (value: number | undefined, smallest = SMALLEST): number | undefined =>
+  positive(value) ? Math.min(LARGEST, Math.max(smallest, value)) : undefined;
+
+/** Whether a book is a stitched pamphlet rather than bound in boards. */
+export function isPamphlet(book: ShelfBook): boolean {
+  if (positive(book.size?.thickness) && book.size.thickness < PAMPHLET_THICKNESS) return true;
+  const pages = positive(book.pageCount)
+    ? book.pageCount
+    : positive(book.wordCount)
+      ? book.wordCount / 280
+      : undefined;
+  return pages !== undefined && pages <= PAMPHLET_PAGES;
+}
+
+const caseOf = (book: ShelfBook) => (isPamphlet(book) ? PAMPHLET : BINDING);
 
 function wordsIn(book: ShelfBook): number {
   if (positive(book.wordCount)) return book.wordCount;
@@ -178,14 +209,14 @@ export function estimatePageCount(
 ): number {
   if (positive(book.pageCount)) return Math.max(1, Math.round(book.pageCount));
   const words = wordsIn(book);
-  const { pageWidth, pageHeight } = pageOf(trim);
+  const { pageWidth, pageHeight } = pageOf(trim, caseOf(book));
   const area = pageWidth * pageHeight;
   // Small pages have smaller type and margins, and long works are set closer: half as many words again at 370,000.
   const density =
     WORDS_PER_CM2 *
     Math.min(1.3, (USUAL_PAGE / area) ** 0.35) *
     (1 + 0.5 * Math.min(2, Math.max(0, (words - 90_000) / 280_000)));
-  return Math.max(16, Math.ceil(words / (area * density)));
+  return Math.max(isPamphlet(book) ? FEWEST_PAGES : 16, Math.ceil(words / (area * density)));
 }
 
 /** Leaves without boards, in centimetres. */
@@ -194,7 +225,8 @@ export function pageBlockThickness(pageCount: number): number {
   return Math.ceil(pageCount / 2) * Math.max(THINNEST_LEAF, leaf);
 }
 
-const CASE_THICKNESS = 2 * BINDING.boardThickness + BINDING.slack;
+const caseThickness = ({ boardThickness, slack }: typeof PAMPHLET): number =>
+  2 * boardThickness + slack;
 
 /** Boards included. Depends only on the book, and only on what it is, not on its id or its neighbours. */
 export function deriveSize(book: ShelfBook): BookSize {
@@ -207,14 +239,25 @@ export function deriveSize(book: ShelfBook): BookSize {
     height: height ?? (width ? round((width * derived.height) / derived.width) : derived.height),
   };
   const thickness =
-    known(book.size?.thickness) ??
-    round(Math.min(LARGEST, CASE_THICKNESS + pageBlockThickness(estimatePageCount(book, trim))));
+    known(book.size?.thickness, THINNEST) ??
+    round(
+      Math.min(
+        LARGEST,
+        Math.max(
+          THINNEST,
+          caseThickness(caseOf(book)) + pageBlockThickness(estimatePageCount(book, trim)),
+        ),
+      ),
+    );
   return { ...trim, thickness };
 }
 
-const pageOf = (size: Pick<BookSize, 'width' | 'height'>) => ({
-  pageWidth: Math.max(0.5, size.width - BINDING.boardSquare - BINDING.spine),
-  pageHeight: Math.max(0.5, size.height - 2 * BINDING.boardSquare),
+const pageOf = (
+  size: Pick<BookSize, 'width' | 'height'>,
+  { boardSquare, spine }: typeof PAMPHLET,
+) => ({
+  pageWidth: Math.max(0.5, size.width - boardSquare - spine),
+  pageHeight: Math.max(0.5, size.height - 2 * boardSquare),
 });
 
 /**
@@ -226,11 +269,12 @@ export function bindingOf(
   leafCount = Math.ceil(estimatePageCount(book) / 2),
 ): BookDimensions {
   const size = deriveSize(book);
+  const binding = caseOf(book);
   return {
-    ...pageOf(size),
+    ...pageOf(size, binding),
     leafCount,
-    leafThickness: Math.max(0.1, size.thickness - CASE_THICKNESS) / leafCount,
-    boardThickness: BINDING.boardThickness,
-    boardSquare: BINDING.boardSquare,
+    leafThickness: Math.max(0.05, size.thickness - caseThickness(binding)) / leafCount,
+    boardThickness: Math.max(THINNEST_BOARD, binding.boardThickness),
+    boardSquare: binding.boardSquare,
   };
 }

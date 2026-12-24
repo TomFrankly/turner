@@ -29,39 +29,45 @@ describe('toReader', () => {
   });
 });
 
+const books = syntheticLibrary(1200);
+const pamphlets = books.map((book, i) => ({ ...book, wordCount: 60 + ((i * 7919) % 6000) }));
+
 describe('restPose', () => {
-  it.each(['spine', 'cover', 'mixed'] as const)(
-    'keeps books inside their shelves when showing %s',
-    (display) => {
-      const arrangement = arrange(syntheticLibrary(1200), { display });
-      const { spec } = arrangement;
-      const { floors } = measure(spec);
-      const cases = new Map(
-        arrangement.bookcases.map((place): [number, BookcasePlacement] => [place.index, place]),
-      );
-      for (const placement of arrangement.books) {
-        const place = cases.get(placement.bookcase)!;
-        const { position, quaternion } = restPose(placement, place, pose());
-        const { width, height, thickness } = placement.size;
-        const floor = floors[placement.shelf]!;
-        for (let corner = 0; corner < 8; corner++) {
-          const point = new Vector3(
-            (corner & 1 ? 0.5 : -0.5) * thickness,
-            corner & 2 ? height : 0,
-            (corner & 4 ? 0.5 : -0.5) * width,
-          )
-            .applyQuaternion(quaternion)
-            .add(position)
-            .sub(new Vector3(place.x, 0, place.z))
-            .applyAxisAngle(new Vector3(0, 1, 0), -place.rotation);
-          const message = `${placement.bookId} on shelf ${placement.shelf}`;
-          expect(point.y, message).toBeGreaterThan(floor - 0.15);
-          expect(point.y, message).toBeLessThan(floor + spec.shelfHeights[placement.shelf]!);
-          expect(Math.abs(point.x), message).toBeLessThan(spec.shelfWidth / 2 + 0.15);
-          expect(point.z, message).toBeGreaterThan(0.2);
-          expect(point.z, message).toBeLessThan(spec.shelfDepth);
-        }
+  it.each([
+    ['books', 'spine', books],
+    ['books', 'cover', books],
+    ['books', 'mixed', books],
+    ['pamphlets', 'spine', pamphlets],
+    ['pamphlets', 'mixed', pamphlets],
+  ] as const)('keeps %s inside their shelves when showing %s', (_, display, collection) => {
+    const arrangement = arrange(collection, { display });
+    const { spec } = arrangement;
+    const { floors } = measure(spec);
+    const cases = new Map(
+      arrangement.bookcases.map((place): [number, BookcasePlacement] => [place.index, place]),
+    );
+    for (const placement of arrangement.books) {
+      const place = cases.get(placement.bookcase)!;
+      const { position, quaternion } = restPose(placement, place, pose());
+      const { width, height, thickness } = placement.size;
+      const floor = floors[placement.shelf]!;
+      for (let corner = 0; corner < 8; corner++) {
+        const point = new Vector3(
+          (corner & 1 ? 0.5 : -0.5) * thickness,
+          corner & 2 ? height : 0,
+          (corner & 4 ? 0.5 : -0.5) * width,
+        )
+          .applyQuaternion(quaternion)
+          .add(position)
+          .sub(new Vector3(place.x, 0, place.z))
+          .applyAxisAngle(new Vector3(0, 1, 0), -place.rotation);
+        const message = `${placement.bookId} on shelf ${placement.shelf}`;
+        expect(point.y, message).toBeGreaterThan(floor - 0.15);
+        expect(point.y, message).toBeLessThan(floor + spec.shelfHeights[placement.shelf]!);
+        expect(Math.abs(point.x), message).toBeLessThan(spec.shelfWidth / 2 + 0.15);
+        expect(point.z, message).toBeGreaterThan(0.2);
+        expect(point.z, message).toBeLessThan(spec.shelfDepth);
       }
-    },
-  );
+    }
+  });
 });

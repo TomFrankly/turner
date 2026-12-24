@@ -1,4 +1,5 @@
 import type { BookSize, ShelfBook } from '@turner/core';
+import type { Binding } from '@turner/cover';
 import {
   BoxGeometry,
   type BufferGeometry,
@@ -54,16 +55,38 @@ export interface Volume {
   /** Clearance under the shelf above, cm. */
   clearance: number;
   visible: boolean;
+  /** How far its cover has faded in over the bare cloth, 0 to 1. */
+  covered: number;
 }
+
+/** A book whose design changes, because pictures of it have arrived: lettering fades out, and the new in. */
+interface Change {
+  time: number;
+  painted: boolean;
+  from: Color;
+  to: Color;
+}
+
+const BINDINGS: Record<Binding, number> = {
+  cloth: 0,
+  jacket: 1,
+  leather: 2,
+  booklet: 3,
+  quarter: 4,
+};
 
 const STRIDE = TEXELS * 4;
 /** Fade between resolutions, per second. */
 const FADE = 5;
+/** Half the time that a change of design takes, seconds. */
+const CHANGE = 0.35;
 /** Time per frame for painting, ms; more while a library first appears. */
 const PAINT_MS = 5;
 const FIRST_PAINT_MS = 14;
 /** On-screen height in device pixels from which bevels and headbands are worth drawing. */
 const NEAR_PIXELS = 150;
+/** On-screen height from which it matters what is printed on a book. */
+const LEGIBLE_PIXELS = 50;
 
 interface Tier {
   sheet: Sheet;
@@ -105,6 +128,9 @@ export class Volumes extends Group {
   private readonly uncovered = new Set<Volume>();
   private readonly queue: { tier: Tier; volume: Volume }[] = [];
   private readonly loading = new Set<Volume>();
+  private readonly changes = new Map<Volume, Change>();
+  /** Books whose covers have been painted and are fading in. */
+  private readonly appearing = new Set<Volume>();
   private touched = true;
   private listed = false;
   private settled = 0;
@@ -211,6 +237,7 @@ export class Volumes extends Group {
       shelter: 1,
       clearance: 3,
       visible: true,
+      covered: 0,
     };
     this.volumes[slot] = volume;
     this.stocked++;
@@ -225,22 +252,31 @@ export class Volumes extends Group {
     this.stocked--;
     this.unpainted.delete(volume);
     this.uncovered.delete(volume);
+    this.changes.delete(volume);
+    this.appearing.delete(volume);
     for (const t of [this.covers, this.nearSpines, this.nearCovers]) release(t, volume);
     this.touched = this.shadowsChanged = true;
   }
 
   /** Applies a change of book, size or colours. */
   redress(volume: Volume): void {
-    const { palette, binding, seed } = this.wardrobe.look(volume.book);
-    const at = volume.slot * STRIDE;
-    this.data[at + 3] = binding === 'cloth' ? 0 : binding === 'jacket' ? 1 : 2;
-    this.color.set(palette.accent);
-    this.data.set([this.color.r, this.color.g, this.color.b, seed], at + 12);
+    this.dye(volume);
+    this.changes.delete(volume);
     this.unpainted.add(volume);
     for (const t of [this.covers, this.nearSpines, this.nearCovers]) release(t, volume);
+    const at = volume.slot * STRIDE;
+    volume.covered = 0;
     this.data[at + 29] = this.data[at + 30] = 0;
     if (volume.facing) this.uncovered.add(volume);
     this.place(volume);
+  }
+
+  private dye({ book, size, slot }: Volume): void {
+    const { palette, binding, whim } = this.wardrobe.look(book, size);
+    const at = slot * STRIDE;
+    this.data[at + 3] = BINDINGS[binding];
+    this.color.set(palette.accent);
+    this.data.set([this.color.r, this.color.g, this.color.b, whim], at + 12);
   }
 
   /** Copies a book's pose and state to the shader. */
@@ -273,9 +309,16 @@ export class Volumes extends Group {
     this.uniforms.covers.value = this.covers.sheet.texture;
     for (const volume of this.volumes) {
       if (!volume) continue;
-      if (!this.nearCovers.cells.get(volume)?.ready) this.data[volume.slot * STRIDE + 30] = 0;
+      if (!this.nearCovers.cells.get(volume)?.ready) this.uncover(volume);
       if (volume.facing) this.uncovered.add(volume);
     }
+  }
+
+  /** Shows bare cloth until a cover is painted. */
+  private uncover(volume: Volume): void {
+    volume.covered = 0;
+    this.appearing.delete(volume);
+    this.data[volume.slot * STRIDE + 30] = 0;
   }
 
   /** Has a book's cover painted in full, before it is turned toward the reader. */
@@ -350,6 +393,7 @@ export class Volumes extends Group {
     let fars = 0;
     const spines: { volume: Volume; pixels: number }[] = [];
     const covers: { volume: Volume; pixels: number }[] = [];
+    const awaiting: { volume: Volume; pixels: number }[] = [];
     const small = this.spines.cellHeight * 0.75;
     const smallCover = this.covers.sheet.cellHeight * 0.75;
     for (const volume of this.volumes) {
@@ -360,6 +404,8 @@ export class Volumes extends Group {
       sphere.radius = size.height * 0.75;
       if (!this.frustum.intersectsSphere(sphere)) continue;
       const pixels = (focal * size.height) / Math.max(sphere.center.distanceTo(eye), 1);
+      if (pixels > LEGIBLE_PIXELS && this.wardrobe.awaitsArt(volume.book))
+        awaiting.push({ volume, pixels });
       if (pixels > NEAR_PIXELS) nearList.setX(nears++, volume.slot);
       else farList.setX(fars++, volume.slot);
       if (volume.facing || volume === this.wanted) {
@@ -371,6 +417,9 @@ export class Volumes extends Group {
     near.geometry.instanceCount = nears;
     far.geometry.instanceCount = fars;
     nearList.needsUpdate = farList.needsUpdate = true;
+    // Pictures decide the colours of a spine too, so those of all books in view are fetched, largest first.
+    awaiting.sort((a, b) => b.pixels - a.pixels);
+    for (const { volume } of awaiting) this.fetch(volume);
     this.share(this.nearSpines, spines);
     this.share(this.nearCovers, covers);
   }
@@ -394,8 +443,8 @@ export class Volumes extends Group {
         const oldest = idle.pop();
         if (!oldest) return;
         release(t, oldest[0]);
-        this.data[oldest[0].slot * STRIDE + (t === this.nearSpines ? 29 : 30)] = 0;
-        if (t === this.nearCovers) this.restoreSmallCover(oldest[0]);
+        if (t === this.nearSpines) this.data[oldest[0].slot * STRIDE + 29] = 0;
+        else if (!this.restoreSmallCover(oldest[0])) this.uncover(oldest[0]);
         this.touched = true;
       }
       t.cells.set(volume, { cell: t.free.pop()!, ready: false, fade: 0, used: this.tick });
@@ -403,13 +452,19 @@ export class Volumes extends Group {
     }
   }
 
-  private restoreSmallCover(volume: Volume): void {
+  private restoreSmallCover(volume: Volume): boolean {
     const small = this.covers.cells.get(volume);
-    if (!small?.ready) return;
+    if (!small?.ready) return false;
     const at = volume.slot * STRIDE;
     this.covers.sheet.rect(small.cell, this.data, at + 24);
     this.data[at + 26]! *= -1;
-    this.data[at + 30] = 1;
+    this.appear(volume);
+    return true;
+  }
+
+  private appear(volume: Volume): void {
+    if (volume.covered < 1) this.appearing.add(volume);
+    this.data[volume.slot * STRIDE + 30] = Math.max(volume.covered, 0.001);
   }
 
   private paint(renderer: WebGLRenderer): boolean {
@@ -426,13 +481,13 @@ export class Volumes extends Group {
       if (volume.slot < this.spines.capacity) {
         this.spines.paint(renderer, volume.slot, this.drawSpine(volume));
         this.spines.rect(volume.slot, this.data, at + 16);
-        this.data[at + 28] = 1;
+        this.data[at + 28] = this.changes.has(volume) ? 0.001 : 1;
       }
       painted = true;
     }
     for (const volume of this.uncovered) {
       if (painted && spent()) break;
-      if (!this.artReady(volume)) continue;
+      if (this.awaitsRepaint(volume) || !this.isPaintable(volume)) continue;
       this.uncovered.delete(volume);
       const t = this.covers;
       if (!t.free.length) continue;
@@ -450,7 +505,7 @@ export class Volumes extends Group {
         this.queue.splice(i, 1);
         continue;
       }
-      if (t === this.nearCovers && !this.artReady(volume)) {
+      if (this.awaitsRepaint(volume) || !this.isPaintable(volume)) {
         i++;
         continue;
       }
@@ -468,7 +523,7 @@ export class Volumes extends Group {
       } else {
         t.sheet.rect(held.cell, this.data, at + 24);
         held.fade = 1;
-        this.data[at + 30] = 1;
+        this.appear(volume);
       }
       painted = true;
     }
@@ -481,47 +536,85 @@ export class Volumes extends Group {
     return true;
   }
 
-  /** Brings large spines in gradually, so that no lettering snaps into focus. */
+  /** Brings lettering and covers in gradually, so that nothing snaps into focus. */
   private fade(dt: number): boolean {
-    let changed = false;
+    let changed = this.changes.size > 0 || this.appearing.size > 0;
+    for (const volume of this.appearing) {
+      volume.covered = Math.min(1, volume.covered + dt * FADE);
+      this.data[volume.slot * STRIDE + 30] = volume.covered;
+      if (volume.covered === 1) this.appearing.delete(volume);
+    }
     for (const [volume, held] of this.nearSpines.cells) {
       if (!held.ready || held.fade >= 1) continue;
       held.fade = Math.min(1, held.fade + dt * FADE);
       this.data[volume.slot * STRIDE + 29] = held.fade;
       changed = true;
     }
+    for (const [volume, change] of this.changes) this.advance(volume, change, dt);
     if (changed) this.touched = true;
     return changed;
   }
 
-  /** Whether a cover can be drawn. Starts to fetch its artwork if not. */
-  private artReady(volume: Volume): boolean {
-    const { book, size } = volume;
-    if (!this.wardrobe.hasArt(book) || this.wardrobe.peek(book) !== undefined) return true;
-    if (!this.loading.has(volume)) {
-      this.loading.add(volume);
-      const before = this.wardrobe.look(book).palette.accent;
-      void this.wardrobe.load(book, size).then((art) => {
-        this.loading.delete(volume);
-        if (this.volumes[volume.slot] !== volume || !art) return;
-        const look = this.wardrobe.look(book);
-        if (art.spine || look.palette.accent !== before) {
-          // The spine follows the colours of the front.
-          this.color.set(look.palette.accent);
-          this.data.set([this.color.r, this.color.g, this.color.b], volume.slot * STRIDE + 12);
-          this.data[volume.slot * STRIDE + 3] = 1;
-          this.unpainted.add(volume);
-          const held = this.nearSpines.cells.get(volume);
-          if (held) {
-            held.ready = false;
-            held.fade = 0;
-            this.queue.push({ tier: this.nearSpines, volume });
-          }
-          this.touched = true;
-        }
-      });
+  private advance(volume: Volume, change: Change, dt: number): void {
+    const at = volume.slot * STRIDE;
+    if (change.time < CHANGE) {
+      change.time = Math.min(CHANGE, change.time + dt);
+      if (change.time === CHANGE) this.repaint(volume);
+    } else if (!this.unpainted.has(volume)) {
+      change.painted = true;
+      change.time += dt;
     }
+    const t = Math.min(1, change.time / (2 * CHANGE));
+    this.color.lerpColors(change.from, change.to, t);
+    this.data.set([this.color.r, this.color.g, this.color.b], at + 12);
+    this.data[at + 28] = Math.max(0.001, Math.abs(2 * t - 1));
+    if (!change.painted) {
+      this.data[at + 29] = Math.min(this.data[at + 29]!, Math.max(0, 1 - 2 * t));
+      this.data[at + 30] = Math.min(this.data[at + 30]!, Math.max(0, 1 - 2 * t));
+    }
+    if (t === 1) this.changes.delete(volume);
+  }
+
+  /** Discards what was painted of the old design. */
+  private repaint(volume: Volume): void {
+    const { binding } = this.wardrobe.look(volume.book, volume.size);
+    this.data[volume.slot * STRIDE + 3] = BINDINGS[binding];
+    this.unpainted.add(volume);
+    this.uncover(volume);
+    release(this.covers, volume);
+    if (volume.facing) this.uncovered.add(volume);
+    for (const t of [this.nearSpines, this.nearCovers]) {
+      const held = t.cells.get(volume);
+      if (!held?.ready) continue;
+      Object.assign(held, { ready: false, fade: 0 });
+      this.queue.push({ tier: t, volume });
+    }
+  }
+
+  /** Whether a new design is on its way in, so that a cover painted now would be painted over. */
+  private awaitsRepaint(volume: Volume): boolean {
+    return this.changes.get(volume)?.painted === false;
+  }
+
+  /** Whether a panel can be drawn. Starts to fetch its pictures if not. */
+  private isPaintable(volume: Volume): boolean {
+    if (this.wardrobe.isPaintable(volume.book)) return true;
+    this.fetch(volume);
     return false;
+  }
+
+  private fetch(volume: Volume): void {
+    const { book, size } = volume;
+    if (this.loading.has(volume)) return;
+    this.loading.add(volume);
+    const first = this.wardrobe.awaitsArt(book);
+    const before = new Color(this.wardrobe.look(book, size).palette.accent);
+    void this.wardrobe.load(book, size).then(() => {
+      this.loading.delete(volume);
+      if (!first || this.volumes[volume.slot] !== volume || volume.book !== book) return;
+      const to = new Color(this.wardrobe.look(book, size).palette.accent);
+      this.changes.set(volume, { time: 0, painted: false, from: before, to });
+    });
   }
 
   private drawSpine =
