@@ -1,0 +1,329 @@
+import {
+  Matrix4,
+  Ray,
+  Raycaster,
+  Vector2,
+  Vector3,
+  type Camera,
+  type Intersection,
+  type Object3D,
+} from 'three';
+import type { CoverSide } from './book-model.ts';
+import type { BookObject } from './book-object.ts';
+import { hingeAngle, pagePoint } from './drag-mapping.ts';
+import type { FlyingLeaf } from './flying-leaf.ts';
+import type { Side } from './leaf-ledger.ts';
+
+export interface BookInteractionOptions {
+  /** Called when the pointer takes hold of the book and when it lets go. */
+  onActiveChange?: (active: boolean) => void;
+  /** Lift the corner of a page under a hovering mouse. Default true. */
+  cornerLift?: boolean;
+}
+
+/** Pages can be taken anywhere beyond this fraction of their width; nearer the spine is left alone. */
+const GRAB_FROM = 0.3;
+/** A press shorter and stiller than this is a click. */
+const CLICK_TIME = 350;
+const CLICK_DISTANCE = 6;
+
+type Hit =
+  | { kind: 'page'; side: Side; u: number; v: number; point: Vector3 }
+  | { kind: 'cover'; side: CoverSide; point: Vector3 };
+
+type Grab =
+  | { kind: 'page'; leaf: FlyingLeaf; from: Side; radius: number; leftY: number; rightY: number }
+  | { kind: 'cover'; side: CoverSide; radius: number; z: number; offset: number };
+
+/** Pointer control of a book: drag, flick or click its pages and covers. */
+export class BookInteraction {
+  enabled = true;
+
+  private readonly book: BookObject;
+  private readonly camera: Camera;
+  private readonly element: HTMLElement;
+  private readonly options: BookInteractionOptions;
+  private readonly raycaster = new Raycaster();
+  /** The pointer's ray in book-local space. */
+  private readonly ray = new Ray();
+  private readonly toLocal = new Matrix4();
+  private readonly pointer = new Vector2();
+  private readonly target = new Vector3();
+  private readonly hits: Intersection[] = [];
+  private readonly abort = new AbortController();
+
+  private grab: Grab | null = null;
+  private pointerId = -1;
+  private pressTime = 0;
+  private pressX = 0;
+  private pressY = 0;
+  private moved = false;
+  private peek: { leaf: FlyingLeaf; side: Side; foot: boolean } | null = null;
+  private cursor = '';
+
+  constructor(
+    book: BookObject,
+    camera: Camera,
+    element: HTMLElement,
+    options: BookInteractionOptions = {},
+  ) {
+    this.book = book;
+    this.camera = camera;
+    this.element = element;
+    this.options = options;
+    element.style.touchAction = 'none';
+    // Capturing puts `active` up before camera controls on the same element see the event.
+    const listen = { signal: this.abort.signal, capture: true };
+    element.addEventListener('pointerdown', this.onPointerDown, listen);
+    element.addEventListener('pointermove', this.onPointerMove, listen);
+    element.addEventListener('pointerup', this.onPointerUp, listen);
+    element.addEventListener('pointercancel', this.onPointerCancel, listen);
+    element.addEventListener('lostpointercapture', this.onPointerCancel, listen);
+    element.addEventListener('pointerleave', this.onPointerLeave, listen);
+  }
+
+  /** True while the pointer owns a page or cover, so that camera controls stand down. */
+  get active(): boolean {
+    return this.grab !== null;
+  }
+
+  dispose(): void {
+    this.abort.abort();
+    this.letGo();
+    this.setPeek(null);
+    this.setCursor('');
+  }
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    if (!this.enabled || this.grab || event.button !== 0 || !event.isPrimary) return;
+    this.aim(event);
+    const hit = this.pick();
+    if (!hit) return;
+    this.grab = hit.kind === 'page' ? this.takePage(hit) : this.takeCover(hit);
+    if (!this.grab) return;
+    this.pointerId = event.pointerId;
+    this.pressTime = event.timeStamp;
+    this.pressX = event.clientX;
+    this.pressY = event.clientY;
+    this.moved = false;
+    // Synthetic events have no pointer to capture.
+    try {
+      this.element.setPointerCapture(event.pointerId);
+    } catch {
+      /* the drag still works within the element */
+    }
+    this.setCursor('grabbing');
+    this.options.onActiveChange?.(true);
+  };
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    if (!this.enabled) return;
+    if (!this.grab) {
+      if (event.buttons === 0 && event.pointerType !== 'touch') this.hover(event);
+      return;
+    }
+    if (event.pointerId !== this.pointerId) return;
+    if (!this.moved) {
+      const distance = Math.hypot(event.clientX - this.pressX, event.clientY - this.pressY);
+      if (distance < CLICK_DISTANCE) return;
+      this.moved = true;
+    }
+    this.aim(event);
+    this.drag(this.grab);
+  };
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    if (!this.grab || event.pointerId !== this.pointerId) return;
+    const click = !this.moved && event.timeStamp - this.pressTime < CLICK_TIME;
+    this.letGo(click);
+    if (this.enabled && event.pointerType !== 'touch') this.hover(event);
+  };
+
+  private readonly onPointerCancel = (event: PointerEvent): void => {
+    if (this.grab && event.pointerId === this.pointerId) this.letGo();
+  };
+
+  private readonly onPointerLeave = (): void => {
+    if (!this.grab) this.setPeek(null);
+  };
+
+  private takePage(hit: Hit & { kind: 'page' }): Grab | null {
+    const { book } = this;
+    let leaf: FlyingLeaf | null;
+    if (this.peek?.side === hit.side && this.peek.leaf.peeking) {
+      leaf = this.peek.leaf;
+      book.confirmGrab(leaf, hit.u, hit.v);
+    } else {
+      this.setPeek(null);
+      leaf = book.grabLeaf(hit.side, hit.u, hit.v);
+    }
+    this.peek = null;
+    if (!leaf) return null;
+    const centre = book.pose.gutterX;
+    const radius = Math.abs(hit.point.x - centre);
+    const height = (side: Side) => {
+      const block = side === 'left' ? book.leftBlock : book.rightBlock;
+      const y = block.profile.heightAt(centre + (side === 'left' ? -radius : radius));
+      return y === -Infinity ? 0 : y;
+    };
+    return {
+      kind: 'page',
+      leaf,
+      from: hit.side,
+      radius,
+      leftY: hit.side === 'left' ? hit.point.y : height('left'),
+      rightY: hit.side === 'right' ? hit.point.y : height('right'),
+    };
+  }
+
+  private takeCover(hit: Hit & { kind: 'cover' }): Grab | null {
+    const { book } = this;
+    this.setPeek(null);
+    const swing = hit.side === 'front' ? book.model.front : book.model.back;
+    if (!book.model.holdCover(hit.side, swing.value)) return null;
+    const { x, y } = this.hinge(hit.side);
+    // Pushing on the spine should not fling the cover about, so the lever has a least length.
+    const radius = Math.max(6, Math.hypot(hit.point.x - x, hit.point.y - y));
+    const grab: Grab = { kind: 'cover', side: hit.side, radius, z: hit.point.z, offset: 0 };
+    grab.offset = swing.value - this.coverValue(grab);
+    return grab;
+  }
+
+  private drag(grab: Grab): void {
+    const { book } = this;
+    if (grab.kind === 'cover') {
+      book.model.holdCover(grab.side, this.coverValue(grab) + grab.offset);
+      return;
+    }
+    pagePoint(this.ray, book.pose.gutterX, grab.radius, grab.leftY, grab.rightY, this.target);
+    grab.leaf.sheet.dragTo(this.target.x, this.target.y, this.target.z);
+  }
+
+  private letGo(click = false): void {
+    const { grab, book } = this;
+    if (!grab) return;
+    this.grab = null;
+    if (this.element.hasPointerCapture(this.pointerId)) {
+      this.element.releasePointerCapture(this.pointerId);
+    }
+    if (grab.kind === 'page') {
+      const over: Side = grab.from === 'left' ? 'right' : 'left';
+      book.releaseLeaf(grab.leaf, click ? over : undefined);
+    } else {
+      const shut = book.model.cover.value < 0.5;
+      book.model.releaseCover();
+      if (click && shut) book.open();
+      else if (click) book.close(grab.side);
+    }
+    this.setCursor('grab');
+    this.options.onActiveChange?.(false);
+  }
+
+  private hinge(side: CoverSide): { x: number; y: number } {
+    const { pose } = this.book;
+    return side === 'front'
+      ? { x: pose.leftHingeX, y: pose.leftHingeY }
+      : { x: pose.rightHingeX, y: pose.rightHingeY };
+  }
+
+  /** How far open the cover would be with its held point under the pointer. */
+  private coverValue(grab: Grab & { kind: 'cover' }): number {
+    const { x, y } = this.hinge(grab.side);
+    const angle = hingeAngle(this.ray, x, y, grab.radius, grab.z, -0.25, Math.PI + 0.25);
+    return grab.side === 'front' ? angle / Math.PI : 1 - angle / Math.PI;
+  }
+
+  private hover(event: PointerEvent): void {
+    this.aim(event);
+    const hit = this.pick();
+    this.setCursor(hit ? 'grab' : '');
+    const corner =
+      hit?.kind === 'page' &&
+      hit.u > 0.8 &&
+      (hit.v > 0.82 || hit.v < 0.14) &&
+      this.options.cornerLift !== false;
+    if (!corner) {
+      this.setPeek(null);
+      return;
+    }
+    const foot = hit.v > 0.5;
+    if (this.peek?.leaf.peeking && this.peek.side === hit.side && this.peek.foot === foot) return;
+    this.setPeek(null);
+    if (!this.book.state.settled) return;
+    const v = foot ? 0.985 : 0.015;
+    const leaf = this.book.grabLeaf(hit.side, 0.985, v, true);
+    if (!leaf) return;
+    this.peek = { leaf, side: hit.side, foot };
+    const { pageHeight } = this.book.dimensions;
+    const inward = hit.side === 'left' ? 1 : -1;
+    leaf.sheet.dragTo(
+      leaf.edge.x + inward * 0.55,
+      leaf.edge.y + 1.1,
+      (v - 0.5) * pageHeight + (foot ? -0.35 : 0.35),
+    );
+  }
+
+  private setPeek(peek: null): void {
+    if (this.peek?.leaf.peeking) this.book.endPeek();
+    this.peek = peek;
+  }
+
+  private setCursor(cursor: string): void {
+    if (cursor === this.cursor) return;
+    this.cursor = cursor;
+    this.element.style.cursor = cursor;
+  }
+
+  /** Points the rays through the pointer. */
+  private aim(event: PointerEvent): void {
+    const bounds = this.element.getBoundingClientRect();
+    this.pointer.set(
+      ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+      1 - ((event.clientY - bounds.top) / bounds.height) * 2,
+    );
+    this.camera.updateMatrixWorld();
+    this.book.updateWorldMatrix(true, true);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    this.toLocal.copy(this.book.local.matrixWorld).invert();
+    this.ray.copy(this.raycaster.ray).applyMatrix4(this.toLocal);
+  }
+
+  /** What the pointer is over. */
+  private pick(): Hit | null {
+    const { book } = this;
+    const { phase } = book.state;
+    const cover = this.first(book.binding);
+    const left = this.first(book.leftBlock);
+    const right = this.first(book.rightBlock);
+    let nearest = cover;
+    if (left && (!nearest || left.distance < nearest.distance)) nearest = left;
+    if (right && (!nearest || right.distance < nearest.distance)) nearest = right;
+    if (!nearest) return null;
+    const point = book.local.worldToLocal(nearest.point.clone());
+
+    if (phase === 'closed') return { kind: 'cover', side: book.model.coverSide, point };
+    if (nearest !== cover) {
+      const side: Side = nearest === left ? 'left' : 'right';
+      const block = side === 'left' ? book.leftBlock : book.rightBlock;
+      if (phase !== 'open' || nearest.object !== block.page || !nearest.uv) return null;
+      const u = side === 'left' ? 1 - nearest.uv.x : nearest.uv.x;
+      return u < GRAB_FROM ? null : { kind: 'page', side, u, v: nearest.uv.y, point };
+    }
+    for (const [board, side] of [
+      [book.binding.frontBoard, 'front'],
+      [book.binding.backBoard, 'back'],
+    ] as const) {
+      let object: Object3D | null = nearest.object;
+      while (object && object !== board) object = object.parent;
+      if (object) return { kind: 'cover', side, point };
+    }
+    return null;
+  }
+
+  private first(object: Object3D): Intersection | null {
+    if (!object.visible) return null;
+    this.hits.length = 0;
+    this.raycaster.intersectObject(object, true, this.hits);
+    return this.hits[0] ?? null;
+  }
+}

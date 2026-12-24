@@ -1,0 +1,195 @@
+import type { BookDimensions } from '@octavo/core';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DynamicDrawUsage,
+  Group,
+  Mesh,
+  type Material,
+  type MeshDepthMaterial,
+} from 'three';
+import { EDGE_LEAVES, type PaperMaterial } from './materials.ts';
+import type { BookPose } from './pose.ts';
+import type { Side } from './leaf-ledger.ts';
+import { StackProfile } from './stack-profile.ts';
+
+/** Shade in the gutter, `distance` cm along the leaf from the spine. */
+export function gutterShade(distance: number, openness: number): number {
+  return 1 - openness * (0.5 * Math.exp(-distance / 0.35) + 0.16 * Math.exp(-distance / 1.6));
+}
+
+/** The leaves resting on one board: the visible page on top, and the three cut edges. */
+export class PageBlock extends Group {
+  readonly profile: StackProfile;
+  /** The visible page, for picking. */
+  readonly page: Mesh<BufferGeometry, PaperMaterial>;
+
+  private readonly edges: Mesh;
+  private readonly dimensions: BookDimensions;
+  private readonly mirrored: boolean;
+
+  constructor(
+    dimensions: BookDimensions,
+    side: Side,
+    pageMaterial: PaperMaterial,
+    edgeMaterial: Material,
+    shadow: MeshDepthMaterial,
+  ) {
+    super();
+    this.dimensions = dimensions;
+    this.mirrored = side === 'left';
+    this.profile = new StackProfile(dimensions, side);
+    this.page = new Mesh(this.createPage(), pageMaterial);
+    this.edges = new Mesh(this.createEdges(), edgeMaterial);
+    for (const mesh of [this.page, this.edges]) {
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.customDepthMaterial = shadow;
+    }
+    this.add(this.page, this.edges);
+  }
+
+  update(pose: BookPose): void {
+    this.profile.update(pose);
+    this.visible = this.profile.thickness > 1e-4;
+    if (!this.visible) return;
+    this.updatePage(pose);
+    this.updateEdges();
+  }
+
+  dispose(): void {
+    this.page.geometry.dispose();
+    this.edges.geometry.dispose();
+  }
+
+  private createPage(): BufferGeometry {
+    const { columns } = this.profile;
+    const half = this.dimensions.pageHeight / 2;
+    const count = columns * 2;
+    const position = new Float32Array(count * 3);
+    const uv = new Float32Array(count * 2);
+    const index: number[] = [];
+    for (let i = 0; i < columns; i++) {
+      position[i * 6 + 2] = -half;
+      position[i * 6 + 5] = half;
+      uv[i * 4 + 3] = 1;
+      if (i < columns - 1) this.quad(index, i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+    }
+    return dynamicGeometry(position, uv, index, true);
+  }
+
+  private createEdges(): BufferGeometry {
+    const { columns, layers } = this.profile;
+    const half = this.dimensions.pageHeight / 2;
+    const face = columns * layers;
+    const count = face * 2 + layers * 2;
+    const position = new Float32Array(count * 3);
+    const uv = new Float32Array(count * 2);
+    const index: number[] = [];
+    for (let end = 0; end < 2; end++) {
+      for (let i = 0; i < face; i++) position[(end * face + i) * 3 + 2] = end === 0 ? -half : half;
+      for (let layer = 0; layer < layers - 1; layer++) {
+        for (let i = 0; i < columns - 1; i++) {
+          const a = end * face + layer * columns + i;
+          if (end === 1) this.quad(index, a, a + 1, a + columns, a + columns + 1);
+          else this.quad(index, a + 1, a, a + columns + 1, a + columns);
+        }
+      }
+    }
+    for (let layer = 0; layer < layers; layer++) {
+      const a = face * 2 + layer * 2;
+      position[a * 3 + 2] = -half;
+      position[a * 3 + 5] = half;
+      if (layer < layers - 1) this.quad(index, a, a + 2, a + 1, a + 3);
+    }
+    const geometry = dynamicGeometry(position, uv, index, false);
+    const normal = geometry.attributes.normal as BufferAttribute;
+    for (let i = 0; i < face * 2; i++) normal.setXYZ(i, 0, 0, i < face ? -1 : 1);
+    return geometry;
+  }
+
+  /** Two triangles over a-b / c-d, wound for the right-hand stack and reversed for the left. */
+  private quad(index: number[], a: number, b: number, c: number, d: number): void {
+    if (this.mirrored) index.push(a, c, b, b, c, d);
+    else index.push(a, b, c, c, b, d);
+  }
+
+  private updatePage(pose: BookPose): void {
+    const { profile, dimensions, mirrored } = this;
+    const { position, normal, uv, color } = this.page.geometry.attributes as Record<
+      string,
+      BufferAttribute
+    >;
+    const top = profile.top;
+    const opening = Math.max(0, pose.leftBoardAngle - pose.rightBoardAngle) / Math.PI;
+    const openness = Math.min(1, opening);
+    for (let i = 0; i < profile.columns; i++) {
+      const u = profile.u[top + i]!;
+      const shade = gutterShade(u * dimensions.pageWidth, openness);
+      for (let k = 0; k < 2; k++) {
+        const v = i * 2 + k;
+        position!.setX(v, profile.x[top + i]!);
+        position!.setY(v, profile.y[top + i]!);
+        normal!.setXYZ(v, profile.nx[top + i]!, profile.ny[top + i]!, 0);
+        uv!.setX(v, mirrored ? 1 - u : u);
+        color!.setXYZ(v, shade, shade, shade);
+      }
+    }
+    for (const attribute of [position, normal, uv, color]) attribute!.needsUpdate = true;
+    this.page.geometry.computeBoundingSphere();
+  }
+
+  private updateEdges(): void {
+    const { profile, dimensions } = this;
+    const { columns, layers, x, y, u, thickness } = profile;
+    const geometry = this.edges.geometry;
+    const position = geometry.attributes.position as BufferAttribute;
+    const normal = geometry.attributes.normal as BufferAttribute;
+    const uv = geometry.attributes.uv as BufferAttribute;
+    const face = columns * layers;
+    const repeat = thickness / (EDGE_LEAVES * dimensions.leafThickness);
+    for (let layer = 0; layer < layers; layer++) {
+      const v = (repeat * layer) / (layers - 1);
+      for (let i = 0; i < columns; i++) {
+        const p = layer * columns + i;
+        for (let end = 0; end < 2; end++) {
+          const o = end * face + p;
+          position.setX(o, x[p]!);
+          position.setY(o, y[p]!);
+          uv.setXY(o, u[p]! * 1.5, v);
+        }
+      }
+      const last = layer * columns + columns - 1;
+      const below = Math.max(0, layer - 1) * columns + columns - 1;
+      const above = Math.min(layers - 1, layer + 1) * columns + columns - 1;
+      const dx = x[above]! - x[below]!;
+      const dy = y[above]! - y[below]!;
+      const scale = (this.mirrored ? -1 : 1) / (Math.hypot(dx, dy) || 1);
+      for (let end = 0; end < 2; end++) {
+        const o = face * 2 + layer * 2 + end;
+        position.setX(o, x[last]!);
+        position.setY(o, y[last]!);
+        normal.setXYZ(o, dy * scale, -dx * scale, 0);
+        uv.setXY(o, end * 2, v);
+      }
+    }
+    position.needsUpdate = normal.needsUpdate = uv.needsUpdate = true;
+    geometry.computeBoundingSphere();
+  }
+}
+
+function dynamicGeometry(
+  position: Float32Array,
+  uv: Float32Array,
+  index: number[],
+  coloured: boolean,
+): BufferGeometry {
+  const geometry = new BufferGeometry();
+  const add = (name: string, array: Float32Array, size: number) =>
+    geometry.setAttribute(name, new BufferAttribute(array, size).setUsage(DynamicDrawUsage));
+  add('position', position, 3);
+  add('normal', new Float32Array(position.length), 3);
+  add('uv', uv, 2);
+  if (coloured) add('color', new Float32Array(position.length), 3);
+  geometry.setIndex(index);
+  return geometry;
+}

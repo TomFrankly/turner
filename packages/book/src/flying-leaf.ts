@@ -1,0 +1,205 @@
+import type { BookDimensions } from '@octavo/core';
+import { PaperSheet, SheetSurface, type SupportSurface } from '@octavo/paper';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  DynamicDrawUsage,
+  Mesh,
+  Vector3,
+  type MeshDepthMaterial,
+  type Texture,
+} from 'three';
+import type { Flight, Side } from './leaf-ledger.ts';
+import { PaperMaterial } from './materials.ts';
+import { gutterShade } from './page-block.ts';
+import type { StackProfile } from './stack-profile.ts';
+
+/** Seconds in which a sheet taken off a stack passes from the stack's shape to the simulation's. */
+const LIFT_BLEND = 0.12;
+/** The same on landing: the time the last air takes to escape from under the page. */
+const LANDING_BLEND = 0.38;
+/** A free sheet lands when it is nearly there and its edge is slower than this, cm/s. */
+const LANDING_SPEED = 14;
+const LANDING_PROGRESS = 0.9;
+/** Stiff paper may hover over a deep gutter; after this long in the air the page is laid down, s. */
+const LONGEST_FLIGHT = 2.5;
+const SUBDIVISIONS = 3;
+/** Limper than loose paper across the spine: a bound leaf has been creased and opened many times. */
+const BOUND_LEAF = { bendAcross: 1600, gutter: 60 };
+
+/**
+ * A leaf off its stack: the simulated sheet and the mesh that shows it.
+ *
+ * Leaves at rest are drawn by the stacks, whose shape is exact. The blend at either end of a
+ * flight hides the small difference between that shape and the one the simulation settles into.
+ */
+export class FlyingLeaf {
+  readonly sheet: PaperSheet;
+  readonly mesh: Mesh<BufferGeometry, PaperMaterial>;
+  /** Null once landed, while the last of the blend plays out. */
+  flight: Flight | null = null;
+  held = false;
+  /** Lifted a little under a hovering pointer. */
+  peeking = false;
+  /** Side the simulation last reported, to tell its own changes of mind from ours. */
+  lastSide: Side = 'right';
+  /** Middle of the fore-edge and its velocity, book-local. */
+  readonly edge = new Vector3();
+  readonly edgeVelocity = new Vector3();
+
+  private freeTime = 0;
+  private readonly surface: SheetSurface;
+  private readonly dimensions: BookDimensions;
+  /** 1 follows the simulation, 0 the stack's profile. */
+  private weight = 0;
+  private profile: StackProfile | null = null;
+  private readonly point = { x: 0, y: 0 };
+
+  constructor(
+    dimensions: BookDimensions,
+    support: SupportSurface,
+    blank: Texture,
+    fibres: Texture,
+    shadow: MeshDepthMaterial,
+  ) {
+    this.dimensions = dimensions;
+    this.sheet = new PaperSheet({
+      width: dimensions.pageWidth,
+      height: dimensions.pageHeight,
+      support,
+      material: BOUND_LEAF,
+    });
+    this.surface = new SheetSurface(this.sheet.columns, this.sheet.rows, SUBDIVISIONS);
+    const geometry = new BufferGeometry();
+    const { positions, normals, uvs, indices, columns, rows } = this.surface;
+    const colour = new Float32Array(positions.length);
+    for (let i = 0; i < columns * rows; i++) {
+      const shade = gutterShade(uvs[i * 2]! * dimensions.pageWidth, 1);
+      colour.fill(shade, i * 3, i * 3 + 3);
+    }
+    geometry.setAttribute('position', new BufferAttribute(positions, 3).setUsage(DynamicDrawUsage));
+    geometry.setAttribute('normal', new BufferAttribute(normals, 3).setUsage(DynamicDrawUsage));
+    geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
+    geometry.setAttribute('color', new BufferAttribute(colour, 3));
+    geometry.setIndex(new BufferAttribute(indices, 1));
+    this.mesh = new Mesh(
+      geometry,
+      new PaperMaterial({ map: blank, back: blank, normalMap: fibres }),
+    );
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.mesh.customDepthMaterial = shadow;
+    // The bounds change every frame, and the book is nearly always in view.
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+  }
+
+  get inUse(): boolean {
+    return this.mesh.visible;
+  }
+
+  /** Whether the sheet has come down on the stack it was bound for. */
+  get down(): boolean {
+    if (this.held || !this.flight) return false;
+    if (this.sheet.atRest || this.freeTime > LONGEST_FLIGHT) return true;
+    const { progress } = this.sheet;
+    const near = this.flight.side === 'left' ? progress : 1 - progress;
+    return (
+      near > LANDING_PROGRESS && !this.sheet.grabbed && this.edgeVelocity.length() < LANDING_SPEED
+    );
+  }
+
+  /** Lifts off from `side`, whose top page has the shape of `profile`. */
+  start(flight: Flight, side: Side, profile: StackProfile, spineX: number, spineY: number): void {
+    this.flight = flight;
+    this.profile = profile;
+    this.weight = 0;
+    this.freeTime = 0;
+    this.held = this.peeking = false;
+    this.sheet.setSpine(spineX, spineY);
+    this.sheet.reset(side);
+    this.lastSide = side;
+    this.mesh.visible = true;
+    this.surface.update(this.sheet.positions);
+    this.readEdge();
+    this.edgeVelocity.set(0, 0, 0);
+  }
+
+  /** The leaf has joined a stack; from here on the mesh only eases into that stack's shape. */
+  settle(profile: StackProfile): void {
+    this.flight = null;
+    this.profile = profile;
+  }
+
+  finish(): void {
+    this.flight = null;
+    this.mesh.visible = false;
+  }
+
+  /** Rebuilds the mesh after the simulation has been stepped. */
+  update(dt: number): void {
+    this.weight += this.flight ? dt / LIFT_BLEND : -dt / LANDING_BLEND;
+    this.weight = Math.max(0, Math.min(1, this.weight));
+    this.freeTime = this.held ? 0 : this.freeTime + dt;
+    if (!this.flight && this.weight === 0) {
+      this.finish();
+      return;
+    }
+    this.surface.update(this.sheet.positions);
+    if (this.weight < 1 && this.profile) this.blend(this.profile);
+    const { position, normal } = this.mesh.geometry.attributes;
+    (position as BufferAttribute).needsUpdate = true;
+    (normal as BufferAttribute).needsUpdate = true;
+
+    const { x, y, z } = this.edge;
+    this.readEdge();
+    if (dt > 0) {
+      this.edgeVelocity.set(this.edge.x - x, this.edge.y - y, this.edge.z - z).divideScalar(dt);
+    }
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+
+  private readEdge(): void {
+    const { columns, rows, positions } = this.surface;
+    const i = ((rows >> 1) * columns + columns - 1) * 3;
+    this.edge.set(positions[i]!, positions[i + 1]!, positions[i + 2]!);
+  }
+
+  private blend(profile: StackProfile): void {
+    const { columns, rows, positions, normals } = this.surface;
+    const t = this.weight * this.weight * (3 - 2 * this.weight);
+    const { point, dimensions } = this;
+    const epsilon = 0.004;
+    for (let c = 0; c < columns; c++) {
+      const u = c / (columns - 1);
+      profile.pointAt(Math.min(1, u + epsilon), point);
+      const aheadX = point.x;
+      const aheadY = point.y;
+      profile.pointAt(Math.max(0, u - epsilon), point);
+      const tx = aheadX - point.x;
+      const ty = aheadY - point.y;
+      const scale = 1 / (Math.hypot(tx, ty) || 1);
+      profile.pointAt(u, point);
+      // Recto normal: a quarter turn from the direction of the leaf.
+      const nx = -ty * scale;
+      const ny = tx * scale;
+      // Clear of the stack's own page, which is already showing the same thing beneath.
+      const lift = this.lastSide === 'left' ? -0.012 : 0.012;
+      const x = point.x + nx * lift;
+      const y = point.y + ny * lift;
+      for (let r = 0; r < rows; r++) {
+        const i = (r * columns + c) * 3;
+        const z = (r / (rows - 1) - 0.5) * dimensions.pageHeight;
+        positions[i] = x + (positions[i]! - x) * t;
+        positions[i + 1] = y + (positions[i + 1]! - y) * t;
+        positions[i + 2] = z + (positions[i + 2]! - z) * t;
+        normals[i] = nx + (normals[i]! - nx) * t;
+        normals[i + 1] = ny + (normals[i + 1]! - ny) * t;
+        normals[i + 2] = normals[i + 2]! * t;
+      }
+    }
+  }
+}

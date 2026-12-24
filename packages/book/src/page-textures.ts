@@ -1,0 +1,155 @@
+import type { PageRasterizer } from '@octavo/core';
+import {
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  SRGBColorSpace,
+  Texture,
+  type WebGLRenderer,
+} from 'three';
+import { LruCache } from './lru-cache.ts';
+
+export type Tier = 'draft' | 'fine';
+
+export interface PageTexturesOptions {
+  /** Pixel width of pages glimpsed in motion. */
+  draftWidth: number;
+  /** Pixel width of pages being read. */
+  fineWidth: number;
+  /** Fine pages kept; each takes about 24 MB of video memory at 1792 px. */
+  fineCapacity: number;
+  draftCapacity: number;
+}
+
+const CONCURRENCY = 2;
+
+const keyOf = (page: number, tier: Tier) => page * 2 + (tier === 'fine' ? 1 : 0);
+
+/**
+ * Page artwork on demand. `want` states which pages matter, most urgent first; `best` returns the
+ * sharpest version at hand. Uploads are spread out, one per `pump`, to keep frames even.
+ */
+export class PageTextures {
+  /** Set when a new texture has become available; cleared by whoever acts on it. */
+  dirty = false;
+
+  private readonly rasterizer: PageRasterizer;
+  private readonly options: PageTexturesOptions;
+  private readonly draft: LruCache<number, Texture>;
+  private readonly fine: LruCache<number, Texture>;
+  private wanted: number[] = [];
+  private readonly wantedSet = new Set<number>();
+  private readonly running = new Set<number>();
+  private readonly failed = new Set<number>();
+  private readonly uploads: { key: number; texture: Texture }[] = [];
+  private readonly onFirstImage: (image: CanvasImageSource) => void;
+  private seenImage = false;
+  private disposed = false;
+
+  constructor(
+    rasterizer: PageRasterizer,
+    options: PageTexturesOptions,
+    onFirstImage: (image: CanvasImageSource) => void = () => {},
+  ) {
+    this.rasterizer = rasterizer;
+    this.options = options;
+    this.onFirstImage = onFirstImage;
+    const release = (texture: Texture) => {
+      texture.dispose();
+      const image = texture.image as unknown;
+      if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close();
+    };
+    const pinned = (key: number) => this.wantedSet.has(key);
+    this.draft = new LruCache(options.draftCapacity, release, pinned);
+    this.fine = new LruCache(options.fineCapacity, release, pinned);
+  }
+
+  /** True once everything wanted is ready. */
+  get complete(): boolean {
+    return this.uploads.length === 0 && this.running.size === 0 && this.nextKey() === undefined;
+  }
+
+  best(page: number): Texture | undefined {
+    return this.fine.get(keyOf(page, 'fine')) ?? this.draft.get(keyOf(page, 'draft'));
+  }
+
+  /** Replaces the wish list. Pages outside the book are ignored. */
+  want(wishes: readonly { page: number; tier: Tier }[]): void {
+    this.wanted = wishes
+      .filter(({ page }) => page >= 0 && page < this.rasterizer.pageCount)
+      .map(({ page, tier }) => keyOf(page, tier));
+    this.wantedSet.clear();
+    for (const key of this.wanted) this.wantedSet.add(key);
+    this.pull();
+  }
+
+  /** Uploads at most one waiting texture. Call once per frame, with the renderer when known. */
+  pump(renderer: WebGLRenderer | null): void {
+    const next = this.uploads.shift();
+    if (!next) return;
+    if (renderer) {
+      next.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      renderer.initTexture(next.texture);
+    }
+    (next.key % 2 === 1 ? this.fine : this.draft).set(next.key, next.texture);
+    this.dirty = true;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.draft.clear();
+    this.fine.clear();
+    for (const { texture } of this.uploads) texture.dispose();
+    this.uploads.length = 0;
+  }
+
+  private nextKey(): number | undefined {
+    return this.wanted.find(
+      (key) =>
+        !this.running.has(key) &&
+        !this.failed.has(key) &&
+        !(key % 2 === 1 ? this.fine : this.draft).has(key) &&
+        !this.uploads.some((upload) => upload.key === key),
+    );
+  }
+
+  private pull(): void {
+    while (!this.disposed && this.running.size < CONCURRENCY) {
+      const key = this.nextKey();
+      if (key === undefined) return;
+      this.running.add(key);
+      void this.load(key);
+    }
+  }
+
+  private async load(key: number): Promise<void> {
+    const width = key % 2 === 1 ? this.options.fineWidth : this.options.draftWidth;
+    try {
+      const image = await this.rasterizer.rasterize(key >> 1, width);
+      if (this.disposed) return;
+      if (!this.seenImage) {
+        this.seenImage = true;
+        this.onFirstImage(image);
+      }
+      this.uploads.push({ key, texture: pageTexture(image) });
+    } catch (error) {
+      this.failed.add(key);
+      console.error(`Page ${key >> 1} could not be drawn`, error);
+    } finally {
+      this.running.delete(key);
+      this.pull();
+    }
+  }
+}
+
+/** Texture whose v runs downward from the top of the image, whatever kind of image it is. */
+export function pageTexture(image: CanvasImageSource): Texture<unknown> {
+  const texture = new Texture(image as HTMLCanvasElement);
+  // ImageBitmaps ignore flipY, so nothing is flipped and geometry puts v = 0 at the head.
+  texture.flipY = false;
+  texture.colorSpace = SRGBColorSpace;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = 16;
+  texture.needsUpdate = true;
+  return texture;
+}
