@@ -1,16 +1,18 @@
 import type { BookDimensions, CoverArt } from '@octavo/core';
 import {
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
   Group,
   Mesh,
   MeshStandardMaterial,
+  PlaneGeometry,
   Vector2,
   type Material,
   type MeshDepthMaterial,
   type Object3D,
+  Color,
+  SRGBColorSpace,
   type Texture,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -19,7 +21,7 @@ import { pageTexture } from './page-textures.ts';
 import { boardReach, GROOVE, spinePoint, type BookPose } from './pose.ts';
 import { StripGeometry } from './strip.ts';
 
-/** Jacket artwork with, optionally, printed flaps; plain paper otherwise. */
+/** Jacket artwork with, optionally, printed flaps; otherwise they take up the colour at the fore-edge. */
 export interface JacketArt extends CoverArt {
   frontFlap?: CoverArt['front'];
   backFlap?: CoverArt['back'];
@@ -27,6 +29,8 @@ export interface JacketArt extends CoverArt {
 
 /** The jacket stands off the boards by this much, cm. */
 const JACKET_OFFSET = 0.02;
+/** Board to endpaper; any closer and the board's edges glint through at a distance. */
+const SINK = 0.02;
 const FLAP_WIDTH = 8.4;
 const HINGE_POINTS = 12;
 const SPINE_POINTS = 28;
@@ -69,11 +73,20 @@ export class Binding extends Group {
     this.dimensions = dimensions;
     const length = dimensions.pageHeight + 2 * dimensions.boardSquare;
 
-    const art = (image: CoverArt['front'] | undefined) => {
-      if (!image) return this.keep(printedJacket(null, fibres));
+    const art = (image: CoverArt['front']) => {
       const map = pageTexture(image);
       this.textures.push(map);
       return this.keep(printedJacket(map, fibres));
+    };
+    const flap = (
+      image: CoverArt['front'] | undefined,
+      panel: CoverArt['front'],
+      foreEdge: 0 | 1,
+    ) => {
+      if (image) return art(image);
+      const plain = this.keep(printedJacket(null, fibres));
+      plain.color.copy(edgeColor(panel, foreEdge));
+      return plain;
     };
     const front = art(cover.front);
     const back = art(cover.back);
@@ -109,16 +122,29 @@ export class Binding extends Group {
     const panel = boardReach(dimensions) - GROOVE;
     this.hingeShare = (GROOVE + 0.15) / (panel + GROOVE + 0.15);
 
-    this.buildBoard(this.frontBoard, 1, front, art(cover.frontFlap), cloth, endpaper);
-    this.buildBoard(this.backBoard, -1, back, art(cover.backFlap), cloth, endpaper);
+    this.buildBoard(
+      this.frontBoard,
+      1,
+      front,
+      flap(cover.frontFlap, cover.front, 1),
+      cloth,
+      endpaper,
+    );
+    this.buildBoard(this.backBoard, -1, back, flap(cover.backFlap, cover.back, 0), cloth, endpaper);
     this.frontHinge = new Mesh(new StripGeometry(HINGE_POINTS, length), front);
     this.spine = new Mesh(new StripGeometry(SPINE_POINTS, length), spine);
     this.backHinge = new Mesh(new StripGeometry(HINGE_POINTS, length), back);
     // Seen only from within the hollow back, which gets little light.
     const shaded = this.keep(cloth.clone());
     shaded.color.multiplyScalar(0.4);
+    // The case lies just under pages and endpapers. Pushing it back in depth, more so where it is
+    // seen edge-on, keeps it from glinting through them.
+    for (const material of [front, back, spine, cloth, shaded]) {
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = material.polygonOffsetUnits = 1;
+    }
     this.clothSpine = new Mesh(new StripGeometry(SPINE_POINTS, length - 0.02), shaded);
-    this.lining = new Mesh(new StripGeometry(SPINE_POINTS, dimensions.pageHeight - 0.02), endpaper);
+    this.lining = new Mesh(new StripGeometry(SPINE_POINTS, dimensions.pageHeight - 0.02), shaded);
     this.headbands = new Mesh(
       headbandGeometry(),
       this.keep(new MeshStandardMaterial({ map: silk, roughness: 0.6 })),
@@ -176,13 +202,19 @@ export class Binding extends Group {
     const reach = boardReach(d);
     const length = d.pageHeight + 2 * d.boardSquare;
 
-    const board = new Mesh(new RoundedBoxGeometry(reach - GROOVE, b, length, 2, 0.05), cloth);
+    const board = new Mesh(
+      new RoundedBoxGeometry(reach - GROOVE, b - SINK, length, 2, 0.05),
+      cloth,
+    );
+    chamferJoint(board.geometry, -out);
     projectUvs(board.geometry);
-    board.position.set((reach + GROOVE) / 2, (out * b) / 2, 0);
+    board.position.set((reach + GROOVE) / 2, (out * (b + SINK)) / 2, 0);
 
     // The endpaper runs from the gutter across the joint and stops short of the board's edges.
-    const paper = new Mesh(new BoxGeometry(reach - 0.35, 0.012, length - 0.7), endpaper);
-    paper.position.set((reach - 0.35) / 2, 0, 0);
+    const paperWidth = reach - 0.35;
+    const paper = new Mesh(new PlaneGeometry(paperWidth, length - 0.7), endpaper);
+    paper.rotation.x = (out * Math.PI) / 2;
+    paper.position.set(paperWidth / 2, 0, 0);
 
     // Outside, round the fore-edge and in again; the artwork gives way to the flap halfway round.
     const e = JACKET_OFFSET;
@@ -265,7 +297,8 @@ export class Binding extends Group {
 
     const lining = this.lining.geometry;
     for (let i = 0; i < SPINE_POINTS; i++) {
-      spinePoint(d, pose, i / (SPINE_POINTS - 1), this.point);
+      // Stops short of the visible pages, through whose gutter its edge would glint.
+      spinePoint(d, pose, 0.03 + (0.94 * i) / (SPINE_POINTS - 1), this.point);
       lining.outline[i * 2] = this.point.x + spineX * 0.015;
       lining.outline[i * 2 + 1] = this.point.y + spineY * 0.015;
     }
@@ -341,6 +374,34 @@ export class Binding extends Group {
   }
 }
 
+/** Average colour of the strip along one side of an image. */
+function edgeColor(image: CoverArt['front'], side: 0 | 1): Color {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 16;
+  const context = canvas.getContext('2d', { willReadFrequently: true })!;
+  const strip = Math.max(1, Math.round(image.width * 0.03));
+  context.drawImage(image, side * (image.width - strip), 0, strip, image.height, 0, 0, 1, 16);
+  const { data } = context.getImageData(0, 0, 1, 16);
+  const sum = [0, 0, 0];
+  for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[i % 4]! += data[i]! / 16 / 255;
+  return new Color().setRGB(sum[0]!, sum[1]!, sum[2]!, SRGBColorSpace);
+}
+
+/**
+ * Bevels the inner edge of a board along the joint, where the endpaper bends over it. `inner` is the
+ * sign of the inner face's normal along y.
+ */
+function chamferJoint(geometry: BufferGeometry, inner: number): void {
+  const { position } = geometry.attributes;
+  geometry.computeBoundingBox();
+  const joint = geometry.boundingBox!.min.x;
+  for (let i = 0; i < position!.count; i++) {
+    const y = position!.getY(i);
+    if (position!.getX(i) < joint + 0.1 && y * inner > 0) position!.setY(i, y - inner * 0.1);
+  }
+}
+
 /** Lays the texture on every face in centimetres, whatever its proportions. */
 function projectUvs(geometry: BufferGeometry): void {
   const { position, normal, uv } = geometry.attributes;
@@ -369,7 +430,7 @@ function headbandGeometry(): BufferGeometry {
         uv[o * 2 + 1] = k / (HEADBAND_SIDES - 1);
         if (i === HEADBAND_RINGS - 1 || k === HEADBAND_SIDES - 1) continue;
         const next = o + HEADBAND_SIDES;
-        index.push(o, o + 1, next, next, o + 1, next + 1);
+        index.push(o, next, o + 1, o + 1, next, next + 1);
       }
     }
   }

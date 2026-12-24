@@ -16,7 +16,7 @@ import {
 } from 'three';
 import { Binding, type JacketArt } from './binding.ts';
 import { BookModel, type BookState, type CoverSide } from './book-model.ts';
-import { FlyingLeaf } from './flying-leaf.ts';
+import { FlyingLeaf, type LeafDetail } from './flying-leaf.ts';
 import { riffleChunk, spreadOfPage, type Flight, type Side } from './leaf-ledger.ts';
 import {
   DEFAULT_PAPER,
@@ -86,6 +86,7 @@ export class BookObject extends Group<BookEventMap> {
 
   private readonly textures: PageTextures;
   private readonly blank: DataTexture;
+  private readonly paperColor = new Color();
   private readonly fibres: Texture;
   private readonly edgeMaterial: MeshStandardMaterial;
   private readonly solidShadow: MeshDepthMaterial;
@@ -164,8 +165,16 @@ export class BookObject extends Group<BookEventMap> {
       (image) => this.setPaperColor(groundColor(image)),
     );
 
-    this.leftPage = new PaperMaterial({ map: this.blank, normalMap: this.fibres });
-    this.rightPage = new PaperMaterial({ map: this.blank, normalMap: this.fibres });
+    this.leftPage = new PaperMaterial({
+      map: this.blank,
+      normalMap: this.fibres,
+      ground: this.paperColor,
+    });
+    this.rightPage = new PaperMaterial({
+      map: this.blank,
+      normalMap: this.fibres,
+      ground: this.paperColor,
+    });
     this.leftBlock = new PageBlock(d, 'left', this.leftPage, this.edgeMaterial, this.solidShadow);
     this.rightBlock = new PageBlock(
       d,
@@ -336,7 +345,7 @@ export class BookObject extends Group<BookEventMap> {
 
   private launch(flight: Flight, riffling: boolean): void {
     const from: Side = flight.side === 'left' ? 'right' : 'left';
-    const leaf = this.leafOf(flight) ?? this.takeOff(flight, from);
+    const leaf = this.leafOf(flight) ?? this.takeOff(flight, from, riffling ? 'coarse' : 'fine');
     if (!leaf) return;
     leaf.sheet.turnTo(flight.side, {
       duration: riffling ? 0.36 : 0.55,
@@ -348,18 +357,20 @@ export class BookObject extends Group<BookEventMap> {
     this.report('page', 'lift', leaf.edge, leaf.edgeVelocity, flight.last - flight.first + 1);
   }
 
-  private takeOff(flight: Flight, from: Side): FlyingLeaf | null {
+  private takeOff(flight: Flight, from: Side, detail: LeafDetail = 'fine'): FlyingLeaf | null {
     // A sheet still easing onto this stack would be hidden under the new one.
     for (const leaf of this.leaves)
       if (leaf.inUse && !leaf.flight && leaf.lastSide === from) this.retire(leaf);
-    let leaf = this.leaves.find((candidate) => !candidate.inUse);
+    let leaf = this.leaves.find((candidate) => !candidate.inUse && candidate.detail === detail);
     if (!leaf) {
       leaf = new FlyingLeaf(
         this.dimensions,
         this.support,
         this.blank,
+        this.paperColor,
         this.fibres,
         this.leafShadow,
+        detail,
       );
       this.leaves.push(leaf);
       this.local.add(leaf.mesh);
@@ -489,6 +500,7 @@ export class BookObject extends Group<BookEventMap> {
     (this.blank.image.data as Uint8Array).set([hex >> 16, (hex >> 8) & 255, hex & 255, 255]);
     this.blank.needsUpdate = true;
     this.edgeMaterial.color.copy(color);
+    this.paperColor.copy(color);
   }
 
   private reportCover(): void {

@@ -162,6 +162,17 @@ export function headbandTexture(cloth: string): DataTexture {
 }
 
 /**
+ * Reads a page image. Averaging in linear light thins dark strokes as a page recedes; this restores
+ * their weight, much as ink spreads in real paper, and leaves the bare ground as it is.
+ */
+const INK = /* glsl */ `
+uniform vec3 ground;
+vec3 ink( sampler2D page, vec2 at ) {
+  vec3 cover = min( texture2D( page, at, - 0.5 ).rgb / max( ground, vec3( 1e-3 ) ), vec3( 1.0 ) );
+  return ground * pow( cover, vec3( 1.45 ) );
+}`;
+
+/**
  * Uncoated paper. With a `back` texture it is one leaf seen from either side: the front face shows
  * `map`, the back face `back` mirrored, light passes through, and with it the print on the far side.
  */
@@ -170,7 +181,7 @@ export class PaperMaterial extends MeshStandardMaterial {
   /** Share of the light falling on the far side that comes through. 100 gsm stock passes about a fifth. */
   private readonly transmittance = { value: 0.22 };
 
-  constructor(options: { map: Texture; normalMap: Texture; back?: Texture }) {
+  constructor(options: { map: Texture; normalMap: Texture; ground: Color; back?: Texture }) {
     super({
       map: options.map,
       normalMap: options.normalMap,
@@ -185,21 +196,25 @@ export class PaperMaterial extends MeshStandardMaterial {
       this.defines = { ...this.defines, LEAF: '' };
     }
     this.onBeforeCompile = (shader) => {
+      shader.uniforms.ground = { value: options.ground };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${INK}`)
+        .replace('#include <map_fragment>', 'diffuseColor.rgb *= ink( map, vMapUv );');
       if (!this.back.value) return;
       shader.uniforms.backMap = this.back;
       shader.uniforms.transmittance = this.transmittance;
       shader.fragmentShader = shader.fragmentShader
         .replace(
-          '#include <map_pars_fragment>',
-          `#include <map_pars_fragment>
+          INK,
+          `${INK}
           uniform sampler2D backMap;
           uniform float transmittance;
           vec3 leafThrough;`,
         )
         .replace(
-          '#include <map_fragment>',
-          `vec3 frontInk = texture2D( map, vMapUv ).rgb;
-          vec3 backInk = texture2D( backMap, vec2( 1.0 - vMapUv.x, vMapUv.y ) ).rgb;
+          'diffuseColor.rgb *= ink( map, vMapUv );',
+          `vec3 frontInk = ink( map, vMapUv );
+          vec3 backInk = ink( backMap, vec2( 1.0 - vMapUv.x, vMapUv.y ) );
           vec3 nearSide = gl_FrontFacing ? frontInk : backInk;
           vec3 farSide = gl_FrontFacing ? backInk : frontInk;
           leafThrough = nearSide * farSide * vec3( 1.0, 0.86, 0.66 ) * transmittance;

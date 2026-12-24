@@ -18,9 +18,10 @@ import { BookInteraction, BookObject } from '../src/index.ts';
 import { placeholderCover, placeholderPages } from './placeholders.ts';
 
 // Arrow keys turn pages, Home and End riffle, Escape closes. `?manual` leaves time to the caller,
-// who steps it with `demo.advance(seconds)`.
+// who steps it with `demo.advance(seconds)`. `?leaves` sets the thickness of the book, `?page` where
+// it opens.
 const query = new URLSearchParams(location.search);
-const leafCount = 188;
+const leafCount = Number(query.get('leaves') ?? 188);
 const dimensions: BookDimensions = {
   pageWidth: 14,
   pageHeight: 21,

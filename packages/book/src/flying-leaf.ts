@@ -6,6 +6,7 @@ import {
   DynamicDrawUsage,
   Mesh,
   Vector3,
+  type Color,
   type MeshDepthMaterial,
   type Texture,
 } from 'three';
@@ -21,11 +22,10 @@ const LANDING_BLEND = 0.38;
 /** A free sheet lands when it is nearly there and its edge is slower than this, cm/s. */
 const LANDING_SPEED = 14;
 const LANDING_PROGRESS = 0.9;
-/** Stiff paper may hover over a deep gutter; after this long in the air the page is laid down, s. */
-const LONGEST_FLIGHT = 2.5;
-const SUBDIVISIONS = 3;
-/** Limper than loose paper across the spine: a bound leaf has been creased and opened many times. */
-const BOUND_LEAF = { bendAcross: 1600, gutter: 60 };
+/** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs under half as much. */
+const GRIDS = { fine: [25, 33], coarse: [17, 21] } as const;
+const SUBDIVISIONS = { fine: 3, coarse: 4 } as const;
+export type LeafDetail = keyof typeof GRIDS;
 
 /**
  * A leaf off its stack: the simulated sheet and the mesh that shows it.
@@ -36,6 +36,7 @@ const BOUND_LEAF = { bendAcross: 1600, gutter: 60 };
 export class FlyingLeaf {
   readonly sheet: PaperSheet;
   readonly mesh: Mesh<BufferGeometry, PaperMaterial>;
+  readonly detail: LeafDetail;
   /** Null once landed, while the last of the blend plays out. */
   flight: Flight | null = null;
   held = false;
@@ -47,7 +48,6 @@ export class FlyingLeaf {
   readonly edge = new Vector3();
   readonly edgeVelocity = new Vector3();
 
-  private freeTime = 0;
   private readonly surface: SheetSurface;
   private readonly dimensions: BookDimensions;
   /** 1 follows the simulation, 0 the stack's profile. */
@@ -59,17 +59,21 @@ export class FlyingLeaf {
     dimensions: BookDimensions,
     support: SupportSurface,
     blank: Texture,
+    ground: Color,
     fibres: Texture,
     shadow: MeshDepthMaterial,
+    detail: LeafDetail,
   ) {
     this.dimensions = dimensions;
+    this.detail = detail;
     this.sheet = new PaperSheet({
       width: dimensions.pageWidth,
       height: dimensions.pageHeight,
       support,
-      material: BOUND_LEAF,
+      columns: GRIDS[detail][0],
+      rows: GRIDS[detail][1],
     });
-    this.surface = new SheetSurface(this.sheet.columns, this.sheet.rows, SUBDIVISIONS);
+    this.surface = new SheetSurface(this.sheet.columns, this.sheet.rows, SUBDIVISIONS[detail]);
     const geometry = new BufferGeometry();
     const { positions, normals, uvs, indices, columns, rows } = this.surface;
     const colour = new Float32Array(positions.length);
@@ -84,7 +88,7 @@ export class FlyingLeaf {
     geometry.setIndex(new BufferAttribute(indices, 1));
     this.mesh = new Mesh(
       geometry,
-      new PaperMaterial({ map: blank, back: blank, normalMap: fibres }),
+      new PaperMaterial({ map: blank, back: blank, normalMap: fibres, ground }),
     );
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.customDepthMaterial = shadow;
@@ -100,7 +104,7 @@ export class FlyingLeaf {
   /** Whether the sheet has come down on the stack it was bound for. */
   get down(): boolean {
     if (this.held || !this.flight) return false;
-    if (this.sheet.atRest || this.freeTime > LONGEST_FLIGHT) return true;
+    if (this.sheet.atRest) return true;
     const { progress } = this.sheet;
     const near = this.flight.side === 'left' ? progress : 1 - progress;
     return (
@@ -113,7 +117,6 @@ export class FlyingLeaf {
     this.flight = flight;
     this.profile = profile;
     this.weight = 0;
-    this.freeTime = 0;
     this.held = this.peeking = false;
     this.sheet.setSpine(spineX, spineY);
     this.sheet.reset(side);
@@ -139,7 +142,6 @@ export class FlyingLeaf {
   update(dt: number): void {
     this.weight += this.flight ? dt / LIFT_BLEND : -dt / LANDING_BLEND;
     this.weight = Math.max(0, Math.min(1, this.weight));
-    this.freeTime = this.held ? 0 : this.freeTime + dt;
     if (!this.flight && this.weight === 0) {
       this.finish();
       return;

@@ -27,6 +27,11 @@ const GRAB_FROM = 0.3;
 const CLICK_TIME = 350;
 const CLICK_DISTANCE = 6;
 
+/** A page let go while the pointer moves faster than this turns the way it was thrown, cm/s. */
+const FLICK_SPEED = 45;
+/** A pointer that has been still for this long is no longer throwing, ms. */
+const FLICK_MEMORY = 90;
+
 type Hit =
   | { kind: 'page'; side: Side; u: number; v: number; point: Vector3 }
   | { kind: 'cover'; side: CoverSide; point: Vector3 };
@@ -58,6 +63,10 @@ export class BookInteraction {
   private pressX = 0;
   private pressY = 0;
   private moved = false;
+  /** Smoothed sideways speed of the held point, cm/s, and when it was last measured. */
+  private speed = 0;
+  private lastX = 0;
+  private lastTime = 0;
   private peek: { leaf: FlyingLeaf; side: Side; foot: boolean } | null = null;
   private cursor = '';
 
@@ -106,6 +115,9 @@ export class BookInteraction {
     this.pressX = event.clientX;
     this.pressY = event.clientY;
     this.moved = false;
+    this.speed = 0;
+    this.lastX = hit.point.x;
+    this.lastTime = event.timeStamp;
     // Synthetic events have no pointer to capture.
     try {
       this.element.setPointerCapture(event.pointerId);
@@ -130,11 +142,19 @@ export class BookInteraction {
     }
     this.aim(event);
     this.drag(this.grab);
+    if (this.grab.kind === 'page' && event.timeStamp > this.lastTime) {
+      const elapsed = event.timeStamp - this.lastTime;
+      const speed = ((this.target.x - this.lastX) / elapsed) * 1000;
+      this.speed += (speed - this.speed) * (1 - Math.exp(-elapsed / 30));
+      this.lastX = this.target.x;
+      this.lastTime = event.timeStamp;
+    }
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
     if (!this.grab || event.pointerId !== this.pointerId) return;
     const click = !this.moved && event.timeStamp - this.pressTime < CLICK_TIME;
+    if (event.timeStamp - this.lastTime > FLICK_MEMORY) this.speed = 0;
     this.letGo(click);
     if (this.enabled && event.pointerType !== 'touch') this.hover(event);
   };
@@ -208,7 +228,10 @@ export class BookInteraction {
     }
     if (grab.kind === 'page') {
       const over: Side = grab.from === 'left' ? 'right' : 'left';
-      book.releaseLeaf(grab.leaf, click ? over : undefined);
+      let side: Side | undefined;
+      if (click) side = over;
+      else if (Math.abs(this.speed) > FLICK_SPEED) side = this.speed < 0 ? 'left' : 'right';
+      book.releaseLeaf(grab.leaf, side);
     } else {
       const shut = book.model.cover.value < 0.5;
       book.model.releaseCover();
