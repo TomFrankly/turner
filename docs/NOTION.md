@@ -49,7 +49,7 @@ must be these.
 | In the block        | Behaviour                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Size                | On a page, as wide as the block and 300 to 460 px high, or as dragged by an editor. As a full page, all of it |
-| Surroundings        | A bookcase against a bare wall on a page, a panelled room as a full page. A button in the corner changes it   |
+| Surroundings        | A bookcase against a bare wall on a page, a panelled room as a full page. **Shelves → Around** changes it     |
 | Theme               | Notion's dark theme is evening light, the light one afternoon light                                           |
 | Spines, sort, group | Under **Shelves**                                                                                             |
 | Open in Notion      | Shown while a book is in hand. Opens its page at the side                                                     |
@@ -57,8 +57,8 @@ must be these.
 | Changes to rows     | Appear at once, or when the book in hand has been put back                                                    |
 
 Custom blocks have no settings of their own beyond their data sources, so these choices are made in the block and kept in
-the browser's `localStorage`. All Turner blocks in a browser share them, except that inline blocks and full pages
-remember their surroundings separately.
+the browser's `localStorage`. The shelves, their light and their surroundings are kept for each block. The size and
+style of type, the sound and the place reached in a book are the same in all Turner blocks of a browser.
 
 Covers use the page's cover, icon and date. A cover has to be read to be painted, which a site must allow with CORS
 headers. Uploaded covers work. For others, list the site in `coverHosts` in `src/config.ts`, which adds it to the
@@ -69,21 +69,24 @@ not**, and such a page gets a designed cover without a picture. Emoji always wor
 
 Compressed sizes; Notion's own compression is unknown.
 
-| When                  | What                                                                                        | Size    |
-| --------------------- | ------------------------------------------------------------------------------------------- | ------- |
-| At start              | Code and styles 0.46 MB, cover typefaces 0.22 MB, wood 0.17 MB                              | 0.85 MB |
-| As a full page        | The floor                                                                                   | 0.1 MB  |
-| Book taken and opened | Its text and pictures, typesetter and hyphenation 0.23 MB, typeface 0.79 MB, sounds 0.13 MB | 1.15 MB |
+| When                         | What                                                                                                                    | Size    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------- |
+| At start                     | Code and styles 0.45 MB, cover typefaces 0.22 MB, wood 0.17 MB, the typeface of the interface and of most books 0.79 MB | 1.6 MB  |
+| As a full page               | The floor                                                                                                               | 0.1 MB  |
+| Once the shelves are at rest | What reading takes: its code 0.05 MB, the typesetter 0.22 MB, the sound of pages 0.17 MB                                | 0.45 MB |
+| Book taken                   | Its text and pictures, hyphenation for its language up to 0.1 MB, its typeface if it is another one                     | varies  |
+
+The shelves are shown before the large typeface has arrived. A book taken before the third row has been fetched waits for
+it in the hand. If the code cannot be fetched, the book goes back with a note, and the next book taken tries again.
 
 The desk is left out of the build.
 
-Workers are blocked, so text is set on the block's own thread, in slices of a few milliseconds. In the dev shell on a
-shared virtual machine, a note was ready 1.8 s after the click and a novel of 100,000 words after 9 s, with about 2.6 s
-of computing spread over that time. The longest single pauses were 0.6 to 0.8 s, at least partly for shaders compiled
-in software. A real graphics card has not been tried.
+Workers are blocked, so text is set on the block's own thread, in slices of a few milliseconds. Measured with a novel,
+Workers blocked and drawing switched off, the longest single task was 21 ms, or 66 ms with the processor slowed down four
+times. In the dev shell on a machine without a graphics card, pauses of 0.2 to 0.8 s come from drawing and from compiling
+shaders in software. A real graphics card has not been tried.
 
-Nothing is drawn while the shelves are still, nor while the block is out of view. An open book is drawn two or three
-times a second when the reader has done nothing for two seconds.
+Nothing is drawn while the shelves are still, while an open book lies untouched, or while the block is out of view.
 
 ## Deploy
 

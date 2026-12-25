@@ -173,8 +173,12 @@ const library = new LibraryExperience(element, {
   canRead: (book) => book.readable, // the others show only their covers
   loadImage: (book, src) => fetchImage(book.id, src),
   openPage: (book) => showPage(book.id),
+  pageLabel: 'Open its page', // the words on the button for `openPage`
   coverUrl: (id, failed) => freshAddress(id), // when the picture at a `coverUrl` could not be fetched
+  iconUrl: (id, failed) => freshAddress(id), // the same for an `icon`
   setting: 'plain', // or 'room'
+  chooseSetting: true, // offers the reader both
+  memoryPrefix: 'one-of-several', // keeps the choices about these shelves apart from those of others
   way: 'auto', // or 'full', 'light'; left out, it is 'light' and the reader is not offered the choice
 });
 library.setBooks(books); // when they change; waits until no book is in hand
@@ -186,7 +190,14 @@ library.dispose();
 The element needs a size of its own; styles and keys keep to it. There is one canvas and one renderer: the book is
 laid over the shelves. Nothing depends on the address of the page. The text begins to be set the moment a book is
 taken, and the cover opens when the book has arrived and its first pages have been drawn. `take`, `place` and `return`
-events let a host keep an address up to date, as `apps/library` does. That app has two collections, the classics listed in
+events let a host keep an address up to date, as `apps/library` does.
+
+What only reading takes is in a module of its own (`bench.ts`), fetched once the shelves have been at rest for a moment
+or when a book is taken, whichever is first. Nothing is drawn while nothing changes: neither resting shelves nor an open
+book in the air. At the desk, where dust and candle move, about 15 pictures a second are drawn when the reader has done
+nothing for four seconds.
+
+`apps/library` has two collections, the classics listed in
 `books/library.json` and the notes in `notes/`, and changes between them with `setBooks`.
 
 **The full way** has two rooms, the library and the study, on one renderer. Drawing both in one scene would double the
