@@ -1,7 +1,6 @@
 import type { NotionFilePropertyItem } from '@notionhq/custom-blocks';
 import type { DataSourceQueryItem } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPageData, NotionPagePropertyValue } from '@notionhq/custom-blocks/pages';
-import type { BookIcon } from '@turner/core';
 import type { ColumnMapping } from '@turner/library';
 import type { RowFile } from './row-files.ts';
 
@@ -11,10 +10,12 @@ export const columns: ColumnMapping = {
   title: 'title',
   author: 'author',
   year: 'year',
+  date: 'date',
   pageCount: 'pages',
   wordCount: 'words',
   category: 'category',
   coverUrl: 'cover',
+  icon: 'icon',
   color: 'colour',
   display: 'display',
   gutenbergId: 'gutenberg',
@@ -29,6 +30,8 @@ export function rowValues({ page, data }: DataSourceQueryItem): Record<string, u
     title: value('title') ?? 'Untitled',
     author: value('author'),
     year: value('year'),
+    date: value('date'),
+    icon: data.icon,
     pages: value('pages'),
     category: value('category'),
     gutenberg: value('gutenberg'),
@@ -89,21 +92,6 @@ const isImageName = (name: string | undefined): boolean => name?.startsWith('pag
 export function wordsIn(name: string | undefined): number | undefined {
   const words = name?.match(/^page-[0-9a-f]+-(\d+)\.json$/)?.[1];
   return words === undefined ? undefined : Number(words);
-}
-
-export function pageIcon({ icon }: NotionPageData): BookIcon | undefined {
-  switch (icon?.type) {
-    case 'emoji':
-      return { emoji: icon.emoji };
-    case 'custom_emoji':
-      return icon.customEmoji.url ? { url: icon.customEmoji.url } : undefined;
-    case 'external':
-      return { url: icon.external.url };
-    case 'file':
-      return { url: icon.file.url };
-    default:
-      return undefined;
-  }
 }
 
 /** The page's icon, if it is a picture. */

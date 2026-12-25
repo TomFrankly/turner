@@ -6,9 +6,17 @@ import type {
 import type { Block, Book, ShelfBook } from '@turner/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { problemOf } from '../block/src/library-source.ts';
+import { fromRows } from '../../../../packages/library/src/index.ts';
 import { measureImages } from '../../../../packages/typeset/src/images.ts';
 import { RowFiles } from '../block/src/row-files.ts';
-import { bookFiles, coverFiles, iconFiles, pageIcon, plainValue } from '../block/src/rows.ts';
+import {
+  bookFiles,
+  coverFiles,
+  columns,
+  iconFiles,
+  plainValue,
+  rowValues,
+} from '../block/src/rows.ts';
 import { sameOrNew } from '../block/src/same-book.ts';
 import { Texts } from '../block/src/texts.ts';
 import type { PageBook } from '../block/src/view.ts';
@@ -217,7 +225,20 @@ describe('a book on the shelf', () => {
 describe('icons and dates of a page', () => {
   it('are read from its row', () => {
     const uploaded = { icon: upload('signed', 60 * minute, 'icon.png') } as never;
-    expect(pageIcon({ icon: { type: 'emoji', emoji: '⚓' } } as never)).toEqual({ emoji: '⚓' });
+    const values: Record<string, object> = {
+      title: { type: 'title', title: [{ plainText: 'Harbour briefing' }] },
+      date: { type: 'date', date: { start: '2024-03-05' } },
+    };
+    const row = {
+      page: { target: { pageId: 'a' } },
+      data: {
+        icon: { type: 'emoji', emoji: '⚓' },
+        getPropertyByKey: (key: string) => values[key] ?? null,
+      },
+    } as unknown as DataSourceQueryItem;
+    expect(fromRows([rowValues(row)], columns)).toEqual([
+      { id: 'a', title: 'Harbour briefing', author: '', date: '2024-03-05', icon: { emoji: '⚓' } },
+    ]);
     expect(iconFiles(uploaded)[0]!.expires).toBe(60 * minute);
     expect(iconFiles({ icon: null } as never)).toEqual([]);
   });

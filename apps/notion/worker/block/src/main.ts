@@ -30,15 +30,17 @@ try {
 }
 
 function start(): void {
-  const form = getInstance().type === 'block' ? 'block' : 'page';
+  const instance = getInstance();
+  const form = instance.type === 'block' ? 'block' : 'page';
   root.dataset.form = form;
   const library = new NotionLibrary(NotionDataSource.fromKey(booksKey));
   const services: LibraryServices = {
     form,
+    instance: instance.type === 'view' ? instance.viewId : instance.blockId,
     loadBook: (id) => library.loadBook(id),
     loadImage: (id, src) => library.loadImage(id, src),
     coverUrl: (id, failed) => library.coverUrl(id, failed),
-    iconUrl: (id) => library.iconUrl(id),
+    iconUrl: (id, failed) => library.iconUrl(id, failed),
     openLink: (href) => void openExternalUrl(href),
     openPage: (id) => void open(id),
   };

@@ -7,39 +7,3 @@
 #root[data-form='block'] .library:not([data-reading]) > canvas {
   touch-action: pan-y !important;
 }
-
-.library .corner {
-  position: absolute;
-  top: 0.7rem;
-  right: 0.8rem;
-  opacity: 0;
-  transition: opacity 350ms ease;
-}
-
-.library:hover .corner,
-.library .corner:focus-within,
-.library[data-reading] .corner {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .library .corner {
-    opacity: 1;
-  }
-}
-
-.library .corner button {
-  padding: 0.4rem 0.9rem;
-  border-radius: 2rem;
-  background: rgb(14 9 6 / 62%);
-  color: rgb(241 228 204 / 85%);
-  font-style: italic;
-}
-
-.library .corner button:hover {
-  color: var(--paper);
-}
-
-.library .corner button[hidden] {
-  display: none;
-}

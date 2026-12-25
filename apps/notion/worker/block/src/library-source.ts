@@ -8,7 +8,7 @@ import type {
 } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPage } from '@notionhq/custom-blocks/pages';
 import { RowFiles } from './row-files.ts';
-import { columns, coverFiles, iconFiles, pageIcon, plainValue, rowValues } from './rows.ts';
+import { columns, coverFiles, iconFiles, rowValues } from './rows.ts';
 import { Texts } from './texts.ts';
 import type { PageBook } from './view.ts';
 
@@ -57,8 +57,8 @@ export class NotionLibrary {
     return (await this.#covers.resolve(bookId, failed))?.url;
   }
 
-  async iconUrl(bookId: string): Promise<string | undefined> {
-    return (await this.#icons.resolve(bookId))?.url;
+  async iconUrl(bookId: string, failed?: string): Promise<string | undefined> {
+    return (await this.#icons.resolve(bookId, failed))?.url;
   }
 
   subscribe(listener: (state: LibraryState) => void): () => void {
@@ -95,7 +95,6 @@ export class NotionLibrary {
     this.#icons.update(items);
     this.#texts.pages.update(items);
     this.#pages = new Map(items.map(({ page }) => [page.target.pageId, page]));
-    const rows = new Map(items.map(({ page, data }) => [page.target.pageId, data]));
     const books = fromRows(
       items.map((item) => {
         const id = item.page.target.pageId;
@@ -103,17 +102,7 @@ export class NotionLibrary {
         return { ...rowValues(item), cover, words: this.#texts.wordCount(id) };
       }),
       columns,
-    ).map((book): PageBook => {
-      const data = rows.get(book.id)!;
-      const icon = pageIcon(data);
-      const date = plainValue(data.getPropertyByKey('date'));
-      return {
-        ...book,
-        ...(icon && { icon }),
-        ...(typeof date === 'string' && { date }),
-        readable: this.#texts.has(book),
-      };
-    });
+    ).map((book): PageBook => ({ ...book, readable: this.#texts.has(book) }));
     this.#books = new Map(books.map((book) => [book.id, book]));
     return books;
   }

@@ -24,6 +24,8 @@ export interface PageBook extends ShelfBook {
 export interface LibraryServices {
   /** `block`: on a page, among other content; its height follows the content. `page`: fills the window. */
   readonly form: 'block' | 'page';
+  /** Tells this instance of the block from the others in a browser. */
+  readonly instance: string;
   /** The words. Rejects with a message for the reader. */
   loadBook(bookId: string): Promise<Book>;
   /**
@@ -38,7 +40,7 @@ export interface LibraryServices {
    */
   coverUrl(bookId: string, failed?: string): Promise<string | undefined>;
   /** The same for the page's icon, where that is a picture. */
-  iconUrl(bookId: string): Promise<string | undefined>;
+  iconUrl(bookId: string, failed?: string): Promise<string | undefined>;
   /** Follows a link in a text. Notion does not let a block open windows of its own. */
   openLink(href: string): void;
   /** Opens the book's page in Notion, beside this one. */

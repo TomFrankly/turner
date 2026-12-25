@@ -14,7 +14,7 @@ export default defineConfig(async () => {
     define,
     resolve,
     worker,
-    plugins: [bundledBooks(), withoutUnusedAssets()],
+    plugins: [bundledBooks(), withoutDesk(), withoutUnusedAssets()],
     build: {
       target: 'es2022',
       outDir: '../site',
@@ -22,19 +22,24 @@ export default defineConfig(async () => {
       // The block may not use images from `blob:` or scripts from `data:` URLs, so assets stay files.
       assetsInlineLimit: 0,
       chunkSizeWarningLimit: 1200,
-      rolldownOptions: {
-        // The modules of the packages do nothing when loaded but define things, so the desk and its furniture, which
-        // the block has no use for, can be left out.
-        treeshake: {
-          moduleSideEffects: (id: string) => !/\/packages\/[^/]+\/src\/.*\.ts$/.test(id),
-        },
-      },
     },
     server: { fs: { allow: [repository] } },
   };
 });
 
-/** Files that belong to code which was left out are written all the same, unless they are taken away. */
+/** Books open before the shelves here, so the study with its desk is not built: nobody would ever fetch it. */
+function withoutDesk(): Plugin {
+  const id = '\0no-desk';
+  return {
+    name: 'turner:without-desk',
+    enforce: 'pre',
+    resolveId: (source) => (source === '@turner/scene/study' ? id : undefined),
+    load: (source) =>
+      source === id ? `throw new Error('The desk is not part of this block')` : undefined,
+  };
+}
+
+/** Files that belong to code which was not needed are written all the same, unless they are taken away. */
 function withoutUnusedAssets(): Plugin {
   return {
     name: 'turner:without-unused-assets',
