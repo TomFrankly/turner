@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "sideEffects": [
+    "./src/layout/worker.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./sound": "./src/sound/index.ts"

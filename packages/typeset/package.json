@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "sideEffects": [
+    "./src/worker.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./places": "./src/places.ts",

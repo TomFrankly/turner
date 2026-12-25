@@ -4,6 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "scripts": {
     "steady": "tsx scripts/steady.ts"
   },
