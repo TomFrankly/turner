@@ -752,11 +752,30 @@
   .controls .toggles {
     gap: 0.5rem;
   }
+  .panel {
+    padding-inline: 1rem 0.4rem;
+  }
+  .panel .row {
+    grid-template-columns: auto 2rem 1fr 2rem;
+  }
 }
 @container turner (max-height: 30rem) {
   .controls {
     padding-top: 2.5rem;
     padding-bottom: 0.3rem;
+  }
+  /* Every row has to be in sight: nothing tells that there is more below. */
+  .panel {
+    bottom: calc(4rem + env(safe-area-inset-bottom));
+    max-height: calc(100cqh - 4.4rem);
+    padding-block: 0.5rem 0.4rem;
+  }
+  .panel h2 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .panel button {
+    height: 2.3rem;
   }
 }
 

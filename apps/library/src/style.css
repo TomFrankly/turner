@@ -40,3 +40,9 @@ main {
 .collections[inert] button {
   pointer-events: none;
 }
+/* There a panel reaches up to them. */
+@media (max-height: 18rem) {
+  .turner:has(.panel[data-open]) .collections {
+    visibility: hidden;
+  }
+}

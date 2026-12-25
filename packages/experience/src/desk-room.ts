@@ -64,9 +64,9 @@ export class DeskRoom {
     this.study = study;
   }
 
-  setMood(mood: Mood): void {
+  setMood(mood: Mood, options: { immediate?: boolean } = {}): void {
     this.#mood = mood;
-    this.study?.setMood(mood);
+    this.study?.setMood(mood, options);
   }
 
   dispose(): void {

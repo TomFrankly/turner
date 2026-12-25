@@ -85,8 +85,24 @@ try {
   if (!(await page.evaluate(() => window.__turner!.session!.stage.solid)))
     throw new Error('The book did not go to the desk');
   await shot('desk');
+
+  // Links to books on the other shelves, one after the other, with a book in hand.
+  const inHand = (id: string) =>
+    page.waitForFunction((wanted) => window.__turner!.book?.id === wanted, id, patience);
+  await page.evaluate(() => (location.hash = '#book=harbour-lights'));
+  await inHand('harbour-lights');
+  await atPhase('open');
+  await page.evaluate(() => (location.hash = '#book=age-of-innocence'));
+  await page.evaluate(() => (location.hash = '#book=on-keeping-a-pond'));
+  await inHand('on-keeping-a-pond');
+  await atPhase('open');
+
+  // The books may change meanwhile, and the one in hand may no longer be among them.
+  await page.evaluate(() => window.__turner!.setBooks([]));
   await page.keyboard.press('Escape');
   await onShelf();
+  if (await page.evaluate(() => window.__turner!.open('on-keeping-a-pond')))
+    throw new Error('Took down a book that is no longer there');
 
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
   console.log(

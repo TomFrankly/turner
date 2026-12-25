@@ -45,6 +45,7 @@ const SPARE = { resting: 4, waiting: 8 };
 const SHARE = { resting: 0.2, waiting: 0.4 };
 /** Shelves that never rest do not hold them up longer than this, ms. */
 const RESTLESS = 2500;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
@@ -203,8 +204,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   setMood(mood: Mood): void {
     this.#mood = mood;
-    this.#stage?.shelf.setMood(mood);
-    this.#desk?.setMood(mood);
+    // The light changes gradually only where the reader is; the other room stands still meanwhile.
+    this.#stage?.shelf.setMood(mood, { immediate: this.#visit?.needsShelf === false });
+    this.#desk?.setMood(mood, { immediate: !this.#visit?.atDesk });
     this.#shelves?.setMood(mood);
     this.#sounds.setMood(mood);
   }
@@ -217,7 +219,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
    */
   open(id: string, startAt?: StartAt): boolean {
     const stage = this.#stage;
-    const book = stage?.shelf.book(id);
+    // Not what stands on the shelf: that may be on its way out, or not there before the book in hand is back.
+    const book = this.#books.find((each) => each.id === id);
     if (!stage || !book) return false;
     if (this.#visit) {
       if (this.#visit.book.id === id && !this.#visit.leaving) return true;
@@ -539,7 +542,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       session.seal();
       this.#reading?.dispose();
       this.#reading = undefined;
-      this.#explain(visit, error instanceof Error ? error.message : String(error));
+      // What `fetch` throws without a network means nothing to a reader.
+      const lost = error instanceof TypeError;
+      this.#explain(visit, lost ? 'The text could not be fetched.' : messageOf(error));
     });
   }
 

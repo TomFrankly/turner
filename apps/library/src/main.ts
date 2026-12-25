@@ -44,6 +44,7 @@ chooser.show(shown);
 let next: Place | undefined;
 
 function go(place: Place | undefined, shelves: string | undefined): void {
+  next = undefined;
   const wanted =
     holderOf(place?.book) ?? collections.find(({ name }) => name === shelves) ?? collections[0]!;
   if (wanted !== shown) {
