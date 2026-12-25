@@ -22,8 +22,8 @@ export interface ArtworkSource {
   artwork(book: ShelfBook, size: BookSize): Promise<Partial<CoverArt> | undefined>;
 }
 
-/** Another address for a book's cover, in place of a `coverUrl` that has failed. */
-export type RenewCover = (bookId: string, failed: string) => Promise<string | undefined>;
+/** Another address for a picture of a book, in place of one that has failed. */
+export type RenewPicture = (bookId: string, failed: string) => Promise<string | undefined>;
 
 /** What has been found for a book: finished panels, or pictures to design with. */
 interface Art {
@@ -55,10 +55,10 @@ export class Wardrobe {
   private readonly waiting: (() => void)[] = [];
   private active = 0;
 
-  /** @param renewCover finds another address for a cover whose picture could not be fetched */
+  /** @param renewals find other addresses for pictures that could not be fetched */
   constructor(
     private readonly source?: ArtworkSource,
-    private readonly renewCover?: RenewCover,
+    private readonly renewals: { cover?: RenewPicture; icon?: RenewPicture } = {},
   ) {
     // Without the typefaces the books are still legible, set in whatever serif there is.
     this.ready = loadFonts().catch(() => undefined);
@@ -120,15 +120,18 @@ export class Wardrobe {
     const given = await this.source?.artwork(book, size).catch(() => undefined);
     if (given?.front && given.spine && given.back && given.clothColor && given.endpaperColor)
       return given as CoverArt;
-    if (!given) return composeCover(book, { size, renew: this.renewing(book) });
+    if (!given) return composeCover(book, { size, ...this.renewing(book) });
     // The panels that are missing, as they are on the shelf.
     await this.load(book, size);
     return { ...(await composeJacket(this.looks.get(book.id)!)), ...given };
   }
 
   private renewing({ id }: ShelfBook) {
-    const { renewCover } = this;
-    return renewCover && ((failed: string) => renewCover(id, failed));
+    const { cover, icon } = this.renewals;
+    return {
+      ...(cover && { renew: (failed: string) => cover(id, failed) }),
+      ...(icon && { renewIcon: (failed: string) => icon(id, failed) }),
+    };
   }
 
   private options(book: ShelfBook): PaintOptions {
@@ -155,7 +158,7 @@ export class Wardrobe {
         ? {}
         : await loadBookImages(book, {
             maxSize: PICTURE_SIZE,
-            renew: this.renewing(book),
+            ...this.renewing(book),
             signal: AbortSignal.timeout(PATIENCE),
           });
       const spec = designCover(dyed(book, given), images.art, { size });

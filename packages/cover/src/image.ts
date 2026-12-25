@@ -14,8 +14,12 @@ export interface LoadOptions {
   /** Longest side to keep in memory, in pixels. */
   maxSize?: number;
   /** Finds another address for the picture on the cover when one has failed, as when it has expired. */
-  renew?: ((failed: string) => Promise<string | undefined>) | undefined;
+  renew?: Renew | undefined;
+  /** The same for the picture of its icon. */
+  renewIcon?: Renew | undefined;
 }
+
+export type Renew = (failed: string) => Promise<string | undefined>;
 
 /**
  * Fetches a picture and studies it. Whatever goes wrong, be it the network, a server that forbids reading from
@@ -33,7 +37,7 @@ export async function loadCoverImage(
 
 async function load(
   src: string,
-  { signal, maxSize = 2400 }: Omit<LoadOptions, 'renew'>,
+  { signal, maxSize = 2400 }: Pick<LoadOptions, 'signal' | 'maxSize'>,
 ): Promise<CoverImage | undefined> {
   try {
     const response = await fetch(src, signal ? { signal } : {});
@@ -71,7 +75,9 @@ export async function loadBookImages(
   const iconUrl = book.icon && 'url' in book.icon ? book.icon.url : undefined;
   const [art, icon] = await Promise.all([
     book.coverUrl ? loadCoverImage(book.coverUrl, options) : undefined,
-    iconUrl ? loadCoverImage(iconUrl, { ...options, renew: undefined, maxSize: 256 }) : undefined,
+    iconUrl
+      ? loadCoverImage(iconUrl, { ...options, renew: options?.renewIcon, maxSize: 256 })
+      : undefined,
   ]);
   return { ...(art && { art }), ...(icon && { icon }) };
 }

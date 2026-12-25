@@ -53,7 +53,7 @@ import {
 import { findRuns, type Plan, planOf, Setting } from './setting.ts';
 import { brass, Walnut } from './surfaces.ts';
 import { type Volume, Volumes } from './volumes.ts';
-import { type ArtworkSource, type RenewCover, Wardrobe } from './wardrobe.ts';
+import { type ArtworkSource, type RenewPicture, Wardrobe } from './wardrobe.ts';
 
 /** An arrangement and, optionally, the names of the groups in it, each set on the shelf where it begins. */
 export interface ShelfArrangement extends LibraryArrangement {
@@ -66,7 +66,9 @@ export interface ShelfSceneOptions {
   /** Finished jackets, for books that have them. */
   artwork?: ArtworkSource;
   /** Asked when the picture at a book's `coverUrl` cannot be fetched, as when the address has expired. */
-  renewCover?: RenewCover;
+  renewCover?: RenewPicture;
+  /** The same for a book's icon. */
+  renewIcon?: RenewPicture;
   /** `room` is a panelled library; `plain` a bookcase against a bare wall, with little to download. */
   setting?: 'room' | 'plain';
   mood?: Mood;
@@ -202,7 +204,10 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.reducedMotion = this.preference?.matches ?? false;
     this.preference?.addEventListener('change', this.onPreference);
 
-    this.wardrobe = new Wardrobe(options.artwork, options.renewCover);
+    this.wardrobe = new Wardrobe(options.artwork, {
+      ...(options.renewCover && { cover: options.renewCover }),
+      ...(options.renewIcon && { icon: options.renewIcon }),
+    });
     this.volumes = this.createVolumes(books.length);
     this.walnut = new Walnut(arrangement.spec);
     this.setting = new Setting(this.plain ? 'plain' : 'room');

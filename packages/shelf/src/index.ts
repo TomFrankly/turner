@@ -15,4 +15,4 @@ export {
 export { ShelfStage, type ShelfStageOptions } from './shelf-stage.ts';
 export { fromReader, toReader, type Pose } from './pose.ts';
 export type { Mood } from './lights.ts';
-export type { ArtworkSource, RenewCover } from './wardrobe.ts';
+export type { ArtworkSource, RenewPicture } from './wardrobe.ts';

@@ -65,6 +65,8 @@ export interface LibraryExperienceOptions {
    * fetched: signed addresses expire. Asked once for each attempt.
    */
   coverUrl?(bookId: string, failed: string): Promise<string | undefined>;
+  /** The same for the picture that is a book's icon. */
+  iconUrl?(bookId: string, failed: string): Promise<string | undefined>;
   /** Shows the page that a book has elsewhere. By default its `url` is an ordinary link. */
   openPage?(book: ShelfBook): void;
   /** Follows a link in a text. By default it opens in another tab. */
@@ -312,6 +314,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         ...(options.coverUrl && {
           renewCover: (id, failed) => options.coverUrl!(id, failed),
         }),
+        ...(options.iconUrl && { renewIcon: (id, failed) => options.iconUrl!(id, failed) }),
         onSelect: (id) => this.open(id),
       });
       this.#stage = stage;
@@ -706,12 +709,15 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const complete = given?.front && given.spine && given.back && given.clothColor;
     return complete
       ? (given as CoverArt)
-      : { ...(await composeCover(book, { size, renew: this.#renewing(book) })), ...given };
+      : { ...(await composeCover(book, { size, ...this.#renewing(book) })), ...given };
   }
 
   #renewing({ id }: ShelfBook) {
     const options = this.#options;
-    return options.coverUrl && ((failed: string) => options.coverUrl!(id, failed));
+    return {
+      ...(options.coverUrl && { renew: (failed: string) => options.coverUrl!(id, failed) }),
+      ...(options.iconUrl && { renewIcon: (failed: string) => options.iconUrl!(id, failed) }),
+    };
   }
 
   #arrangement() {
