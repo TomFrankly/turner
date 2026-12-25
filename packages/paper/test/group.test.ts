@@ -82,10 +82,11 @@ describe('SheetGroup', () => {
     for (let frame = 0; frame < 120; frame++) {
       sheets[0]!.dragTo(9, 6, 0);
       if (frame === 30) sheets[1]!.turnTo('left');
+      // The hand beneath waits for the page in front, as `leash` is meant for.
+      sheets[1]!.leash = sheets[0]!.progress;
       group.step(FRAME);
       if (frame > 30 && frame % 3 === 0)
-        // The stiffer the paper, the harder the lower page pushes past the fingers.
-        expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.7);
+        expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.35);
     }
   });
 });

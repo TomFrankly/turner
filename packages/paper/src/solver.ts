@@ -26,7 +26,19 @@ export const GRAVITY = 981;
 const HAND_FORCE = 8e3;
 /** Compliance of the fingertips, cm/dyn. */
 const HAND_COMPLIANCE = 1e-5;
+/**
+ * Radius of the fingertips, cm. They hold a sheet taken at mid-height along all of its height, as if
+ * by a rod: paper bends only one way at a time, so what lifts its middle lifts the line through it.
+ * The nearer to the head or foot it is taken, the shorter the rod, and the more freely the rest hangs back.
+ */
 const HAND_RADIUS = 2.2;
+/**
+ * Torque with which the fingers keep the rod parallel to the spine, dyn·cm per unit of slope. It grows without
+ * bound towards mid-height and vanishes at the corners, where the page may hang as it likes.
+ */
+const HAND_TORQUE = 2e4;
+/** Rate at which a slope that the page had when it was taken is straightened out, 1/s. */
+const STRAIGHTENING = 12;
 /**
  * Next to the spine a bound leaf is limp from use: bending stiffness starts at this fraction and
  * reaches that of flat paper at GUTTER_REACH cm.
@@ -38,7 +50,6 @@ const INSET = 0.02;
 const OVERHANG = 0.3;
 /** Fore-edges reach differently far, depending on the bend each leaf makes at the gutter. */
 const FANNING = 0.7;
-const MAX_HAND_POINTS = 128;
 
 /**
  * In-plane compliances, cm/dyn. Real paper is some thousand times stiffer still; these keep strain
@@ -144,8 +155,15 @@ export class SheetSolver {
   handX = 0;
   handY = 0;
   handZ = 0;
-  private readonly handIndex = new Int32Array(MAX_HAND_POINTS);
-  private readonly handWeight = new Float64Array(MAX_HAND_POINTS);
+  private readonly handIndex: Int32Array;
+  private readonly handWeight: Float64Array;
+  /** Distance of each held point along the rod from their mean, over their mean square distance, 1/cm. */
+  private readonly handLever: Float64Array;
+  /** Slope of the rod against the spine, dx/dz and dy/dz, that the fingers have in mind. */
+  private handSlopeX = 0;
+  private handSlopeY = 0;
+  /** Compliance of the fingers to a change of slope, 1/(dyn·cm); infinite where they leave it free. */
+  private slopeCompliance = Infinity;
 
   private across!: BendingLine;
   private along!: BendingLine;
@@ -253,6 +271,9 @@ export class SheetSolver {
     this.seenX = array();
     this.seenY = array();
     this.seenZ = array();
+    this.handIndex = new Int32Array(n);
+    this.handWeight = array();
+    this.handLever = array();
     this.near = new Uint8Array(n);
     this.stripOrder = Int32Array.from({ length: rows - 1 }, (_, q) =>
       q % 2 === 0 ? q / 2 : rows - 2 - (q - 1) / 2,
@@ -441,21 +462,23 @@ export class SheetSolver {
     const { columns, rows, dx, dz, handIndex, handWeight } = this;
     const centreX = u * this.width;
     const centreZ = v * this.height;
+    const rod = Math.min(centreZ, this.height - centreZ);
     let count = 0;
     let total = 0;
     const c0 = Math.max(1, Math.floor((centreX - HAND_RADIUS) / dx));
     const c1 = Math.min(columns - 1, Math.ceil((centreX + HAND_RADIUS) / dx));
-    const r0 = Math.max(0, Math.floor((centreZ - HAND_RADIUS) / dz));
-    const r1 = Math.min(rows - 1, Math.ceil((centreZ + HAND_RADIUS) / dz));
-    for (let r = r0; r <= r1; r++) {
+    for (let r = 0; r < rows; r++) {
+      const b = Math.max(Math.abs(r * dz - centreZ) - rod, 0);
       for (let c = c0; c <= c1; c++) {
         const a = c * dx - centreX;
-        const b = r * dz - centreZ;
         const falloff = 1 - (a * a + b * b) / (HAND_RADIUS * HAND_RADIUS);
-        if (falloff <= 0 || count === MAX_HAND_POINTS) continue;
-        handIndex[count] = r * columns + c;
-        handWeight[count++] = falloff * falloff;
-        total += falloff * falloff;
+        if (falloff <= 0) continue;
+        const i = r * columns + c;
+        // In proportion to the mass of the point, so that an even pull does not bend the sheet.
+        const weight = (falloff * falloff) / this.w[i]!;
+        handIndex[count] = i;
+        handWeight[count++] = weight;
+        total += weight;
       }
     }
     if (count === 0) {
@@ -479,6 +502,30 @@ export class SheetSolver {
     this.handX = x;
     this.handY = y;
     this.handZ = z;
+    this.holdSlope(rod / (this.height / 2));
+  }
+
+  /** @param share length of the rod as a share of the height of the page */
+  private holdSlope(share: number): void {
+    const { columns, dz, handCount, handIndex, handWeight, handLever } = this;
+    this.handSlopeX = this.handSlopeY = 0;
+    this.slopeCompliance = (1 - share) / (HAND_TORQUE * share * share);
+    if (!(this.slopeCompliance < Infinity)) return;
+    let mean = 0;
+    let square = 0;
+    for (let k = 0; k < handCount; k++) {
+      const s = Math.floor(handIndex[k]! / columns) * dz;
+      mean += handWeight[k]! * s;
+      square += handWeight[k]! * s * s;
+    }
+    square -= mean * mean;
+    for (let k = 0; k < handCount; k++) {
+      const i = handIndex[k]!;
+      const lever = (Math.floor(i / columns) * dz - mean) / square;
+      handLever[k] = lever;
+      this.handSlopeX += handWeight[k]! * lever * this.x[i]!;
+      this.handSlopeY += handWeight[k]! * lever * this.y[i]!;
+    }
   }
 
   letGo(): void {
@@ -514,6 +561,9 @@ export class SheetSolver {
 
   /** Forces that vary slowly enough to be applied once per tick: air, internal damping, support slopes. */
   beginTick(): void {
+    const kept = Math.exp(-STRAIGHTENING * TICK);
+    this.handSlopeX *= kept;
+    this.handSlopeY *= kept;
     this.computeNormals();
     this.senseSupport();
     this.dampBending();
@@ -704,6 +754,27 @@ export class SheetSolver {
       x[i] = x[i]! + s * cx;
       y[i] = y[i]! + s * cy;
       z[i] = z[i]! + s * cz;
+    }
+    if (this.slopeCompliance < Infinity) this.solveSlope();
+  }
+
+  private solveSlope(): void {
+    const { handCount, handIndex, handWeight, handLever, x, y, w } = this;
+    let cx = -this.handSlopeX;
+    let cy = -this.handSlopeY;
+    let sum = this.slopeCompliance / (this.h * this.h);
+    for (let k = 0; k < handCount; k++) {
+      const i = handIndex[k]!;
+      const a = handWeight[k]! * handLever[k]!;
+      cx += a * x[i]!;
+      cy += a * y[i]!;
+      sum += a * a * w[i]!;
+    }
+    for (let k = 0; k < handCount; k++) {
+      const i = handIndex[k]!;
+      const s = (-handWeight[k]! * handLever[k]! * w[i]!) / sum;
+      x[i] = x[i]! + s * cx;
+      y[i] = y[i]! + s * cy;
     }
   }
 

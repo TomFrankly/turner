@@ -29,6 +29,13 @@ const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
 const TAUTNESS = 2.2;
+/**
+ * A page taken at mid-height bends along a line parallel to the spine, and is then too stiff to be pressed
+ * down over the spine. The hand carries it across in an arch at least this high, in lengths of the paper
+ * between spine and hand: ARCH[0]·s + ARCH[1]·s², with s = 1 − x². The first term is about what a pointer
+ * asks for.
+ */
+const ARCH = [0.52, 0.35] as const;
 /** A page falling this near its stack, rad, still keeps this speed, rad/s, so that it does arrive. */
 const ARRIVAL = 0.12;
 /** The air caught under a landing page brakes it within this time, s. */
@@ -478,6 +485,9 @@ export class PaperSheet {
     const floor = solver.ground(x, z) + solver.contactOffset;
     const raised = floor + 2 * TIGHTEST_CURL * loop * (2 - loop);
     if (!(y > raised)) y = raised;
+    const s = Math.max(1 - ((x - solver.spineX) / reach) ** 2, 0);
+    const middling = Math.min(1.5 * (1 - Math.abs(2 * this.holdV - 1)), 1);
+    y = Math.max(y, solver.spineY + middling * reach * s * (ARCH[0] + ARCH[1] * s));
 
     // The bound edge is a whole line of anchors. A hold that slides by ζ along the spine is limited by
     // its far end, at distance `far` from the anchor: ρ² + ζ² + 2·ζ·far ≤ reach², with ρ the distance

@@ -42,9 +42,9 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     ['close to the other stack', -10, 2, 6],
   ] as const)('comes to a standstill in a still hand, %s', (_, x, y, z) => {
     const frames = new Rig(conditions).play({ duration: 2.5, path: holdAt(x, y, z) });
-    // The hand stops at 0.7 s. Folded over near the other stack, the free corner first rolls down.
-    expect(wander(frames, 1.2, 2.5)).toBeLessThan(2.5);
-    expect(wander(frames, 1.7, 2.5)).toBeLessThan(0.15);
+    // The hand stops at 0.7 s. The last quarter of a millimetre, less than a pixel, may take a moment.
+    expect(wander(frames, 1, 2.5)).toBeLessThan(2.5);
+    expect(wander(frames, 1.6, 2.5)).toBeLessThan(0.15);
     expect(buzz(frames, 1, 2.5).peak).toBeLessThan(0.15);
   });
 
@@ -64,8 +64,7 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     const { rms, peak, flicker } = buzz(frames, 0.2, 3);
     expect(rms).toBeLessThan(0.25);
     expect(peak).toBeLessThan(2);
-    // Paper this stiff pops as its bent corner comes free of the stack.
-    expect(flicker).toBeLessThan(8);
+    expect(flicker).toBeLessThan(4);
   });
 
   // Taken anywhere but at its edge, a page has a free part that can swing.
@@ -82,14 +81,19 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
   });
 
   it('stays with the hand', () => {
+    // Firm paper arches out beyond fingers that press it down over the spine, however slowly they move.
+    const slow = new Rig(conditions).play({ duration: 4, path: carry(6, 4) });
+    const lying = slow.filter(({ time, target }) => time > 0.3 && target.x < 12);
+    for (const { held, target } of lying) expect(Math.abs(held.x - target.x)).toBeLessThan(3.1);
+    const held = (x: number) => (lying.find(({ target }) => target.x < x) ?? lying.at(-1)!).held.x;
+
     const frames = new Rig(conditions).play({ duration: 1.5, path: carry(6, 1.2) });
-    const late = frames.filter((frame) => frame.time > 0.4 && frame.time < 1.1);
-    for (const { held, target, time } of late) {
-      // Where the hand was 50 ms ago is behind the page by now, or nearly so: held nearer to the spine
-      // than the paper reaches, the page arches ahead of the fingers or behind them.
+    for (const { held: now, target, time } of frames) {
+      if (time < 0.4 || time > 1.1) continue;
+      // Beyond that, it is by now where the hand of 50 ms ago puts it, or nearly so after a missed frame.
       const before = frames.findLast((frame) => frame.time <= time - 0.05)!;
-      expect(held.x).toBeLessThan(before.target.x + 1.6);
-      expect(held.x).toBeGreaterThan(target.x - 1.4);
+      expect(now.x).toBeLessThan(held(before.target.x) + 0.8);
+      expect(now.x).toBeGreaterThan(held(target.x) - 1);
     }
   });
 
