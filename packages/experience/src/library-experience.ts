@@ -114,6 +114,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #studio: ReadingStudio | undefined;
   /** The studio is ready, or there is no use in waiting for it. */
   #rehearsed = false;
+  /** The last frame put a new picture on the canvas. */
+  #drew = false;
   /** When there was last time for preparations. */
   #lastRest = 0;
   #way: Way;
@@ -237,13 +239,17 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const atShelf = !visit || visit.needsShelf;
     // Another resolution costs a moment too, and what is on its way is not to stop for it.
     const steady = !visit || (visit.atDesk && !visit.session!.travelling);
-    if (steady && stage.adapt()) this.#resized();
+    const telling = this.#drew && this.#preparations.finished;
+    this.#drew = false;
+    if (steady && stage.adapt(telling)) this.#resized();
     visit?.prepare(dt);
     stage.shelf.hurried = visit !== undefined && !visit.leaving;
     if (atShelf) stage.step(dt);
     if (visit && !visit.step(dt)) return;
-    if (visit) visit.draw(dt);
-    else stage.render(dt);
+    if (visit) {
+      visit.draw(dt);
+      this.#drew = true;
+    } else this.#drew = stage.render(dt);
     this.#reading?.frame();
     this.#placeCaption(stage);
   }

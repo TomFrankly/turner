@@ -257,6 +257,9 @@ export class ShelfBrowser extends EventDispatcher<BrowserEventMap> {
     this.sway.y.goal = calm || !this.pointing ? 0 : this.pointer.y;
     this.sway.x.step(step, 2.2);
     this.sway.y.step(step, 2.2);
+    // It would creep on for many seconds, and every picture would be drawn for nothing.
+    for (const sway of [this.sway.x, this.sway.y])
+      if (Math.abs(sway.value - sway.goal) < 0.001 && Math.abs(sway.velocity) < 0.005) sway.snap();
 
     const { camera } = this;
     const at = this.standpoint(pose(), true);

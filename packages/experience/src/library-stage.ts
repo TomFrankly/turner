@@ -77,10 +77,15 @@ export class LibraryStage {
     this.#stale = true;
   }
 
-  /** Lowers the resolution when frames run long. True if it has just changed. */
-  adapt(): boolean {
+  /**
+   * Lowers the resolution when frames run long. True if it has just changed.
+   *
+   * @param telling whether the last frame drew a picture and did little else; others say nothing about its cost
+   */
+  adapt(telling: boolean): boolean {
     const now = performance.now();
-    const changed = this.#lastFrame > 0 && this.#resolution.sample(now - this.#lastFrame);
+    const changed =
+      telling && this.#lastFrame > 0 && this.#resolution.sample(now - this.#lastFrame);
     this.#lastFrame = now;
     if (changed) this.resize();
     return changed;
@@ -109,12 +114,13 @@ export class LibraryStage {
     this.#stale = true;
   }
 
-  /** Draws the shelves if they have changed, or in any case with `anew`. */
-  render(dt: number, anew = false): void {
-    if (!this.#stale && !anew) return;
+  /** Draws the shelves if they have changed, or in any case with `anew`. True if it did. */
+  render(dt: number, anew = false): boolean {
+    if (!this.#stale && !anew) return false;
     this.#stale = false;
     this.#pipeline.vignette = this.shelf.mood === 'evening' ? 0.5 : 0.3;
     this.#pipeline.render(dt);
+    return true;
   }
 
   /** The canvas shows something else now. */
