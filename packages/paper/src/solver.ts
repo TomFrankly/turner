@@ -39,6 +39,12 @@ const HAND_RADIUS = 2.2;
 /** Half the length of the rod, as a multiple of the distance to the nearer of head and foot. */
 const ROD = 1.15;
 /**
+ * What is added to that for each cm that the fingers reach in from the fore-edge. Only a corner can fold up along
+ * a diagonal. Further in there is paper all round, stiffened by its own bend, and the page rises in line
+ * with the spine wherever along its height it is held.
+ */
+const ROD_INSIDE = 5;
+/**
  * Torque with which the fingers keep the rod parallel to the spine, dyn·cm per unit of slope. It grows without
  * bound towards mid-height and vanishes at the corners, where the page may hang as it likes.
  */
@@ -472,7 +478,8 @@ export class SheetSolver {
     const { columns, rows, dx, dz, handIndex, handWeight } = this;
     const centreX = u * this.width;
     const centreZ = v * this.height;
-    const rod = Math.min(ROD * Math.min(centreZ, this.height - centreZ), this.height / 2);
+    const inside = Math.max(this.width - centreX - HAND_RADIUS, 0);
+    const rod = ROD * Math.min(centreZ, this.height - centreZ) + ROD_INSIDE * inside;
     let count = 0;
     let total = 0;
     const c0 = Math.max(1, Math.floor((centreX - HAND_RADIUS) / dx));
@@ -514,7 +521,7 @@ export class SheetSolver {
     this.handX = x;
     this.handY = y;
     this.handZ = z;
-    const share = rod / (this.height / 2);
+    const share = Math.min(rod / (this.height / 2), 1);
     this.handForce = HAND_FORCE * (1 + share);
     this.holdSlope(share);
   }

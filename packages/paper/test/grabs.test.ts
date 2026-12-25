@@ -53,35 +53,50 @@ describe.each(speeds)('lifted %s', (_, duration) => {
   });
 
   it('lets a corner lead, the more the nearer it is held', () => {
-    for (const u of [0.97, 0.6]) {
-      const leads = [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2].map((v) => lead(u, v, duration));
-      expect(Math.abs(leads[0]!)).toBeLessThan(1);
-      expect(leads.at(-1)).toBeGreaterThan(8);
-      for (let i = 1; i < leads.length; i++) {
-        expect(leads[i]).toBeGreaterThan(leads[i - 1]! - 4);
-        expect(leads[i]).toBeLessThan(leads[i - 1]! + 34);
-      }
+    const leads = [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2].map((v) => lead(0.97, v, duration));
+    expect(Math.abs(leads[0]!)).toBeLessThan(1);
+    expect(leads.at(-1)).toBeGreaterThan(8);
+    for (let i = 1; i < leads.length; i++) {
+      expect(leads[i]).toBeGreaterThan(leads[i - 1]! - 4);
+      expect(leads[i]).toBeLessThan(leads[i - 1]! + 34);
     }
   });
+
+  it.each([0.6, 0.45, 0.3])(
+    'rises in line with the spine when held inside, at %f of the width',
+    (u) => {
+      for (const v of [0.05, 0.2, 0.35, 0.9]) {
+        const { lifts } = carry({ u, v, duration, side: 'right', ...middle }, 0.6);
+        for (const { head, foot, bow, gauss } of lifts) {
+          expect(Math.abs(head - foot)).toBeLessThan(2);
+          expect(bow).toBeLessThan(2);
+          expect(gauss).toBeLessThan(0.05);
+        }
+      }
+    },
+  );
 });
 
 it('treats head and foot alike', () => {
   for (const v of [0.1, 0.3]) expect(lead(0.97, v, 0.7)).toBeCloseTo(-lead(0.97, 1 - v, 0.7), 0);
 });
 
-it.each([0.5, 0.3, 0.1])('does not jump when taken out of the air at height %f', (v) => {
-  const { sheet } = carry({ u: 0.97, v: 0.05, duration: 2, side: 'right', ...middle }, 0.3);
-  sheet.release();
-  for (let frame = 0; frame < 3; frame++) sheet.step(FRAME);
-  sheet.grab(0.9, v);
-  const { positions } = sheet;
-  const before = positions.slice();
-  for (let frame = 0; frame < 12; frame++) {
-    before.set(positions);
-    sheet.step(FRAME);
-    for (let i = 0; i < before.length; i += 3) {
-      const moved = [0, 1, 2].map((k) => positions[i + k]! - before[i + k]!);
-      expect(Math.hypot(...moved)).toBeLessThan(0.6);
+it.each([0.9, 0.5].flatMap((u) => [0.5, 0.3, 0.1].map((v) => [u, v] as const)))(
+  'does not jump when taken out of the air at (%f, %f)',
+  (u, v) => {
+    const { sheet } = carry({ u: 0.97, v: 0.05, duration: 2, side: 'right', ...middle }, 0.3);
+    sheet.release();
+    for (let frame = 0; frame < 3; frame++) sheet.step(FRAME);
+    sheet.grab(u, v);
+    const { positions } = sheet;
+    const before = positions.slice();
+    for (let frame = 0; frame < 12; frame++) {
+      before.set(positions);
+      sheet.step(FRAME);
+      for (let i = 0; i < before.length; i += 3) {
+        const moved = [0, 1, 2].map((k) => positions[i + k]! - before[i + k]!);
+        expect(Math.hypot(...moved)).toBeLessThan(0.6);
+      }
     }
-  }
-});
+  },
+);
