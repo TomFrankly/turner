@@ -8,11 +8,11 @@ import {
   PlaneGeometry,
   Scene,
   ShaderMaterial,
-  type Texture,
   Vector4,
   type WebGLRenderer,
+  type WebGLRenderTarget,
 } from 'three';
-import { captureEnvironment } from './warm-up.ts';
+import { captureEnvironment, prepareCapture } from './warm-up.ts';
 import { NOISE } from './glsl.ts';
 import { DESK, ROOM, WINDOW } from './layout.ts';
 
@@ -151,7 +151,9 @@ export class Room extends Group {
   }
 
   /** Radiance around the desk, for reflections and ambient light on everything standing on it. */
-  bakeEnvironment(renderer: WebGLRenderer): Texture {
+  *bakeEnvironment(
+    renderer: WebGLRenderer,
+  ): Generator<Promise<unknown> | undefined, WebGLRenderTarget> {
     const scene = new Scene();
     const shared = new Mesh(this.walls.geometry, this.material);
     scene.add(shared);
@@ -163,10 +165,11 @@ export class Room extends Group {
     desk.rotation.x = -Math.PI / 2;
     desk.position.set(0, -14, DESK.centerZ);
     scene.add(desk);
+    yield* prepareCapture(renderer, scene);
     const target = captureEnvironment(renderer, scene, { sigma: 0.012, near: 1, far: 1000 });
     desk.geometry.dispose();
     desk.material.dispose();
-    return target.texture;
+    return target;
   }
 
   dispose(): void {

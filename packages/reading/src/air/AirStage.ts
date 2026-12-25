@@ -75,7 +75,8 @@ export class AirStage implements ReadingStage {
     };
 
     this.#ownsScene = !scene;
-    this.#scene = scene ?? new AirScene(host.renderer);
+    this.#scene = scene ?? new AirScene();
+    if (!scene) for (const _ of this.#scene.prepare(host.renderer));
     this.#shadow.position.y = -7;
     this.#scene.add(this.anchor, this.#shadow);
     this.#compositor = new Compositor(host.renderer);

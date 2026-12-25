@@ -1,11 +1,4 @@
-import {
-  Color,
-  Mesh,
-  MeshPhysicalMaterial,
-  SRGBColorSpace,
-  type Texture,
-  type WebGLRenderer,
-} from 'three';
+import { Color, Mesh, MeshPhysicalMaterial, type Texture, type WebGLRenderer } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { loadTexture } from './images.ts';
 import { DESK } from './layout.ts';
@@ -43,12 +36,12 @@ export class Desk extends Mesh<RoundedBoxGeometry, MeshPhysicalMaterial> {
     this.castShadow = true;
   }
 
-  async load(renderer: WebGLRenderer): Promise<void> {
-    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  /** @param renderer sends the pictures to its graphics card at once, whole */
+  async load(renderer?: WebGLRenderer): Promise<void> {
     const load = async (url: string): Promise<Texture> => {
       const texture = await loadTexture(url);
-      texture.anisotropy = anisotropy;
-      renderer.initTexture(texture);
+      texture.anisotropy = 8;
+      renderer?.initTexture(texture);
       return texture;
     };
     const [map, normalMap, roughnessMap] = await Promise.all([
@@ -56,7 +49,7 @@ export class Desk extends Mesh<RoundedBoxGeometry, MeshPhysicalMaterial> {
       load(NORMAL_URL),
       load(ROUGHNESS_URL),
     ]);
-    map!.colorSpace = SRGBColorSpace;
+    // The values of `map` are used as they are, without a colour space; the colour of the material allows for that.
     Object.assign(this.material, { map, normalMap, roughnessMap });
     this.material.needsUpdate = true;
   }

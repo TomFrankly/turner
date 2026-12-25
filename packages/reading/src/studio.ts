@@ -36,31 +36,37 @@ export class ReadingStudio {
   }
 
   get air(): AirScene {
-    return (this.#air ??= new AirScene(this.#renderer));
+    return (this.#air ??= new AirScene());
   }
 
-  /** Everything for reading in the air. Its last piece spoils what is on the canvas. */
+  /** What a book needs to be read in the air. The last piece spoils what is on the canvas. */
   *prepare(): Preparation {
-    while (!PaperSheet.warmUp(PRACTICE)) yield;
+    this.#compositor = new Compositor(this.#renderer, new Vector2(16, 16));
+    const compiled = this.#compositor.compile();
+    yield;
     yield* prepareMaterials();
-    // The engine makes code fast that has run a few times.
-    for (let i = 0; i < 4; i++) {
-      const book = blankBook();
-      yield;
-      turnPage(book);
-      book.dispose();
-      yield;
-    }
     const { air } = this;
+    yield* air.prepare(this.#renderer);
     yield;
     const camera = new PerspectiveCamera(30, 1, 1, 1000);
     camera.position.set(0, 60, 40);
     camera.lookAt(0, 0, 0);
     yield* this.prepareIn(air, air, camera);
 
-    this.#compositor = new Compositor(this.#renderer, new Vector2(16, 16));
-    yield this.#compositor.compile();
+    yield compiled;
     this.#compositor.render(air, camera, { veil: 0.5, opacity: 0 });
+  }
+
+  /** The engine makes code fast that has run a few times. A book can be taken without this. */
+  *practise(): Preparation {
+    while (!PaperSheet.warmUp(PRACTICE)) yield;
+    for (let i = 0; i < 4; i++) {
+      const book = blankBook();
+      yield;
+      yield* turnPage(book);
+      book.dispose();
+      yield;
+    }
   }
 
   /** Has the parts of a new book known to the renderer before it is drawn, which takes a while the first time. */
@@ -76,8 +82,8 @@ export class ReadingStudio {
   *prepareIn(scene: Scene, anchor: Object3D, camera: Camera): Preparation {
     if (!this.#dummy) {
       this.#dummy = blankBook();
-      turnPage(this.#dummy);
       yield;
+      yield* turnPage(this.#dummy);
     }
     this.#shadow ??= new ContactShadow();
     for (const part of [this.#dummy, this.#shadow]) {
@@ -138,7 +144,11 @@ function blankBook(): BookObject {
 }
 
 /** With a page in the air there is one of everything. */
-function turnPage(book: BookObject): void {
+function* turnPage(book: BookObject): Preparation {
   book.next();
+  // It leaves the stack, and then it moves.
+  book.update(0);
+  yield;
   book.update(1 / 60);
+  yield;
 }

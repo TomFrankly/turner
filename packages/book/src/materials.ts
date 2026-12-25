@@ -44,7 +44,12 @@ function dataTexture(data: Uint8Array, width: number, height: number, srgb: bool
 }
 
 /** Tangent-space normals of a tiling height field. */
-function normalTexture(heights: Float32Array, width: number, height: number, strength: number) {
+function* normalTexture(
+  heights: Float32Array,
+  width: number,
+  height: number,
+  strength: number,
+): Generator<undefined, DataTexture> {
   const data = new Uint8Array(width * height * 4);
   const at = (x: number, y: number) =>
     heights[((y + height) % height) * width + ((x + width) % width)]!;
@@ -59,6 +64,7 @@ function normalTexture(heights: Float32Array, width: number, height: number, str
       data[o + 2] = 127.5 + scale;
       data[o + 3] = 255;
     }
+    if (y % 32 === 0) yield;
   }
   return dataTexture(data, width, height, false);
 }
@@ -72,14 +78,27 @@ export function shareTexture<T extends Texture>(texture: T): T {
   return copy;
 }
 
-/** Makes a texture once, and hands out copies of it. */
-function shared<T extends Texture>(make: () => T): () => T {
-  let original: T | undefined;
-  return () => shareTexture((original ??= make()));
+/** Makes something once: a little at a time with `prepare`, or what is left of it when first asked for. */
+function once<T>(make: () => Generator<undefined, T>) {
+  let made: { value: T } | undefined;
+  let work: Generator<undefined, T> | undefined;
+  function* prepare(): Generator<undefined, T> {
+    while (!made) {
+      const { done, value } = (work ??= make()).next();
+      if (done) made = { value };
+      else yield;
+    }
+    return made.value;
+  }
+  const get = (): T => {
+    for (const _ of prepare());
+    return made!.value;
+  };
+  return { get, prepare };
 }
 
 /** Matted fibres: many short, faint, randomly laid strokes. */
-export const fibreNormals = shared(() => {
+const fibres = once(function* () {
   const size = 256;
   const random = mulberry32(11);
   const heights = new Float32Array(size * size);
@@ -96,12 +115,14 @@ export const fibreNormals = shared(() => {
       x += Math.cos(angle);
       y += Math.sin(angle);
     }
+    if (i % 1000 === 0) yield;
   }
-  return normalTexture(heights, size, size, 0.9);
+  return yield* normalTexture(heights, size, size, 0.9);
 });
+export const fibreNormals = () => shareTexture(fibres.get());
 
 /** Plain-weave book cloth. */
-export const clothNormals = shared(() => {
+const cloth = once(function* () {
   const size = 128;
   const threads = 16;
   const random = mulberry32(5);
@@ -117,22 +138,21 @@ export const clothNormals = shared(() => {
       heights[y * size + x] = over ? across : along;
     }
   }
-  return normalTexture(heights, size, size, 1.4);
+  yield;
+  return yield* normalTexture(heights, size, size, 1.4);
 });
+export const clothNormals = () => shareTexture(cloth.get());
 
 /** Leaves shown by one repeat of the edge texture. */
 export const EDGE_LEAVES = 64;
 
 /** Cut edges of the leaves, stacked along v. Each leaf differs a little in shade and trim. */
 export function leafEdgeTextures(): { map: Texture; normalMap: Texture } {
-  return { map: edgeColours(), normalMap: edgeNormals() };
+  const { map, normalMap } = edges.get();
+  return { map: shareTexture(map), normalMap: shareTexture(normalMap) };
 }
-const edgeColours = shared(() => paintEdges().map);
-const edgeNormals = shared(() => paintEdges().normalMap);
 
-let edges: { map: DataTexture; normalMap: DataTexture } | undefined;
-function paintEdges() {
-  if (edges) return edges;
+const edges = once(function* () {
   const width = 128;
   const perLeaf = 8;
   const height = EDGE_LEAVES * perLeaf;
@@ -160,20 +180,17 @@ function paintEdges() {
         heights[o] = profile * 0.6 + proud * 0.8;
       }
     }
+    if (leaf % 8 === 0) yield;
   }
-  edges = {
+  return {
     map: dataTexture(colour, width, height, true),
-    normalMap: normalTexture(heights, width, height, 0.8),
+    normalMap: yield* normalTexture(heights, width, height, 0.8),
   };
-  return edges;
-}
+});
 
 /** Paints the textures that all books have in common. */
 export function* prepareMaterials(): Generator<undefined, void> {
-  for (const paint of [fibreNormals, clothNormals, leafEdgeTextures]) {
-    paint();
-    yield;
-  }
+  for (const { prepare } of [fibres, cloth, edges]) yield* prepare();
 }
 
 /** Two-colour striped silk of a headband. */

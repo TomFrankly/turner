@@ -13,8 +13,8 @@ export interface DeskRoomOptions {
 }
 
 /**
- * The study with its desk, on the renderer of the shelves. Nothing of it is fetched before `prepare`, and
- * nobody has to wait for it: until there is a `study`, books are read before the shelves.
+ * The study with its desk, on the renderer of the shelves. Its code is fetched at once, everything else by
+ * `prepare`.
  */
 export class DeskRoom {
   /** Once it can be shown without a stutter. */
@@ -23,6 +23,7 @@ export class DeskRoom {
   /** It could not be had, and will not be asked for again. */
   failed = false;
   readonly #options: DeskRoomOptions;
+  readonly #code = import('@turner/scene/study');
   /** Fetched, but never drawn. */
   #unseen: Study | undefined;
   #mood: Mood;
@@ -32,6 +33,7 @@ export class DeskRoom {
     this.#options = options;
     this.#mood = options.mood;
     this.crossing = new Crossing(options.renderer);
+    this.#code.catch(() => {}); // Reported when it is needed.
   }
 
   /**
@@ -46,13 +48,17 @@ export class DeskRoom {
     const study = this.#unseen;
     if (!study) return;
     const { renderer } = this.#options;
+    yield* study.prepare();
     study.setMood(this.#mood, { immediate: true });
     study.resize();
     study.step(0);
     yield* warmUp(renderer, study.scene, study.scene, study.camera);
     yield* studio.prepareIn(study.scene, study.bookAnchor, study.camera);
     yield this.crossing.compile();
+    // It may have changed since.
+    study.setMood(this.#mood, { immediate: true });
     study.resize();
+    study.step(0);
     study.draw(0);
     this.#unseen = undefined;
     this.study = study;
@@ -60,7 +66,7 @@ export class DeskRoom {
 
   setMood(mood: Mood): void {
     this.#mood = mood;
-    (this.study ?? this.#unseen)?.setMood(mood, { immediate: !this.study });
+    this.study?.setMood(mood);
   }
 
   dispose(): void {
@@ -71,7 +77,7 @@ export class DeskRoom {
   }
 
   async #fetch(): Promise<void> {
-    const { Study } = await import('@turner/scene/study');
+    const { Study } = await this.#code;
     if (this.#disposed) return;
     const { canvas, renderer, quality } = this.#options;
     const study = new Study({ canvas, renderer, quality });

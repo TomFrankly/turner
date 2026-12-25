@@ -8,9 +8,9 @@ import {
   PerspectiveCamera,
   Scene,
   SpotLight,
-  type Texture,
   type Vector3,
   WebGLRenderer,
+  type WebGLRenderTarget,
 } from 'three';
 import { AdaptiveResolution } from './AdaptiveResolution.ts';
 import { Air } from './Air.ts';
@@ -27,6 +27,7 @@ import { Room } from './Room.ts';
 import { Spring } from './spring.ts';
 import { StudyControls } from './StudyControls.ts';
 import { Sun } from './Sun.ts';
+import type { Preparation } from './warm-up.ts';
 
 export type Mood = 'afternoon' | 'evening';
 
@@ -108,7 +109,7 @@ export class Study {
   private readonly dust: Dust;
   private readonly haze: Haze;
   private readonly pipeline: Pipeline;
-  private readonly environment: Texture;
+  private environment: WebGLRenderTarget | undefined;
   private readonly resolution: AdaptiveResolution | null;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   /** 0 in the afternoon, 1 in the evening. */
@@ -150,11 +151,7 @@ export class Study {
     );
     this.sun.addTo(this.scene);
 
-    // The room is lit for the afternoon when its reflections are captured; the evening dims them.
     this.applyMood();
-    this.environment = this.room.bakeEnvironment(renderer);
-    this.scene.environment = this.environment;
-
     this.pipeline = new Pipeline(renderer, this.scene, this.camera, quality);
     this.resolution =
       options.adaptive === false || this.shared
@@ -165,7 +162,21 @@ export class Study {
     this.onMotionPreference();
     this.resize();
     this.setView('desk', { immediate: true });
-    this.ready = Promise.all([this.desk.load(renderer), this.props.load()]).then(() => undefined);
+    this.ready = Promise.all([
+      this.desk.load(this.shared ? undefined : renderer),
+      this.props.load(),
+    ]).then(() => undefined);
+    // Alone on its canvas it has nobody to keep waiting.
+    if (!this.shared) for (const _ of this.prepare());
+  }
+
+  /** With a renderer that is shared this has to be done before the first drawing, and before the evening comes. */
+  *prepare(): Preparation {
+    const painter = this.sun.compile(this.renderer);
+    // The room is lit for the afternoon when its reflections are captured; the evening dims them.
+    this.environment = yield* this.room.bakeEnvironment(this.renderer);
+    this.scene.environment = this.environment.texture;
+    yield painter;
   }
 
   private get fullPixelRatio(): number {
@@ -268,7 +279,7 @@ export class Study {
     this.reducedMotion.removeEventListener('change', this.onMotionPreference);
     this.controls.dispose();
     this.pipeline.dispose();
-    this.environment.dispose();
+    this.environment?.dispose();
     this.sun.dispose();
     this.candle.dispose();
     this.room.dispose();

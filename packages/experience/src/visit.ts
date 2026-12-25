@@ -56,7 +56,7 @@ const CLEAR = 1;
 /** Seconds after which the reader begins to turn to the desk, with the book not yet quite in the hand. */
 const TURN_AT = 0.72;
 /** How long the book is held up at most for a desk that is still being brought in, s. */
-const WAIT = 2.4;
+const WAIT = 20;
 /** Time in a frame for sending its cover to the graphics card, ms. */
 const UPLOAD = 3;
 /** What falls on a book just off the shelf, as the reader's own light has to begin. */
@@ -138,6 +138,11 @@ export class Visit {
   /** Whether the shelves can be seen. */
   get needsShelf(): boolean {
     return this.#passage?.needsShelf ?? this.session?.needsHost ?? true;
+  }
+
+  /** In the hand, with nothing to do but wait for the desk. */
+  get awaitsDesk(): boolean {
+    return this.#held && !this.#bound && !this.session && this.#isDeskComing;
   }
 
   /** Whether the study is where the reader is, or is going to be. */
@@ -234,10 +239,14 @@ export class Visit {
   /** Where to begin reading, if now is the time. */
   #whereNow(): 'desk' | 'air' | undefined {
     const { desk, rehearsed } = this.#options;
-    if (!rehearsed()) return undefined;
-    const wanted = desk && !desk.failed && (desk.study || this.#time < WAIT);
-    if (!wanted) return this.#isClear() ? 'air' : undefined;
-    return desk.study && this.#time >= TURN_AT ? 'desk' : undefined;
+    if (!rehearsed() || this.#isDeskComing) return undefined;
+    if (!desk?.study) return this.#isClear() ? 'air' : undefined;
+    return this.#time >= TURN_AT ? 'desk' : undefined;
+  }
+
+  get #isDeskComing(): boolean {
+    const { desk } = this.#options;
+    return desk !== undefined && !desk.study && !desk.failed && this.#time < WAIT;
   }
 
   #stepInAir(session: ReadingSession): void {

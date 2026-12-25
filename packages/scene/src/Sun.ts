@@ -162,6 +162,15 @@ export class Sun {
       .multiply(camera.projectionMatrixInverse);
   }
 
+  /** Has the program for `paint` made; resolves when it is ready. */
+  async compile(renderer: WebGLRenderer): Promise<void> {
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.pattern);
+    const ready = renderer.compileAsync(this.painter, this.painterCamera);
+    renderer.setRenderTarget(previous);
+    await ready;
+  }
+
   paint(renderer: WebGLRenderer, time: number): void {
     this.painter.material.uniforms.time!.value = time;
     const previous = renderer.getRenderTarget();

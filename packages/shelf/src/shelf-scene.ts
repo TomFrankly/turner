@@ -108,6 +108,8 @@ export interface ShelfEventMap {
 
 /** How far a book is eased out under the pointer, cm. */
 const EASE = 1.1;
+const UP = new Vector3(0, 1, 0);
+const turn = new Quaternion();
 const HOVER_RATE = 11;
 const SETTLE_RATE = 6;
 /** Books that lean further than this lie flat, in a stack. */
@@ -744,6 +746,13 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
         const arrived = entry.onArrival;
         entry.onArrival = null;
         arrived?.();
+        entry.time = 0;
+        // In the hand it goes on moving, if only just.
+        if (entry.state === 'taken' && !this.reducedMotion) continue;
+      } else if (entry.state === 'taken' && volume.visible && !this.reducedMotion) {
+        entry.time += dt;
+        this.float(entry);
+        continue;
       } else if (entry.state === 'shelved') {
         ease.step(dt, ease.goal ? HOVER_RATE : SETTLE_RATE);
         lean.step(dt, 5);
@@ -759,6 +768,20 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
       if (!entry.motion) this.active.delete(entry);
     }
     return true;
+  }
+
+  /** A hand is never quite still. */
+  private float(entry: Entry): void {
+    const { volume, held, time, out } = entry;
+    if (!held) return;
+    const share = Math.min(1, time / 1.5);
+    copyPose(held, volume.pose);
+    volume.pose.position.addScaledVector(UP, share * 0.3 * Math.sin(1.5 * time));
+    volume.pose.position.addScaledVector(out, share * 0.25 * Math.sin(1.1 * time));
+    turn.setFromAxisAngle(UP, share * 0.035 * Math.sin(0.9 * time));
+    volume.pose.quaternion.premultiply(turn);
+    this.volumes.place(volume);
+    this.report(entry);
   }
 
   /** Puts a shelved book exactly in its place, allowing for the pointer and for a missing neighbour. */

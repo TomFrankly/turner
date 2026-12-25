@@ -5,6 +5,7 @@ import {
   ShelfScene,
   type ShelfSceneOptions,
 } from '@turner/shelf';
+import { type Preparation, prepareShadows } from '@turner/scene/warm-up';
 import {
   Color,
   NoToneMapping,
@@ -112,6 +113,11 @@ export class LibraryStage {
       if (object instanceof SpotLight) object.shadow.needsUpdate = true;
     });
     this.#stale = true;
+  }
+
+  /** Has the programs made that shadows on the shelves have not needed so far. */
+  prepareShadows(): Preparation {
+    return prepareShadows(this.renderer, this.scene, this.camera);
   }
 
   /** Draws the shelves if they have changed, or in any case with `anew`. True if it did. */
