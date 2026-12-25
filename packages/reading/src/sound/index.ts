@@ -1,7 +1,8 @@
-import type { BookMotion, PageContact } from '@turner/book';
+import type { BookJump, BookMotion, PageContact } from '@turner/book';
 import type { Mood } from '@turner/scene';
 import type { ReadingSession } from '../session.ts';
 import type { SoundMode } from './mode.ts';
+import type { Leap } from './jump.ts';
 import { PaperSounds, type Movement } from './paper.ts';
 import { Clips, load } from './recordings.ts';
 import { Room } from './room.ts';
@@ -45,18 +46,23 @@ export class Sounds {
         speed: velocity.length(),
         side: position.x / dimensions.pageWidth,
         closing: state.phase === 'closing',
-        jumping: false,
+        jumping: motion.jump > 0,
       });
     };
-    const onContact = ({ contact }: { contact: PageContact }) =>
-      this.settle(contact.position.x / session.book.dimensions.pageWidth, contact.strength);
+    const onContact = ({ contact }: { contact: PageContact }) => {
+      if (contact.jump === 0)
+        this.settle(contact.position.x / session.book.dimensions.pageWidth, contact.strength);
+    };
+    const onJump = ({ jump }: { jump: BookJump }) => this.leap(jump);
     session.addEventListener('motion', onMotion);
     const onLanded = () => this.handle('land');
     session.addEventListener('contact', onContact);
+    session.addEventListener('jump', onJump);
     session.addEventListener('landed', onLanded);
     return () => {
       session.removeEventListener('motion', onMotion);
       session.removeEventListener('contact', onContact);
+      session.removeEventListener('jump', onJump);
       session.removeEventListener('landed', onLanded);
     };
   }
@@ -109,6 +115,11 @@ export class Sounds {
   /** A page has touched down: where, from -1 to 1, and how hard, from 0 to 1. */
   settle(side: number, force: number): void {
     if (this.#awake) this.#live!.paper.settle(side, force);
+  }
+
+  /** Many leaves set off together, land, or are called back. */
+  leap(leap: Leap): void {
+    if (this.#awake) this.#live!.paper.leap(leap);
   }
 
   /** The closed book slides along a shelf, comes to rest there, or lands on a desk. */

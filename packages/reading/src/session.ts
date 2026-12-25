@@ -2,6 +2,7 @@ import {
   BookInteraction,
   BookObject,
   type PagePlace,
+  type BookJump,
   type BookMotion,
   type BookPhase,
   type JacketArt,
@@ -103,6 +104,8 @@ export interface ReadingEvents {
   motion: { motion: BookMotion };
   /** A page has come down on a stack. `contact` is reused between events too. */
   contact: { contact: PageContact };
+  /** Several spreads are turned in one gesture. `jump` is reused between events too. */
+  jump: { jump: BookJump };
   /** The pointer has taken hold of the book, or let go. */
   hold: { active: boolean };
   /** A book put down on a desk has touched it, at this place in the world. */
@@ -654,6 +657,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       this.#announcePlace();
     });
     book.addEventListener('motion', ({ motion }) => this.dispatchEvent({ type: 'motion', motion }));
+    book.addEventListener('jump', ({ jump }) => this.dispatchEvent({ type: 'jump', jump }));
     book.addEventListener('contact', ({ contact }) =>
       this.dispatchEvent({ type: 'contact', contact }),
     );
