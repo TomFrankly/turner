@@ -16,7 +16,7 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 | `@turner/typeset`     | `Book` → `LaidOutBook`; draws pages to canvas                    | core                           |
 | `@turner/cover`       | Dust-jacket artwork from a painting and metadata → `CoverArt`    | core                           |
 | `@turner/paper`       | Paper simulation. Plain TypeScript, no renderer                  | core                           |
-| `@turner/book`        | Three.js book: binding, page blocks, page textures, page turning | core, paper                    |
+| `@turner/book`        | Three.js book: binding, page blocks, page textures, page turning | core, paper, scene             |
 | `@turner/scene`       | Desk, light, dust, camera, post-processing                       | core                           |
 | `@turner/reading`     | One book being read on a desk or in the air, inside any host     | book, scene, typeset           |
 | `@turner/experience`  | Shelves and book in one element, with their controls             | reading, shelf, library, cover |
@@ -202,6 +202,12 @@ lights in every material, so they are joined by a turn of the reader's head inst
 - The way back is the same path in reverse. It can be turned back at any point; the room does not change for as long as
   the book is away from the hand.
 - With reduced motion there is no turn: one view dissolves into the other.
+
+**Before the first book is taken** everything that it needs for the first time is made ready, once the shelves have been
+shown and rest: programs, textures, the page simulation, a blank book, and the desk if it is wanted. This is written as
+generators (`Preparation` in `@turner/scene/warm-up`) that are given a few milliseconds of each frame. `ReadingStudio`
+keeps what later books share. Large pictures go to the graphics card in strips. `npm run hitches -w @turner/library-app`
+fails if taking a book holds up the page's thread for longer than a frame may last.
 
 ## Conventions
 

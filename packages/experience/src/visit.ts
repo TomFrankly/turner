@@ -7,9 +7,13 @@ import {
   openText,
   type ReadingOptions,
   ReadingSession,
+  type ReadingStudio,
   type ReadingText,
   type TypeChoices,
 } from '@turner/reading';
+import { discardJacket, prepareJacket } from '@turner/book';
+import type { Study } from '@turner/scene/study';
+import type { Preparation } from '@turner/scene/warm-up';
 import { toReader, type TakenBook } from '@turner/shelf';
 import { Color, Quaternion, Vector3 } from 'three';
 import type { DeskRoom } from './desk-room.ts';
@@ -23,6 +27,9 @@ export interface VisitOptions {
   stage: LibraryStage;
   /** Where to read, if not in the air before the shelves. */
   desk?: DeskRoom | undefined;
+  studio: ReadingStudio;
+  /** Whether the studio is ready. The book stays on its way, or in the hand, until it is. */
+  rehearsed(): boolean;
   book: ShelfBook;
   text: ReadingText;
   type: TypeChoices;
@@ -37,12 +44,21 @@ export interface VisitOptions {
   onLink?: ((href: string) => void) | undefined;
 }
 
+interface Bound {
+  session: ReadingSession;
+  /** Where it is to be read, if at the desk. */
+  study: Study | undefined;
+  introduced: boolean;
+}
+
 /** A book is out of the bookcase when all of it is this far in front, cm. */
 const CLEAR = 1;
 /** Seconds after which the reader begins to turn to the desk, with the book not yet quite in the hand. */
 const TURN_AT = 0.72;
 /** How long the book is held up at most for a desk that is still being brought in, s. */
 const WAIT = 2.4;
+/** Time in a frame for sending its cover to the graphics card, ms. */
+const UPLOAD = 3;
 /** What falls on a book just off the shelf, as the reader's own light has to begin. */
 const LIGHT = {
   afternoon: { level: 1, color: new Color(1, 1, 1) },
@@ -72,6 +88,9 @@ export class Visit {
   readonly #out = new Vector3();
   readonly #front: number;
   #cover: Awaited<ReturnType<TakenBook['artwork']>> | undefined;
+  #printing: Preparation | undefined;
+  /** In the state in which it will replace the shelf's own. */
+  #bound: Bound | undefined;
   #passage: Passage | undefined;
   #time = 0;
   #finish!: () => void;
@@ -99,7 +118,11 @@ export class Visit {
     void this.#taken.settled.then(() => (this.#held = true));
     Object.assign(this.#place.size, this.#taken.size);
     this.#taken.artwork().then(
-      (cover) => (this.#cover = cover),
+      (cover) => {
+        if (this.#leaving) return;
+        this.#cover = cover;
+        this.#printing = prepareJacket(stage.renderer, cover);
+      },
       (error: unknown) => {
         console.error(error);
         this.leave();
@@ -130,7 +153,10 @@ export class Visit {
   /** Call after the shelf has moved. False if the last picture should stay up. */
   step(dt: number): boolean {
     this.#time += dt;
-    if (!this.session && !this.#leaving && this.#cover) {
+    const first = this.#bound?.introduced;
+    if (first) this.#setOut(this.#bound!);
+    else if (this.#bound) this.#introduce(this.#bound);
+    else if (!this.session && !this.#leaving && this.#cover && this.#isPrinted()) {
       const where = this.#whereNow();
       if (where) this.#begin(this.#cover, where);
     }
@@ -141,7 +167,7 @@ export class Visit {
     const presentable = session.step(dt);
     if (this.#passage) this.#stepAtDesk(this.#passage);
     else this.#stepInAir(session);
-    return presentable;
+    return presentable && !first;
   }
 
   /** Draws the book and whatever is behind it. */
@@ -162,6 +188,7 @@ export class Visit {
     this.#leaving = true;
     const { session } = this;
     if (!session) {
+      this.#dropCover();
       this.#layout.close();
       this.#giveBack();
       this.#finish();
@@ -181,12 +208,33 @@ export class Visit {
   dispose(): void {
     this.#leaving = true;
     if (this.session) this.#end();
-    else this.#layout.close();
+    else {
+      this.#dropCover();
+      this.#layout.close();
+    }
+  }
+
+  /** Goes on with sending the cover to the graphics card. True once that is done. */
+  #isPrinted(): boolean {
+    const until = performance.now() + UPLOAD;
+    while (this.#printing) {
+      if (this.#printing.next().done) this.#printing = undefined;
+      else if (performance.now() > until) return false;
+    }
+    return true;
+  }
+
+  #dropCover(): void {
+    this.#bound?.session.dispose();
+    this.#bound = undefined;
+    this.#printing?.return();
+    if (this.#cover) discardJacket(this.#cover);
   }
 
   /** Where to begin reading, if now is the time. */
   #whereNow(): 'desk' | 'air' | undefined {
-    const { desk } = this.#options;
+    const { desk, rehearsed } = this.#options;
+    if (!rehearsed()) return undefined;
     const wanted = desk && !desk.failed && (desk.study || this.#time < WAIT);
     if (!wanted) return this.#isClear() ? 'air' : undefined;
     return desk.study && this.#time >= TURN_AT ? 'desk' : undefined;
@@ -213,9 +261,9 @@ export class Visit {
     if (passage.returned) this.#end();
   }
 
+  /** Binds the book. Presenting it to the renderer and drawing it have a frame each to themselves. */
   #begin(cover: CoverArt, where: 'desk' | 'air'): void {
-    const { stage, desk, layouts, coverFor, text, type, startAt, onLink, onSession } =
-      this.#options;
+    const { stage, desk, studio, layouts, coverFor, text, type, startAt, onLink } = this.#options;
     const study = where === 'desk' ? desk!.study! : undefined;
     const session = new ReadingSession({
       text,
@@ -223,6 +271,7 @@ export class Visit {
       cover,
       coverFor,
       layouts,
+      studio,
       layout: this.#layout,
       stage: where,
       host: {
@@ -235,8 +284,23 @@ export class Visit {
       ...(startAt ? { startAt } : {}),
       ...(onLink ? { onLink } : {}),
     });
+    this.#bound = { session, study, introduced: false };
+  }
+
+  #introduce(bound: Bound): void {
+    const { session, study } = bound;
+    const { studio } = this.#options;
+    studio.introduce(session.book, session.stage.camera, study?.scene);
+    bound.introduced = true;
+  }
+
+  #setOut({ session, study }: Bound): void {
+    const { stage, desk, onSession } = this.#options;
+    this.#bound = undefined;
     this.session = session;
-    const passage = study && new Passage(stage, study, this.book.id, this.#taken.size);
+    const passage =
+      study &&
+      new Passage(stage, { study, crossing: desk!.crossing }, this.book.id, this.#taken.size);
     this.#passage = passage;
     onSession(session);
     if (passage) {
@@ -263,6 +327,7 @@ export class Visit {
 
   #end(): void {
     this.session?.dispose();
+    this.#dropCover();
     this.session = undefined;
     this.#passage?.dispose();
     this.#passage = undefined;

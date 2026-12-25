@@ -1,4 +1,5 @@
 import type { PageRasterizer } from '@turner/core';
+import { type Preparation, uploadInStrips } from '@turner/scene/warm-up';
 import {
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -21,12 +22,14 @@ export interface PageTexturesOptions {
 }
 
 const CONCURRENCY = 2;
+/** Time that uploads may take in one frame, ms. */
+const BUDGET = 3;
 
 const keyOf = (page: number, tier: Tier) => page * 2 + (tier === 'fine' ? 1 : 0);
 
 /**
  * Page artwork on demand. `want` states which pages matter, most urgent first; `best` returns the
- * sharpest version at hand. Uploads are spread out, one per `pump`, to keep frames even.
+ * sharpest version at hand. Uploads are spread out over as many calls of `pump` as they need, to keep frames even.
  */
 export class PageTextures {
   /** Set when a new texture has become available; cleared by whoever acts on it. */
@@ -42,6 +45,7 @@ export class PageTextures {
   private readonly failed = new Set<number>();
   private readonly uploads: { key: number; texture: Texture }[] = [];
   private readonly onFirstImage: (image: CanvasImageSource) => void;
+  private upload: Preparation | undefined;
   private seenImage = false;
   private disposed = false;
 
@@ -87,14 +91,17 @@ export class PageTextures {
     this.pull();
   }
 
-  /** Uploads at most one waiting texture. Call once per frame, with the renderer when known. */
+  /** Goes on with uploading what is waiting. Call once per frame, with the renderer when known. */
   pump(renderer: WebGLRenderer | null): void {
-    const next = this.uploads.shift();
+    const [next] = this.uploads;
     if (!next) return;
     if (renderer) {
-      next.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      renderer.initTexture(next.texture);
+      this.upload ??= uploadInStrips(renderer, next.texture);
+      const until = performance.now() + BUDGET;
+      while (!this.upload.next().done) if (performance.now() > until) return;
+      this.upload = undefined;
     }
+    this.uploads.shift();
     (next.key % 2 === 1 ? this.fine : this.draft).set(next.key, next.texture);
     this.dirty = true;
   }

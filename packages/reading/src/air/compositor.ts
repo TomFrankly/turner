@@ -93,6 +93,7 @@ export class Compositor {
   readonly #renderer: WebGLRenderer;
   readonly #front: WebGLRenderTarget;
   readonly #small: WebGLRenderTarget[];
+  readonly #fixedSize: Vector2 | undefined;
   readonly #size = new Vector2();
   readonly #zero = new Vector2();
   readonly #quad = new Mesh(new PlaneGeometry(2, 2));
@@ -109,8 +110,10 @@ export class Compositor {
   #sharp: FramebufferTexture | undefined;
   #kept = false;
 
-  constructor(renderer: WebGLRenderer) {
+  /** @param size in pixels, for a trial; by default that of the canvas */
+  constructor(renderer: WebGLRenderer, size?: Vector2) {
     this.#renderer = renderer;
+    this.#fixedSize = size;
     this.#front = new WebGLRenderTarget(1, 1, {
       type: HalfFloatType,
       samples: Math.min(4, renderer.capabilities.maxSamples),
@@ -127,6 +130,22 @@ export class Compositor {
   /** The picture behind has changed, or will. */
   release(): void {
     this.#kept = false;
+  }
+
+  /** Has the programs made, without waiting for them; resolves when they are ready. */
+  async compile(): Promise<void> {
+    const renderer = this.#renderer;
+    const target = renderer.getRenderTarget();
+    const ready = [
+      [this.#shrink, this.#small[0]!],
+      [this.#compose, null],
+    ].map(([material, to]) => {
+      this.#quad.material = material as ShaderMaterial;
+      renderer.setRenderTarget(to as WebGLRenderTarget | null);
+      return renderer.compileAsync(this.#quad, this.#camera);
+    });
+    renderer.setRenderTarget(target);
+    await Promise.all(ready);
   }
 
   /** `veil` runs from 0, the host's picture as it is, to 1. `opacity` is that of the scene in front. */
@@ -201,7 +220,7 @@ export class Compositor {
   }
 
   #resize(): void {
-    const size = this.#renderer.getDrawingBufferSize(new Vector2());
+    const size = this.#fixedSize ?? this.#renderer.getDrawingBufferSize(new Vector2());
     if (this.#sharp && size.equals(this.#size)) return;
     this.#size.copy(size);
     this.#sharp?.dispose();

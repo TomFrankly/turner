@@ -1,5 +1,5 @@
 import type { BookDimensions, PageRasterizer } from '@turner/core';
-import { PaperSheet, SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
+import { SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
 import {
   Box3,
   Color,
@@ -76,6 +76,8 @@ export interface BookObjectOptions {
   /** Most sheets in the air at once. Default 6. */
   maxSheets?: number;
   textures?: Partial<PageTexturesOptions>;
+  /** What will draw the book. Without it, pages that arrive before the first drawing go to the graphics card whole. */
+  renderer?: WebGLRenderer;
   /** Angle at which hands hold the open boards up, radians. 0, the default, is a book on a desk. */
   cradle?: number;
 }
@@ -151,9 +153,9 @@ export class BookObject extends Group<BookEventMap> {
         `${options.rasterizer.pageCount} pages do not fit on ${d.leafCount} leaves`,
       );
     }
-    PaperSheet.warmUp();
     this.maxSheets = options.maxSheets ?? 6;
     this.cradle = options.cradle ?? 0;
+    this.renderer = options.renderer ?? null;
     const start = spreadOfPage(options.initialPage ?? 0, d.leafCount);
     this.model = new BookModel(
       d.leafCount,
@@ -621,7 +623,7 @@ const velocity = new Vector3();
 function groundColor(image: CanvasImageSource): Color {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 1;
-  const context = canvas.getContext('2d')!;
+  const context = canvas.getContext('2d', { willReadFrequently: true })!;
   context.drawImage(image, 2, 2, 4, 4, 0, 0, 1, 1);
   const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
   return new Color().setRGB(r! / 255, g! / 255, b! / 255, SRGBColorSpace);

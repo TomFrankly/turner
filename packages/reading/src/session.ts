@@ -6,6 +6,7 @@ import {
   type BookPhase,
   type JacketArt,
   type PageContact,
+  PaperSheet,
   type PageTexturesOptions,
 } from '@turner/book';
 import type { BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
@@ -42,6 +43,7 @@ import {
   type ClosedBookPose,
 } from './pose.ts';
 import type { ReadingText } from './source.ts';
+import type { ReadingStudio } from './studio.ts';
 import { isStandard, readingStyle, type TypeChoices } from './type-choices.ts';
 import { DeskStage, type ReadingHost, type ReadingStage } from './stage.ts';
 
@@ -75,6 +77,8 @@ export interface ReadingOptions {
    * session closes it.
    */
   layout?: Layout;
+  /** What earlier sessions on this renderer have used, so that this one need not begin with nothing. */
+  studio?: ReadingStudio;
   /** Resolution and number of page pictures. */
   textures?: Partial<PageTexturesOptions>;
   /**
@@ -167,7 +171,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Another setting of the text, bound and waiting for its pages to be drawn. */
   #proof: { volume: Volume; summary: LayoutSummary; page: number } | undefined;
   #restyling = 0;
+  /** The book as its text has turned out to be, to be put in place of the first in the next step. */
+  #asked: number | undefined;
+  #revised: { volume: Volume; page: number } | undefined;
   #disposed = false;
+  /** Of the frame, width over height. */
+  #aspect: number;
   readonly #matrix = new Matrix4();
   readonly #away = newPose();
   readonly #rest = newPose();
@@ -177,11 +186,15 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     super();
     this.#options = options;
     const { host, text } = options;
+    this.#aspect = this.#measure();
+    // A studio sees to it in its own time.
+    if (!options.studio) PaperSheet.warmUp();
     this.text = text;
     this.#sealed = text.book === undefined;
     this.#type = options.type ?? {};
     this.#cover = options.cover;
-    this.stage = options.stage === 'air' ? new AirStage(host) : new DeskStage(host);
+    this.stage =
+      options.stage === 'air' ? new AirStage(host, options.studio?.air) : new DeskStage(host);
     this.#ownsLayouts = !options.layouts;
     this.#layouts = options.layouts ?? new LayoutService();
     this.#gestures = new PageGestures(host.element, {
@@ -463,6 +476,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /** Call after the element has changed size, and any `views` of the host's have been told. */
   resize(): void {
+    this.#aspect = this.#measure();
     this.stage.resize();
     const { views } = this.stage;
     // Another shape may call for another view; the same view keeps the reader's own zoom.
@@ -474,6 +488,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    * should stay up.
    */
   step(dt: number): boolean {
+    this.#putRevised();
     let presentable = true;
     const still = this.#stillness.matches;
     if (still && !this.#interaction.active) presentable = this.#settle();
@@ -498,7 +513,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       });
     }
 
-    if (this.#eager && this.#summary && this.#canOpen && this.book.legible) {
+    if (this.#eager && this.#summary && !this.#revised && this.#canOpen && this.book.legible) {
       this.#eager = false;
       if (this.#phase === 'closed') this.book.open();
     }
@@ -521,13 +536,15 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#gestures.dispose();
     this.#interaction.dispose();
     this.#dropProof();
+    this.#revised?.volume.book.dispose();
     this.#volume.book.dispose();
     this.#volume.layout.close();
     if (this.#ownsLayouts) this.#layouts.dispose();
     this.stage.dispose();
   }
 
-  get #aspect(): number {
+  /** Asking the page for this can cost it a new layout, so it is asked only when the size changes. */
+  #measure(): number {
     const { clientWidth, clientHeight } = this.#options.host.element;
     return clientWidth / Math.max(1, clientHeight);
   }
@@ -556,19 +573,33 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#summary = summary;
     this.#folios = new Folios(summary.folios);
     const { layout } = this.#volume;
+    // Binding a book takes a while, and so does drawing it for the first time.
+    const revise = (dimensions: BookDimensions, page: number) =>
+      (this.#revised = { volume: this.#bind(layout, dimensions, page), page });
     const asked = this.#options.startAt?.(this.#folios);
     const recalled = memory.recallPlace(this.text.id, summary.pageCount, summary.starts);
     const wasOpen = this.book.state.phase !== 'closed';
     const dimensions = bookDimensions(this.text, summary.pageCount, isStandard(this.#type));
-    if (this.pageCount !== summary.pageCount) {
-      const page = asked ?? recalled ?? 0;
-      this.#replace(this.#bind(layout, dimensions, page), page);
-      if (wasOpen) this.open();
-    } else if (!wasOpen && (asked ?? recalled) !== undefined) {
-      // The closed book looks the same from outside wherever its marker lies.
-      const page = asked ?? recalled!;
-      this.#replace(this.#bind(layout, dimensions, page), page);
-    }
+    const page = asked ?? recalled;
+    // The closed book looks the same from outside wherever its marker lies.
+    if (this.pageCount !== summary.pageCount) revise(dimensions, page ?? 0);
+    else if (!wasOpen && page !== undefined && page >> 1 !== this.page >> 1)
+      revise(dimensions, page);
+    if (!this.#revised) this.#present(asked);
+    else this.#asked = asked;
+  }
+
+  #putRevised(): void {
+    if (!this.#revised) return;
+    const { volume, page } = this.#revised;
+    this.#revised = undefined;
+    const wasOpen = this.#phase !== 'closed';
+    this.#replace(volume, page);
+    if (wasOpen) this.open();
+    this.#present(this.#asked);
+  }
+
+  #present(asked: number | undefined): void {
     if (asked !== undefined) this.goToPage(asked);
     this.#announceLayout();
     this.#announcePlace();
@@ -594,6 +625,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       initialPage,
       initiallyOpen,
       cradle: this.stage.cradle,
+      renderer: this.#options.host.renderer,
       ...(textures ? { textures } : {}),
     });
     return { book, layout, pageCount };

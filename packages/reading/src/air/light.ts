@@ -1,3 +1,4 @@
+import { captureEnvironment } from '@turner/scene/warm-up';
 import {
   BackSide,
   BoxGeometry,
@@ -6,7 +7,6 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
-  PMREMGenerator,
   Scene,
   type Texture,
   type WebGLRenderer,
@@ -82,10 +82,24 @@ function bake(renderer: WebGLRenderer) {
   place(new Color(0.36, 0.33, 0.3), [20, 12, 20], [0, 0, 0], true);
   place(new Color(3.4, 3.1, 2.7), [9, 0.2, 7], [-3, 5.6, -2]);
   place(new Color(2.2, 2.3, 2.5), [0.2, 5, 9], [-9.6, 1, 0]);
-  const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.03);
-  generator.dispose();
+  const target = captureEnvironment(renderer, scene, { sigma: 0.03, size: 128 });
   box.dispose();
   for (const material of materials) material.dispose();
   return target;
+}
+
+/** The scene of a book in the air. One can serve many books after each other. */
+export class AirScene extends Scene {
+  readonly light: ReadingLight;
+
+  constructor(renderer: WebGLRenderer) {
+    super();
+    this.light = new ReadingLight(renderer);
+    this.environment = this.light.environment;
+    this.add(this.light);
+  }
+
+  dispose(): void {
+    this.light.dispose();
+  }
 }

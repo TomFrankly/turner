@@ -6,11 +6,13 @@ import {
   LayoutService,
   memory,
   type ReadingSession,
+  ReadingStudio,
   type ReadingText,
   readTypeChoices,
 } from '@turner/reading';
 import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
 import type { Mood, Quality } from '@turner/scene';
+import { Preparations } from '@turner/scene/warm-up';
 import type { ArtworkSource, ShelfSceneOptions } from '@turner/shelf';
 import { EventDispatcher, Vector3 } from 'three';
 import {
@@ -23,6 +25,7 @@ import {
 import { DeskRoom } from './desk-room.ts';
 import { LibraryStage } from './library-stage.ts';
 import { chooseQuality } from './quality.ts';
+import { Pace } from './pace.ts';
 import { ReadingInterface } from './reading-interface.ts';
 import { BookNote } from './ui/book-note.ts';
 import { element } from './ui/dom.ts';
@@ -32,12 +35,14 @@ import { ShelfInterface } from './ui/shelf-interface.ts';
 import { type StartAt, Visit } from './visit.ts';
 import { chooseWay, type Way, WAYS } from './way.ts';
 
-/** Longest step given to the simulation, s. Slower frames than this play in slow motion. */
-const MAX_STEP = 0.1;
 /** The type is usually set before the book has arrived. If not, the reader is told, ms. */
 const PATIENCE = 2500;
-/** The desk is fetched once the shelves have been in view for this long, ms, or sooner if a book is pointed at. */
-const LEISURE = 1500;
+/** Preparations for reading begin once the shelves have been in view for this long, ms. */
+const LEISURE = 400;
+/** The time that they may take in a frame while the shelves rest, and while a book is waiting for them, ms. */
+const SPARE = { resting: 4, waiting: 8 };
+/** Shelves that never rest do not hold them up longer than this, ms. */
+const RESTLESS = 2500;
 const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
@@ -102,8 +107,15 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   readonly #note = new BookNote(() => this.putBack());
   readonly #abort = new AbortController();
   readonly #sounds: Sounds;
+  readonly #preparations = new Preparations();
+  readonly #pace = new Pace();
   #stage: LibraryStage | undefined;
   #desk: DeskRoom | undefined;
+  #studio: ReadingStudio | undefined;
+  /** The studio is ready, or there is no use in waiting for it. */
+  #rehearsed = false;
+  /** When there was last time for preparations. */
+  #lastRest = 0;
   #way: Way;
   #leisure: ReturnType<typeof setTimeout> | undefined;
   #shelves: ShelfInterface | undefined;
@@ -163,6 +175,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       programs: programs?.length ?? 0,
       /** Whether the desk is there to be read at. */
       desk: this.#desk?.study !== undefined,
+      /** Whether the first book can be opened without a stutter. */
+      prepared: this.#rehearsed && this.#preparations.finished,
       ...this.#stage.shelf.statistics,
     };
   }
@@ -218,10 +232,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (!stage) return;
     this.#hearShelves(dt);
     const visit = this.#visit;
-    if (this.#desk?.warmUp()) stage.invalidate();
+    // The renderer shares its materials for shadows between scenes, and has now to find its way back to these.
+    if (this.#prepare(stage)) stage.redrawShadows();
     const atShelf = !visit || visit.needsShelf;
-    if ((atShelf || visit.atDesk) && stage.adapt()) this.#resized();
+    // Another resolution costs a moment too, and what is on its way is not to stop for it.
+    const steady = !visit || (visit.atDesk && !visit.session!.travelling);
+    if (steady && stage.adapt()) this.#resized();
     visit?.prepare(dt);
+    stage.shelf.hurried = visit !== undefined && !visit.leaving;
     if (atShelf) stage.step(dt);
     if (visit && !visit.step(dt)) return;
     if (visit) visit.draw(dt);
@@ -242,8 +260,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#layouts?.dispose();
     this.#sounds.suspend();
     this.#shelves?.dispose();
+    this.#preparations.dispose();
     this.#desk?.dispose();
     this.#desk = undefined;
+    this.#studio?.dispose();
+    this.#studio = undefined;
     this.#stage?.dispose();
     this.#stage = undefined;
     for (const part of [this.#canvas, this.#frontispiece, this.#hints, this.#note])
@@ -284,8 +305,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       frontispiece.progress(0.6);
       await stage.shelf.ready;
       if (this.#abort.signal.aborted) return;
+      stage.redrawShadows();
       frontispiece.dismiss();
-      this.#leisure = setTimeout(() => this.#prepareDesk(), LEISURE);
+      this.#leisure = setTimeout(() => this.#prepareReading(stage), LEISURE);
       const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
       if (this.#books.length) this.#hints.offer('take', `${press} a book to take it down`, 1800);
     } catch (error) {
@@ -327,7 +349,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#host.append(this.#hints.element, this.#note.element);
     stage.shelf.addEventListener('hover', ({ book, anchor }) => {
       shelves.setCaption(book);
-      if (book) this.#prepareDesk();
       this.#anchor = book ? anchor.clone() : undefined;
     });
   }
@@ -432,18 +453,18 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt): void {
     this.#returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    this.#layouts ??= new LayoutService();
-    this.#sounds.prepare();
     if (!this.#isInView(stage, book)) stage.browser.show(book.id);
     const { openLink } = this.#options;
-    this.#prepareDesk();
+    const studio = this.#prepareReading(stage);
     const visit = new Visit({
       stage,
+      studio,
+      rehearsed: () => this.#rehearsed,
       desk: this.#way === 'full' ? this.#desk : undefined,
       book,
       text: this.#textOf(book),
       type: this.#type,
-      layouts: this.#layouts,
+      layouts: this.#layouts!,
       coverFor: (size) => this.#coverFor(book, size),
       ...(startAt && { startAt }),
       onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
@@ -561,7 +582,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#way = this.#way === 'full' ? 'light' : 'full';
     memory.keep('way', this.#way);
     this.#shelves!.setWay(this.#way);
-    this.#prepareDesk();
+    this.#prepareReading(this.#stage!);
   }
 
   #recallWay(): Way {
@@ -572,17 +593,43 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     return chosen ?? (way === 'auto' ? chooseWay(this.#host) : way);
   }
 
-  /** Has the desk brought in, if this reader is going to need it. */
-  #prepareDesk(): void {
-    const stage = this.#stage;
-    if (this.#way !== 'full' || !stage) return;
-    this.#desk ??= new DeskRoom({
-      canvas: this.#canvas,
-      renderer: stage.renderer,
-      quality: this.#options.quality ?? chooseQuality(),
-      mood: this.#mood,
-    });
-    this.#desk.prepare();
+  /** Has everything made ready that the first book would otherwise have to wait for, and the desk if it is wanted. */
+  #prepareReading(stage: LibraryStage): ReadingStudio {
+    let studio = this.#studio;
+    if (!studio) {
+      studio = this.#studio = new ReadingStudio(stage.renderer);
+      this.#layouts = new LayoutService();
+      this.#sounds.prepare();
+      this.#lastRest = performance.now();
+      this.#preparations
+        .add(studio.prepare())
+        .catch((error: unknown) => console.warn(error))
+        .finally(() => (this.#rehearsed = true));
+    }
+    if (this.#way === 'full' && !this.#desk) {
+      const desk = (this.#desk = new DeskRoom({
+        canvas: this.#canvas,
+        renderer: stage.renderer,
+        quality: this.#options.quality ?? chooseQuality(),
+        mood: this.#mood,
+      }));
+      this.#preparations.add(desk.prepare(studio)).catch((error: unknown) => {
+        console.warn(error);
+        desk.failed = true;
+      });
+    }
+    return studio;
+  }
+
+  /** Goes on with preparations if there is time. True if the picture on the canvas has suffered. */
+  #prepare(stage: LibraryStage): boolean {
+    if (this.#preparations.finished) return false;
+    const waiting = this.#visit !== undefined && !this.session;
+    const now = performance.now();
+    // Nothing is to interrupt what moves.
+    if (stage.resting) this.#lastRest = now;
+    else if (this.#visit ? !waiting : now - this.#lastRest < RESTLESS) return false;
+    return this.#preparations.step(waiting ? SPARE.waiting : SPARE.resting);
   }
 
   #canRead(book: ShelfBook): boolean {
@@ -660,7 +707,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#lastFrame = performance.now();
     const tick = (now: number) => {
       this.#frame = requestAnimationFrame(tick);
-      const dt = Math.min(MAX_STEP, Math.max(0, (now - this.#lastFrame) / 1000));
+      const dt = this.#pace.step((now - this.#lastFrame) / 1000);
       this.#lastFrame = now;
       this.step(dt);
     };

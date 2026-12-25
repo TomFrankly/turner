@@ -63,8 +63,23 @@ function normalTexture(heights: Float32Array, width: number, height: number, str
   return dataTexture(data, width, height, false);
 }
 
+/** A copy that shares the pixels, in memory and on the graphics card. */
+export function shareTexture<T extends Texture>(texture: T): T {
+  const { version } = texture.source;
+  const copy = texture.clone();
+  // Cloning declares the pixels changed, and they would be sent again.
+  texture.source.version = version;
+  return copy;
+}
+
+/** Makes a texture once, and hands out copies of it. */
+function shared<T extends Texture>(make: () => T): () => T {
+  let original: T | undefined;
+  return () => shareTexture((original ??= make()));
+}
+
 /** Matted fibres: many short, faint, randomly laid strokes. */
-export function fibreNormals(): DataTexture {
+export const fibreNormals = shared(() => {
   const size = 256;
   const random = mulberry32(11);
   const heights = new Float32Array(size * size);
@@ -83,10 +98,10 @@ export function fibreNormals(): DataTexture {
     }
   }
   return normalTexture(heights, size, size, 0.9);
-}
+});
 
 /** Plain-weave book cloth. */
-export function clothNormals(): DataTexture {
+export const clothNormals = shared(() => {
   const size = 128;
   const threads = 16;
   const random = mulberry32(5);
@@ -103,13 +118,21 @@ export function clothNormals(): DataTexture {
     }
   }
   return normalTexture(heights, size, size, 1.4);
-}
+});
 
 /** Leaves shown by one repeat of the edge texture. */
 export const EDGE_LEAVES = 64;
 
 /** Cut edges of the leaves, stacked along v. Each leaf differs a little in shade and trim. */
-export function leafEdgeTextures(): { map: DataTexture; normalMap: DataTexture } {
+export function leafEdgeTextures(): { map: Texture; normalMap: Texture } {
+  return { map: edgeColours(), normalMap: edgeNormals() };
+}
+const edgeColours = shared(() => paintEdges().map);
+const edgeNormals = shared(() => paintEdges().normalMap);
+
+let edges: { map: DataTexture; normalMap: DataTexture } | undefined;
+function paintEdges() {
+  if (edges) return edges;
   const width = 128;
   const perLeaf = 8;
   const height = EDGE_LEAVES * perLeaf;
@@ -138,10 +161,19 @@ export function leafEdgeTextures(): { map: DataTexture; normalMap: DataTexture }
       }
     }
   }
-  return {
+  edges = {
     map: dataTexture(colour, width, height, true),
     normalMap: normalTexture(heights, width, height, 0.8),
   };
+  return edges;
+}
+
+/** Paints the textures that all books have in common. */
+export function* prepareMaterials(): Generator<undefined, void> {
+  for (const paint of [fibreNormals, clothNormals, leafEdgeTextures]) {
+    paint();
+    yield;
+  }
 }
 
 /** Two-colour striped silk of a headband. */

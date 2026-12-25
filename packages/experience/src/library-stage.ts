@@ -5,7 +5,15 @@ import {
   ShelfScene,
   type ShelfSceneOptions,
 } from '@turner/shelf';
-import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import {
+  Color,
+  NoToneMapping,
+  PCFShadowMap,
+  PerspectiveCamera,
+  Scene,
+  SpotLight,
+  WebGLRenderer,
+} from 'three';
 
 export interface LibraryStageOptions
   extends ShelfSceneOptions, Required<Pick<ShelfBrowserOptions, 'onSelect'>> {
@@ -29,6 +37,7 @@ export class LibraryStage {
   readonly #fullPixelRatio: number;
   #lastFrame = 0;
   #stale = true;
+  #resting = false;
 
   constructor(options: LibraryStageOptions) {
     const quality = QUALITY[options.quality];
@@ -79,8 +88,25 @@ export class LibraryStage {
 
   /** Moves the camera and the books. */
   step(dt: number): void {
-    if (this.browser.update(dt)) this.#stale = true;
+    this.#resting = !this.browser.update(dt);
+    if (!this.#resting) this.#stale = true;
     if (this.shelf.update(dt, this)) this.#stale = true;
+  }
+
+  /** Whether the reader is looking at one place, though dust may be drifting there. */
+  get resting(): boolean {
+    return this.#resting;
+  }
+
+  /**
+   * Has the next frame draw the shadows again. They are drawn before the lights of a frame are counted, and the
+   * programs for them depend on the number: those of the first frame would serve no other.
+   */
+  redrawShadows(): void {
+    this.scene.traverse((object) => {
+      if (object instanceof SpotLight) object.shadow.needsUpdate = true;
+    });
+    this.#stale = true;
   }
 
   /** Draws the shelves if they have changed, or in any case with `anew`. */

@@ -14,7 +14,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { BookInteraction, BookObject } from '../src/index.ts';
+import { BookInteraction, BookObject, PaperSheet } from '../src/index.ts';
 import { placeholderCover, placeholderPages } from './placeholders.ts';
 
 // Arrow keys turn pages, Home and End riffle, Escape closes. `?manual` leaves time to the caller,
@@ -66,6 +66,7 @@ scene.add(desk);
 const camera = new PerspectiveCamera(35, 1, 1, 400);
 camera.position.set(0, 46, 27);
 
+PaperSheet.warmUp();
 const book = new BookObject({
   dimensions,
   rasterizer: placeholderPages(leafCount * 2, 1.5),

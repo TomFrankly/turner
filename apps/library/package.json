@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "hitches": "tsx scripts/hitches.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0",

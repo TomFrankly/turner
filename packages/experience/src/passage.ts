@@ -3,7 +3,7 @@ import type { Study } from '@turner/scene/study';
 import { fromReader, type Pose, toReader } from '@turner/shelf';
 import type { CameraPose } from '@turner/scene';
 import { MathUtils, Matrix4, type PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { Crossing } from './crossing.ts';
+import type { Crossing } from './crossing.ts';
 import type { LibraryStage } from './library-stage.ts';
 
 /** Seconds in which the reader turns from the shelves to the desk. */
@@ -59,13 +59,18 @@ export class Passage {
   #back = false;
   #room: 'shelf' | 'desk' = 'shelf';
 
-  constructor(stage: LibraryStage, study: Study, bookId: string, size: ClosedBookPose['size']) {
+  constructor(
+    stage: LibraryStage,
+    { study, crossing }: { study: Study; crossing: Crossing },
+    bookId: string,
+    size: ClosedBookPose['size'],
+  ) {
     this.study = study;
     this.#stage = stage;
     this.#bookId = bookId;
     this.#size = size;
     this.#rate = 1 / this.#seconds;
-    this.#crossing = new Crossing(stage.renderer);
+    this.#crossing = crossing;
     const { camera } = stage;
     this.#home = {
       position: camera.position.clone(),
@@ -209,7 +214,7 @@ export class Passage {
   }
 
   dispose(): void {
-    this.#crossing.dispose();
+    this.#crossing.rest();
     this.study.controls.enabled = false;
   }
 

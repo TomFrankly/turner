@@ -5,6 +5,7 @@ export {
   type ReadingEvents,
   type ReadingOptions,
 } from './session.ts';
+export { ReadingStudio } from './studio.ts';
 export { DISSOLVE, type ReadingHost, type ReadingStage, type Views } from './stage.ts';
 export {
   loadManifest,

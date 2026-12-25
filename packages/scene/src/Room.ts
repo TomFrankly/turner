@@ -6,13 +6,13 @@ import {
   Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
-  PMREMGenerator,
   Scene,
   ShaderMaterial,
   type Texture,
   Vector4,
   type WebGLRenderer,
 } from 'three';
+import { captureEnvironment } from './warm-up.ts';
 import { NOISE } from './glsl.ts';
 import { DESK, ROOM, WINDOW } from './layout.ts';
 
@@ -163,9 +163,7 @@ export class Room extends Group {
     desk.rotation.x = -Math.PI / 2;
     desk.position.set(0, -14, DESK.centerZ);
     scene.add(desk);
-    const generator = new PMREMGenerator(renderer);
-    const target = generator.fromScene(scene, 0.012, 1, 1000, { size: 256 });
-    generator.dispose();
+    const target = captureEnvironment(renderer, scene, { sigma: 0.012, near: 1, far: 1000 });
     desk.geometry.dispose();
     desk.material.dispose();
     return target.texture;

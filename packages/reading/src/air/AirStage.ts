@@ -6,7 +6,7 @@ import {
   StudyControls,
   type StudyView,
 } from '@turner/scene/rig';
-import { Color, Group, MathUtils, Matrix4, PerspectiveCamera, Scene } from 'three';
+import { Color, Group, MathUtils, Matrix4, PerspectiveCamera } from 'three';
 import {
   ContactShadow,
   DISSOLVE,
@@ -17,7 +17,7 @@ import {
 } from '../stage.ts';
 import { Compositor } from './compositor.ts';
 import { frameInAir } from './framing.ts';
-import { ReadingLight } from './light.ts';
+import { AirScene } from './light.ts';
 
 /** How far a closed book drifts up and down, cm, and how it turns as it does, radians. */
 const DRIFT = 0.32;
@@ -41,8 +41,8 @@ export class AirStage implements ReadingStage {
   readonly #host: ReadingHost;
   readonly #rig: CameraRig;
   readonly #controls: StudyControls;
-  readonly #scene = new Scene();
-  readonly #light: ReadingLight;
+  readonly #scene: AirScene;
+  readonly #ownsScene: boolean;
   readonly #shadow = new ContactShadow();
   readonly #compositor: Compositor;
   readonly #stillness = matchMedia('(prefers-reduced-motion: reduce)');
@@ -52,7 +52,8 @@ export class AirStage implements ReadingStage {
   #presence = 1;
   #opacity = 1;
 
-  constructor(host: ReadingHost) {
+  /** @param scene one that is there already; it is not disposed of */
+  constructor(host: ReadingHost, scene?: AirScene) {
     this.#host = host;
     this.#rig = new CameraRig(this.camera, frameInAir);
     this.#controls = new StudyControls(this.#rig, host.element);
@@ -73,10 +74,10 @@ export class AirStage implements ReadingStage {
       controls: this.#controls,
     };
 
-    this.#light = new ReadingLight(host.renderer);
-    this.#scene.environment = this.#light.environment;
+    this.#ownsScene = !scene;
+    this.#scene = scene ?? new AirScene(host.renderer);
     this.#shadow.position.y = -7;
-    this.#scene.add(this.anchor, this.#light, this.#shadow);
+    this.#scene.add(this.anchor, this.#shadow);
     this.#compositor = new Compositor(host.renderer);
     this.resize();
     rig.setView('desk', true);
@@ -131,9 +132,9 @@ export class AirStage implements ReadingStage {
     this.anchor.rotation.z = float * NOD * Math.sin(t * 0.61);
 
     const away = near < 1 ? this.#host.lightAway?.() : undefined;
-    this.#light.level = MathUtils.lerp(0.45 * (away?.level ?? 1), 1, near);
+    this.#scene.light.level = MathUtils.lerp(0.45 * (away?.level ?? 1), 1, near);
     this.#scene.environmentIntensity = MathUtils.lerp(0.6 * (away?.level ?? 1), 1, near);
-    this.#light.tint(away?.color ?? DAY, 1 - near);
+    this.#scene.light.tint(away?.color ?? DAY, 1 - near);
     // Behind the book, not under it: a hint that there is something back there to float before.
     this.#shadow.set(
       extent.pageWidth * (1 + openness),
@@ -164,7 +165,8 @@ export class AirStage implements ReadingStage {
   dispose(): void {
     this.#controls.dispose();
     this.#compositor.dispose();
-    this.#light.dispose();
+    this.#scene.remove(this.anchor, this.#shadow);
+    if (this.#ownsScene) this.#scene.dispose();
     this.#shadow.geometry.dispose();
     this.#shadow.material.dispose();
   }

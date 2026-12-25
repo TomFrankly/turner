@@ -1,0 +1,144 @@
+import { BookObject, PaperSheet, prepareMaterials } from '@turner/book';
+import { type Preparation, warmUp } from '@turner/scene/warm-up';
+import {
+  type Camera,
+  HalfFloatType,
+  type Object3D,
+  PerspectiveCamera,
+  type Scene,
+  Vector2,
+  type WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+import { Compositor } from './air/compositor.ts';
+import { AirScene } from './air/light.ts';
+import { ContactShadow } from './stage.ts';
+
+/** Milliseconds of simulation in one piece of work. */
+const PRACTICE = 4;
+
+/**
+ * What one book after another is read with on a renderer: the light in the air, and a blank book that nobody
+ * sees, for whose sake programs and textures stay on the graphics card. Drawing a book for the first time without
+ * them can take a second. A session works without a studio too, or with one that is not yet ready.
+ */
+export class ReadingStudio {
+  readonly #renderer: WebGLRenderer;
+  #air: AirScene | undefined;
+  #dummy: BookObject | undefined;
+  #shadow: ContactShadow | undefined;
+  #compositor: Compositor | undefined;
+  /** Stands for the targets that books are drawn to. */
+  readonly #trial = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
+
+  constructor(renderer: WebGLRenderer) {
+    this.#renderer = renderer;
+  }
+
+  get air(): AirScene {
+    return (this.#air ??= new AirScene(this.#renderer));
+  }
+
+  /** Everything for reading in the air. Its last piece spoils what is on the canvas. */
+  *prepare(): Preparation {
+    while (!PaperSheet.warmUp(PRACTICE)) yield;
+    yield* prepareMaterials();
+    // The engine makes code fast that has run a few times.
+    for (let i = 0; i < 4; i++) {
+      const book = blankBook();
+      yield;
+      turnPage(book);
+      book.dispose();
+      yield;
+    }
+    const { air } = this;
+    yield;
+    const camera = new PerspectiveCamera(30, 1, 1, 1000);
+    camera.position.set(0, 60, 40);
+    camera.lookAt(0, 0, 0);
+    yield* this.prepareIn(air, air, camera);
+
+    this.#compositor = new Compositor(this.#renderer, new Vector2(16, 16));
+    yield this.#compositor.compile();
+    this.#compositor.render(air, camera, { veil: 0.5, opacity: 0 });
+  }
+
+  /** Has the parts of a new book known to the renderer before it is drawn, which takes a while the first time. */
+  introduce(book: Object3D, camera: Camera, scene: Scene = this.air): void {
+    const renderer = this.#renderer;
+    const target = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.#trial);
+    renderer.compile(book, camera, scene);
+    renderer.setRenderTarget(target);
+  }
+
+  /** The same for a book that lies in some other scene, with the lights of that one. */
+  *prepareIn(scene: Scene, anchor: Object3D, camera: Camera): Preparation {
+    if (!this.#dummy) {
+      this.#dummy = blankBook();
+      turnPage(this.#dummy);
+      yield;
+    }
+    this.#shadow ??= new ContactShadow();
+    for (const part of [this.#dummy, this.#shadow]) {
+      anchor.add(part);
+      const work = warmUp(this.#renderer, part, scene, camera);
+      for (;;) {
+        const { value, done } = work.next();
+        if (done) break;
+        // It must not be seen by anyone who draws the scene in between.
+        part.removeFromParent();
+        yield value;
+        anchor.add(part);
+      }
+      part.removeFromParent();
+    }
+  }
+
+  dispose(): void {
+    this.#air?.dispose();
+    this.#dummy?.dispose();
+    this.#shadow?.geometry.dispose();
+    this.#shadow?.material.dispose();
+    this.#compositor?.dispose();
+    this.#trial.dispose();
+  }
+}
+
+/** Open, so that a page can be turned. */
+function blankBook(): BookObject {
+  const leafCount = 40;
+  const panel = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 4;
+    canvas.getContext('2d')!.fillRect(0, 0, 4, 4);
+    return canvas;
+  };
+  return new BookObject({
+    dimensions: {
+      pageWidth: 14,
+      pageHeight: 21,
+      leafCount,
+      leafThickness: 0.012,
+      boardThickness: 0.28,
+      boardSquare: 0.3,
+    },
+    rasterizer: { pageCount: 2 * leafCount, aspect: 1.5, rasterize: async () => panel() },
+    cover: {
+      front: panel(),
+      spine: panel(),
+      back: panel(),
+      clothColor: '#444444',
+      endpaperColor: '#cccccc',
+    },
+    initialPage: 20,
+    initiallyOpen: true,
+    textures: { draftWidth: 4, fineWidth: 4 },
+  });
+}
+
+/** With a page in the air there is one of everything. */
+function turnPage(book: BookObject): void {
+  book.next();
+  book.update(1 / 60);
+}

@@ -15,7 +15,6 @@ import {
   MeshBasicMaterial,
   OrthographicCamera,
   PlaneGeometry,
-  PMREMGenerator,
   Scene,
   ShaderMaterial,
   SpotLight,
@@ -26,6 +25,7 @@ import {
   WebGLRenderTarget,
   type WebGLRenderer,
 } from 'three';
+import { captureEnvironment } from '@turner/scene/warm-up';
 import { NOISE } from '@turner/scene';
 import type { Plan } from './setting.ts';
 
@@ -423,9 +423,12 @@ export function bakeReflections(renderer: WebGLRenderer): WebGLRenderTarget {
   const floor = new Mesh(new PlaneGeometry(9, 9), glow(0.3, 0.17, 0.085));
   floor.rotation.x = -Math.PI / 2;
   add(floor, 0, -2, 1.5, false);
-  const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.02, 0.1, 50, { size: 128 });
-  generator.dispose();
+  const target = captureEnvironment(renderer, scene, {
+    sigma: 0.02,
+    near: 0.1,
+    far: 50,
+    size: 128,
+  });
   for (const mesh of meshes) {
     mesh.geometry.dispose();
     (mesh.material as MeshBasicMaterial).dispose();

@@ -114,7 +114,9 @@ interface Tier {
  */
 export class Volumes extends Group {
   readonly material: MeshStandardMaterial;
-  /** Set when a shadow somewhere has changed. */
+  /** Something else needs the time: paint no more than one step in a frame. */
+  hurried = false;
+  /** Set when shadows anywhere may have changed. */
   shadowsChanged = true;
   /** Where books have moved, so that shadows have changed there alone. Whoever draws them empties it. */
   readonly disturbed = new Box3();
@@ -525,7 +527,7 @@ export class Volumes extends Group {
 
   private paint(renderer: WebGLRenderer): boolean {
     if (!this.busy) return false;
-    const budget = this.unpainted.size > 40 ? FIRST_PAINT_MS : PAINT_MS;
+    const budget = this.hurried ? 0 : this.unpainted.size > 40 ? FIRST_PAINT_MS : PAINT_MS;
     const start = performance.now();
     let painted = false;
     do {

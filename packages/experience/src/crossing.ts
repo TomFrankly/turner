@@ -228,6 +228,21 @@ export class Crossing {
     this.#kept = undefined;
   }
 
+  /** Has its program made; resolves when that is ready. */
+  async compile(): Promise<void> {
+    const target = this.#renderer.getRenderTarget();
+    this.#renderer.setRenderTarget(null);
+    const ready = this.#renderer.compileAsync(this.#quad, this.#camera);
+    this.#renderer.setRenderTarget(target);
+    await ready;
+  }
+
+  /** Gives back the memory for pictures until the next turn. */
+  rest(): void {
+    this.release();
+    for (const picture of Object.values(this.#pictures)) picture.dispose();
+  }
+
   /** @param turn from the eye's space to the world of both rooms */
   render(frame: CrossingFrame, turn: Matrix4): void {
     this.#fit();

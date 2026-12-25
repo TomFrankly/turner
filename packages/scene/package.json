@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./rig": "./src/rig.ts",
-    "./study": "./src/Study.ts"
+    "./study": "./src/Study.ts",
+    "./warm-up": "./src/warm-up.ts"
   },
   "dependencies": {
     "n8ao": "^2.1.2",

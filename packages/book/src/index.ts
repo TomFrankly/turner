@@ -11,8 +11,9 @@ export {
   type PagePlace,
 } from './book-interaction.ts';
 export type { BookPhase, BookState, CoverSide } from './book-model.ts';
-export type { JacketArt } from './binding.ts';
+export { discardJacket, type JacketArt, prepareJacket } from './binding.ts';
 export type { PageTexturesOptions } from './page-textures.ts';
+export { prepareMaterials } from './materials.ts';
 export { spreadOfPage, type Side } from './leaf-ledger.ts';
 /** Adjustable while the book runs; see its definition. */
-export { FEEL } from '@turner/paper';
+export { FEEL, PaperSheet } from '@turner/paper';

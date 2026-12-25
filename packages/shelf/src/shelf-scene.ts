@@ -530,6 +530,11 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     return changed || !still;
   }
 
+  /** Leaves as much time as possible to others who draw, by painting covers and spines more slowly. */
+  set hurried(hurried: boolean) {
+    this.volumes.hurried = hurried;
+  }
+
   dispose(): void {
     this.preference?.removeEventListener('change', this.onPreference);
     this.clearFurniture();
