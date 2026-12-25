@@ -742,12 +742,15 @@
 
 /* As in the side column of a page. */
 @container turner (max-width: 21rem) {
+  .controls {
+    padding-inline: 0.8rem;
+  }
   .controls .row {
-    column-gap: 0.6rem;
+    column-gap: 0.5rem;
     font-size: 0.86em;
   }
   .controls .toggles {
-    gap: 0.7rem;
+    gap: 0.5rem;
   }
 }
 @container turner (max-height: 30rem) {
