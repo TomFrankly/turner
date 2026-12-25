@@ -22,6 +22,8 @@ import { AirScene } from './light.ts';
 /** How far a closed book drifts up and down, cm, and how it turns as it does, radians. */
 const DRIFT = 0.32;
 const NOD = 0.011;
+/** Movements smaller than this, cm and radians, are a small part of a pixel. */
+const UNSEEN = 5e-5;
 
 /**
  * The air in front of the reader. The book has a small scene of its own, with its own light, and is laid
@@ -51,6 +53,10 @@ export class AirStage implements ReadingStage {
   #time = 0;
   #presence = 1;
   #opacity = 1;
+  /** The eye, seen from the book, in the picture on the canvas. */
+  readonly #drawn = new Matrix4();
+  readonly #eye = new Matrix4();
+  #drawnFov = 0;
 
   /** @param scene one that is there already; it is not disposed of */
   constructor(host: ReadingHost, scene?: AirScene) {
@@ -88,6 +94,13 @@ export class AirStage implements ReadingStage {
     return !this.#compositor.kept;
   }
 
+  get still(): boolean {
+    if (this.needsHost || this.#presence < 1 || this.camera.fov !== this.#drawnFov) return false;
+    const [now, then] = [this.#lookAt().elements, this.#drawn.elements];
+    // The last column is the place, in cm at arm's length; the others are directions.
+    return now.every((n, i) => Math.abs(n - then[i]!) < (i < 12 ? UNSEEN : UNSEEN * 50));
+  }
+
   fromWorld(out: Matrix4): Matrix4 {
     const { camera } = this.#host;
     camera.updateWorldMatrix(true, false);
@@ -115,6 +128,8 @@ export class AirStage implements ReadingStage {
     if (presence < 1) this.#compositor.release();
     const still = this.#stillness.matches;
     this.#rig.still = still;
+    // Nobody sees the head sway behind a book that lies open; without it an idle picture need not be drawn.
+    this.#rig.hushed = openness === 1;
     this.#rig.update(dt);
 
     // On the shelf the book is seen exactly as the host sees it, whose lens is wider; that one does not
@@ -146,10 +161,18 @@ export class AirStage implements ReadingStage {
   }
 
   render(): void {
+    this.#drawn.copy(this.#lookAt());
+    this.#drawnFov = this.camera.fov;
     this.#compositor.render(this.#scene, this.camera, {
       veil: MathUtils.smoothstep(this.#presence, 0, 0.9),
       opacity: this.#opacity,
     });
+  }
+
+  #lookAt(): Matrix4 {
+    this.anchor.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    return this.#eye.copy(this.anchor.matrixWorld).invert().multiply(this.camera.matrixWorld);
   }
 
   resize(): void {

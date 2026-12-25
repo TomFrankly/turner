@@ -81,6 +81,8 @@ export class CameraRig {
   still = false;
   /** Holds the head still while the hand is busy, so that what is held moves with the pointer alone. */
   intent = false;
+  /** Holds the breath, so that a picture in which nothing else moves comes to rest. */
+  hushed = false;
   book: BookExtent = { pageWidth: 14, pageHeight: 21, thickness: 3 };
 
   private readonly pose = {
@@ -213,7 +215,7 @@ export class CameraRig {
 
   update(dt: number): void {
     const { pose, offset, pointer, camera } = this;
-    this.ease.goal = this.intent ? 0 : 1;
+    this.ease.goal = this.intent || this.hushed ? 0 : 1;
     this.time += dt * this.ease.step(dt, HANDLING);
     if (this.intent) for (const spring of [pointer.x, pointer.y]) spring.goal = spring.value;
     for (const spring of Object.values(pose)) spring.step(dt, TRAVEL);

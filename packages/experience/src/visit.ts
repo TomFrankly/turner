@@ -1,46 +1,53 @@
-import type { CoverArt, ShelfBook } from '@turner/core';
+import type { ShelfBook } from '@turner/core';
 import {
-  bookDimensions,
   copyPose,
-  DISSOLVE,
+  type Layout,
   type LayoutService,
   newPose,
-  openText,
   type ReadingOptions,
-  ReadingSession,
+  type ReadingSession,
   type ReadingStudio,
   type ReadingText,
   type TypeChoices,
 } from '@turner/reading';
-import { Binding, discardJacket, prepareJacket } from '@turner/book';
+import type { Binding } from '@turner/book';
 import type { Study } from '@turner/scene/study';
 import type { Preparation } from '@turner/scene/warm-up';
 import { toReader, type TakenBook } from '@turner/shelf';
 import { Color, Quaternion, Vector3 } from 'three';
 import type { DeskRoom } from './desk-room.ts';
 import type { LibraryStage } from './library-stage.ts';
-import { Passage } from './passage.ts';
+import type { Passage } from './passage.ts';
 
 /** Finds the page to open at, once the printed numbers are known. */
 export type StartAt = NonNullable<ReadingOptions['startAt']>;
+
+/** What a book is read with, whichever it is. */
+export interface Equipment {
+  bench: typeof import('./bench.ts');
+  studio: ReadingStudio;
+  layouts: LayoutService;
+}
 
 export interface VisitOptions {
   stage: LibraryStage;
   /** Where to read, if not in the air before the shelves. */
   desk?: DeskRoom | undefined;
-  studio: ReadingStudio;
+  /** The book leaves the shelf without waiting for this. */
+  equipment: Promise<Equipment>;
   /** Whether the studio is ready. The book stays on its way, or in the hand, until it is. */
   rehearsed(): boolean;
   book: ShelfBook;
   text: ReadingText;
   type: TypeChoices;
-  layouts: LayoutService;
   /** Artwork for boards of another size, for type of another size. */
   coverFor: NonNullable<ReadingOptions['coverFor']>;
   /** The book slides along its shelf, or comes to rest there, so many seconds from now. */
   hear(kind: 'slide' | 'rest', after: number): void;
   /** The book is in the reader's hands from here on, though still on its way. */
   onSession(session: ReadingSession): void;
+  /** Something without which it cannot be shown was not to be had. */
+  onFailure(error: unknown): void;
   startAt?: StartAt;
   onLink?: ((href: string) => void) | undefined;
 }
@@ -81,7 +88,8 @@ export class Visit {
 
   readonly #options: VisitOptions;
   readonly #taken: TakenBook;
-  readonly #layout: ReturnType<typeof openText>;
+  #equipment: Equipment | undefined;
+  #layout: Layout | undefined;
   /** Where the shelf has the book, or would have it. */
   readonly #place = newPose();
   /** The same in the space of the room that the book is read in. */
@@ -113,8 +121,17 @@ export class Visit {
     this.#front =
       this.#out.x * bookcase.x + this.#out.z * bookcase.z + arrangement.spec.shelfDepth + CLEAR;
 
-    // Everything at once: the text is set while the book is on its way.
-    this.#layout = openText(options.layouts, options.text, options.type);
+    // Everything at once: the text is fetched and set while the book is on its way.
+    if (typeof options.text.book === 'function') options.text.book().catch(() => {});
+    options.equipment.then(
+      (equipment) => {
+        if (this.#leaving) return;
+        this.#equipment = equipment;
+        this.#layout = equipment.bench.openText(equipment.layouts, options.text, options.type);
+        this.#print();
+      },
+      (error: unknown) => this.#leaving || options.onFailure(error),
+    );
     this.#taken = stage.browser.take(book.id);
     options.hear('slide', 0.3);
     void this.#taken.settled.then(() => (this.#held = true));
@@ -123,12 +140,9 @@ export class Visit {
       (cover) => {
         if (this.#leaving) return;
         this.#cover = cover;
-        this.#printing = prepareJacket(stage.renderer, cover);
+        this.#print();
       },
-      (error: unknown) => {
-        console.error(error);
-        this.leave();
-      },
+      (error: unknown) => this.#leaving || options.onFailure(error),
     );
     this.#follow();
   }
@@ -163,12 +177,11 @@ export class Visit {
     const first = this.#bound?.introduced;
     if (first) this.#setOut(this.#bound!);
     else if (this.#bound) this.#introduce(this.#bound);
-    else if (!this.session && !this.#leaving && this.#cover && this.#isPrinted()) {
+    else if (!this.session && !this.#leaving && this.#isPrinted()) {
       const where = this.#whereNow();
       // The boards take as long as all the rest, so they have a frame of their own.
-      if (!this.#boards)
-        this.#boards = new Binding(bookDimensions(this.#options.text), this.#cover);
-      else if (where) this.#begin(this.#cover, where);
+      if (!this.#boards) this.#boards = this.#bindBoards();
+      else if (where) this.#begin(where);
     }
     const { session } = this;
     this.#passage?.look();
@@ -180,15 +193,23 @@ export class Visit {
     return presentable && !first;
   }
 
+  /** Whether there is nothing new to draw. */
+  get still(): boolean {
+    return this.session?.still === true;
+  }
+
+  /** Whether there is only the air of the room to look at besides an open book. */
+  get idleAtDesk(): boolean {
+    return this.#passage?.needsShelf === false && !this.#leaving && this.session!.idle;
+  }
+
   /** Draws the book and whatever is behind it. */
   draw(dt: number): void {
     const { stage } = this.#options;
     const { session } = this;
     if (session && this.#passage) this.#passage.draw(dt, session, this.#place);
-    else {
-      if (this.needsShelf) stage.render(dt, session !== undefined);
-      session?.render();
-    }
+    else if (this.needsShelf) stage.render(dt, session !== undefined);
+    session?.render();
     if (session) stage.invalidate();
   }
 
@@ -199,7 +220,7 @@ export class Visit {
     const { session } = this;
     if (!session) {
       this.#dropCover();
-      this.#layout.close();
+      this.#layout?.close();
       this.#giveBack();
       this.#finish();
       return;
@@ -220,12 +241,19 @@ export class Visit {
     if (this.session) this.#end();
     else {
       this.#dropCover();
-      this.#layout.close();
+      this.#layout?.close();
     }
+  }
+
+  #print(): void {
+    if (!this.#cover || !this.#equipment) return;
+    const { renderer } = this.#options.stage;
+    this.#printing = this.#equipment.bench.prepareJacket(renderer, this.#cover);
   }
 
   /** Goes on with sending the cover to the graphics card. True once that is done. */
   #isPrinted(): boolean {
+    if (!this.#cover || !this.#equipment) return false;
     const until = performance.now() + UPLOAD;
     while (this.#printing) {
       if (this.#printing.next().done) this.#printing = undefined;
@@ -234,13 +262,18 @@ export class Visit {
     return true;
   }
 
+  #bindBoards(): Binding {
+    const { bench } = this.#equipment!;
+    return new bench.Binding(bench.bookDimensions(this.#options.text), this.#cover!);
+  }
+
   #dropCover(): void {
     this.#bound?.session.dispose();
     this.#bound = undefined;
     this.#boards?.dispose();
     this.#boards = undefined;
     this.#printing?.return();
-    if (this.#cover) discardJacket(this.#cover);
+    if (this.#cover) this.#equipment?.bench.discardJacket(this.#cover);
   }
 
   /** Where to begin reading, if now is the time. */
@@ -257,7 +290,7 @@ export class Visit {
   }
 
   #stepInAir(session: ReadingSession): void {
-    const apart = session.distance > DISSOLVE;
+    const apart = session.distance > this.#equipment!.bench.DISSOLVE;
     const { shelf } = this.#options.stage;
     if (!this.#leaving) {
       if (apart && !this.#released) {
@@ -278,18 +311,19 @@ export class Visit {
   }
 
   /** Binds the book. Presenting it to the renderer and drawing it have a frame each to themselves. */
-  #begin(cover: CoverArt, where: 'desk' | 'air'): void {
-    const { stage, desk, studio, layouts, coverFor, text, type, startAt, onLink } = this.#options;
+  #begin(where: 'desk' | 'air'): void {
+    const { bench, studio, layouts } = this.#equipment!;
+    const { stage, desk, coverFor, text, type, startAt, onLink } = this.#options;
     const study = where === 'desk' ? desk!.study! : undefined;
-    const session = new ReadingSession({
+    const session = new bench.ReadingSession({
       text,
       type,
-      cover,
+      cover: this.#cover!,
       ...(this.#boards && { binding: this.#boards }),
       coverFor,
       layouts,
       studio,
-      layout: this.#layout,
+      layout: this.#layout!,
       stage: where,
       host: {
         renderer: stage.renderer,
@@ -307,7 +341,7 @@ export class Visit {
 
   #introduce(bound: Bound): void {
     const { session, study } = bound;
-    const { studio } = this.#options;
+    const { studio } = this.#equipment!;
     studio.introduce(session.book, session.stage.camera, study?.scene);
     bound.introduced = true;
   }
@@ -318,7 +352,12 @@ export class Visit {
     this.session = session;
     const passage =
       study &&
-      new Passage(stage, { study, crossing: desk!.crossing }, this.book.id, this.#taken.size);
+      new this.#equipment!.bench.Passage(
+        stage,
+        { study, crossing: desk!.crossing },
+        this.book.id,
+        this.#taken.size,
+      );
     this.#passage = passage;
     onSession(session);
     if (passage) {

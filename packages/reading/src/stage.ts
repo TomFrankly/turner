@@ -79,6 +79,8 @@ export interface ReadingStage {
   step(dt: number, cue: StageCue): void;
   /** Whether the host's own picture can be seen behind the book. */
   readonly needsHost: boolean;
+  /** Whether `render` would draw the same again, for a book that has not changed. Never true of a host's scene. */
+  readonly still: boolean;
   /** Draws on top of the host's picture whatever the host does not draw itself. */
   render(): void;
   resize(): void;
@@ -93,6 +95,7 @@ export class DeskStage implements ReadingStage {
   readonly solid = true;
   readonly cradle = 0;
   readonly needsHost = true;
+  readonly still = false;
   readonly #shadow = new ContactShadow();
   /** Shown only for a book that has been put down; one that was always there never cast it. */
   #landed = 0;

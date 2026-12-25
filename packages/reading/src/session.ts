@@ -282,6 +282,18 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.stage.needsHost;
   }
 
+  /** Whether the last picture is still right, so that neither it nor what is behind it need be drawn again. */
+  get still(): boolean {
+    return this.stage.still && !this.book.needsRender;
+  }
+
+  /** Whether the book lies open and at rest, with its pages drawn and nobody's hand on it. */
+  get idle(): boolean {
+    const { state, sharp } = this.book;
+    const { settled, phase } = state;
+    return phase === 'open' && settled && sharp && !this.active && !this.travelling && !this.#proof;
+  }
+
   /** Share of a flight that lies between the book and its place away: 0 there, 1 here. */
   get distance(): number {
     return this.#journey?.flight.distance ?? 1;
@@ -544,6 +556,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Draws over the host's picture, when the stage is one that does. */
   render(): void {
     this.stage.render();
+    this.book.needsRender = false;
   }
 
   dispose(): void {

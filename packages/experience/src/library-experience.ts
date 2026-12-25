@@ -3,10 +3,8 @@ import { composeCover } from '@turner/cover';
 import { arrange, type ArrangeOptions, bindingOf, estimatePageCount } from '@turner/library';
 import {
   type JacketSize,
-  LayoutService,
   memory,
   type ReadingSession,
-  ReadingStudio,
   type ReadingText,
   readTypeChoices,
 } from '@turner/reading';
@@ -26,13 +24,13 @@ import { DeskRoom } from './desk-room.ts';
 import { LibraryStage } from './library-stage.ts';
 import { chooseQuality } from './quality.ts';
 import { Pace } from './pace.ts';
-import { ReadingInterface } from './reading-interface.ts';
+import type { ReadingInterface } from './reading-interface.ts';
 import { BookNote } from './ui/book-note.ts';
 import { element } from './ui/dom.ts';
 import { Frontispiece } from './ui/frontispiece.ts';
 import { Hints } from './ui/hints.ts';
 import { ShelfInterface } from './ui/shelf-interface.ts';
-import { type StartAt, Visit } from './visit.ts';
+import { type Equipment, type StartAt, Visit } from './visit.ts';
 import { chooseWay, type Way, WAYS } from './way.ts';
 
 /** The type is usually set before the book has arrived. If not, the reader is told, ms. */
@@ -45,6 +43,10 @@ const SPARE = { resting: 4, waiting: 8 };
 const SHARE = { resting: 0.2, waiting: 0.4 };
 /** Shelves that never rest do not hold them up longer than this, ms. */
 const RESTLESS = 2500;
+/** After this long without a sign of the reader the study is drawn less often, s: for its dust and its candle. */
+const IDLE = 4;
+/** Time between its pictures then, s. */
+const NAP = 1 / 15;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
@@ -121,17 +123,21 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   readonly #pace = new Pace();
   #stage: LibraryStage | undefined;
   #desk: DeskRoom | undefined;
-  #studio: ReadingStudio | undefined;
+  #equipment: Equipment | undefined;
+  #equipping: Promise<Equipment> | undefined;
   /** The studio is ready, or there is no use in waiting for it. */
   #rehearsed = false;
   /** The last frame put a new picture on the canvas. */
   #drew = false;
+  /** Since the reader last did anything, or the book, s. */
+  #idle = 0;
+  /** Time that has yet to pass in the picture, s. */
+  #nap = 0;
   /** When there was last time for preparations. */
   #lastRest = 0;
   #way: Way;
   #leisure: ReturnType<typeof setTimeout> | undefined;
   #shelves: ShelfInterface | undefined;
-  #layouts: LayoutService | undefined;
   #reading: ReadingInterface | undefined;
   #visit: Visit | undefined;
   /** To be taken when the book in hand has gone back. */
@@ -206,6 +212,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   setMood(mood: Mood): void {
     this.#mood = mood;
+    this.#idle = 0;
     // The light changes gradually only where the reader is; the other room stands still meanwhile.
     this.#stage?.shelf.setMood(mood, { immediate: this.#visit?.needsShelf === false });
     this.#desk?.setMood(mood, { immediate: !this.#visit?.atDesk });
@@ -244,6 +251,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   step(dt: number): void {
     const stage = this.#stage;
     if (!stage) return;
+    this.#idle = this.#visit?.idleAtDesk ? this.#idle + dt : 0;
+    this.#nap += dt;
+    const napping = this.#idle > IDLE;
+    if (napping && this.#nap < NAP) return;
+    dt = this.#nap;
+    this.#nap = 0;
     this.#hearShelves(dt);
     const visit = this.#visit;
     // The renderer shares its materials for shadows between scenes, and has now to find its way back to these.
@@ -259,8 +272,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (atShelf) stage.step(dt);
     if (visit && !visit.step(dt)) return;
     if (visit) {
-      visit.draw(dt);
-      this.#drew = true;
+      if (!visit.still) {
+        visit.draw(dt);
+        // How long the next frame is in coming would say nothing about the cost of this one.
+        this.#drew = !napping;
+      }
     } else this.#drew = stage.render(dt);
     this.#reading?.frame();
     this.#placeCaption(stage);
@@ -275,14 +291,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#reading?.dispose();
     this.#visit?.dispose();
     this.#visit = undefined;
-    this.#layouts?.dispose();
     this.#sounds.suspend();
     this.#shelves?.dispose();
     for (const work of Object.values(this.#preparations)) work.dispose();
     this.#desk?.dispose();
     this.#desk = undefined;
-    this.#studio?.dispose();
-    this.#studio = undefined;
+    this.#equipment?.layouts.dispose();
+    this.#equipment?.studio.dispose();
+    this.#equipment = undefined;
     this.#stage?.dispose();
     this.#stage = undefined;
     for (const part of [this.#canvas, this.#frontispiece, this.#hints, this.#note])
@@ -390,6 +406,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         ...options,
       });
 
+    for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const)
+      this.#host.addEventListener(sign, () => (this.#idle = 0), {
+        capture: true,
+        passive: true,
+        ...options,
+      });
+
     // A click that took the book is not also a click beside it.
     let press: { visit: Visit | undefined; x: number; y: number } | undefined;
     canvas.addEventListener(
@@ -479,21 +502,26 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#canvas.focus({ preventScroll: true });
     if (!this.#isInView(stage, book)) stage.browser.show(book.id);
     const { openLink } = this.#options;
-    const studio = this.#prepareReading(stage);
+    this.#prepareReading(stage);
     const visit = new Visit({
       stage,
-      studio,
+      equipment: this.#equip(stage),
       rehearsed: () => this.#rehearsed,
       desk: this.#way === 'full' ? this.#desk : undefined,
       book,
       text: this.#textOf(book),
       type: this.#type,
-      layouts: this.#layouts!,
       coverFor: (size) => this.#coverFor(book, size),
       ...(startAt && { startAt }),
       onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
       hear: (kind, after) => this.#cues.push({ kind, after }),
       onSession: (session) => this.#receive(visit, session),
+      onFailure: (error) => {
+        console.error(error);
+        if (this.#visit !== visit) return;
+        this.putBack();
+        this.#hints.offer('failure', 'The book could not be opened. Try it once more.', 0, 8000);
+      },
     });
     this.#visit = visit;
     stage.browser.enabled = false;
@@ -522,7 +550,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       this.#explain(visit, 'Only the covers of this book are here.');
       return;
     }
-    this.#reading = new ReadingInterface({
+    this.#reading = new this.#equipment!.bench.ReadingInterface({
       session,
       root: this.#host,
       canvas: this.#canvas,
@@ -602,6 +630,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   /** After the shelves have been given another size or resolution. */
   #resized(): void {
+    this.#idle = 0;
     this.#desk?.study?.resize();
     this.session?.resize();
   }
@@ -627,34 +656,48 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   /** Has everything made ready that the first book would otherwise have to wait for, and the desk if it is wanted. */
-  #prepareReading(stage: LibraryStage): ReadingStudio {
-    let studio = this.#studio;
-    if (!studio) {
-      studio = this.#studio = new ReadingStudio(stage.renderer);
-      this.#layouts = new LayoutService();
-      this.#sounds.prepare();
-      this.#lastRest = performance.now();
-      const failed = (error: unknown) => console.warn(error);
-      this.#preparations.book.add(stage.prepareShadows()).catch(failed);
-      this.#preparations.book
-        .add(studio.prepare())
-        .catch(failed)
-        .finally(() => (this.#rehearsed = true));
-      this.#preparations.pages.add(studio.practise()).catch(failed);
-    }
-    if (this.#way === 'full' && !this.#desk) {
-      const desk = (this.#desk = new DeskRoom({
-        canvas: this.#canvas,
-        renderer: stage.renderer,
-        quality: this.#options.quality ?? chooseQuality(),
-        mood: this.#mood,
-      }));
-      this.#preparations.desk.add(desk.prepare(studio)).catch((error: unknown) => {
+  #prepareReading(stage: LibraryStage): void {
+    // Whoever needs it hears of a failure, and it is tried again with the next book.
+    this.#equip(stage).catch(() => {});
+    if (this.#way !== 'full' || this.#desk) return;
+    const desk = (this.#desk = new DeskRoom({
+      canvas: this.#canvas,
+      renderer: stage.renderer,
+      quality: this.#options.quality ?? chooseQuality(),
+      mood: this.#mood,
+    }));
+    this.#equip(stage)
+      .then(({ studio }) => this.#preparations.desk.add(desk.prepare(studio)))
+      .catch((error: unknown) => {
         console.warn(error);
         desk.failed = true;
+        // Without what books are read with there was no use for it yet.
+        if (!this.#equipment && this.#desk === desk) this.#desk = undefined;
       });
-    }
-    return studio;
+  }
+
+  #equip(stage: LibraryStage): Promise<Equipment> {
+    return (this.#equipping ??= this.#fetchEquipment(stage).catch((error: unknown) => {
+      this.#equipping = undefined;
+      throw error;
+    }));
+  }
+
+  async #fetchEquipment(stage: LibraryStage): Promise<Equipment> {
+    const bench = await import('./bench.ts');
+    this.#abort.signal.throwIfAborted();
+    const studio = new bench.ReadingStudio(stage.renderer);
+    this.#equipment = { bench, studio, layouts: new bench.LayoutService() };
+    this.#sounds.prepare();
+    this.#lastRest = performance.now();
+    const failed = (error: unknown) => console.warn(error);
+    this.#preparations.book.add(stage.prepareShadows()).catch(failed);
+    this.#preparations.book
+      .add(studio.prepare())
+      .catch(failed)
+      .finally(() => (this.#rehearsed = true));
+    this.#preparations.pages.add(studio.practise()).catch(failed);
+    return this.#equipment;
   }
 
   /** Goes on with preparations if there is time. True if the picture on the canvas has suffered. */
