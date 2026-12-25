@@ -140,5 +140,7 @@ export class LibraryStage {
     this.shelf.dispose();
     this.#pipeline.dispose();
     this.renderer.dispose();
+    // Browsers allow only so many, and are slow to notice that one has been given up.
+    this.renderer.forceContextLoss();
   }
 }

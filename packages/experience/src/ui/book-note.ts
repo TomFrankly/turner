@@ -1,16 +1,21 @@
 import { button } from './controls.ts';
 import { element } from './dom.ts';
 
-/** What there is to say about the book in hand, and the way back to the shelf. */
+/** What there is to say about the book in hand, and the ways from it: to the shelf, and to its page elsewhere. */
 export class BookNote {
   readonly element = element('div', { class: 'in-hand' });
   readonly #back = button('To the shelf', 'Put the book back (Esc)');
   readonly #note = element('p', { class: 'note', role: 'status' });
 
-  constructor(back: () => void) {
+  constructor(back: () => void, page?: { label: string; open(): void }) {
     this.#back.className = 'back';
     this.#back.addEventListener('click', back);
     this.element.append(this.#back, this.#note);
+    if (page) {
+      const open = element('button', { type: 'button', class: 'page' }, page.label);
+      open.addEventListener('click', page.open);
+      this.#back.after(open);
+    }
     this.element.inert = true;
   }
 

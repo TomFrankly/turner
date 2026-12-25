@@ -2,6 +2,7 @@ import type { ShelfBook } from '@turner/core';
 import type { SoundMode } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import { SHELF_OPTIONS, shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
+import { type Surroundings, SURROUNDINGS } from '../surroundings.ts';
 import { type Way, WAYS } from '../way.ts';
 import { Catalogue } from './catalogue.ts';
 import { button, SOUND_NAMES } from './controls.ts';
@@ -18,6 +19,8 @@ export interface ShelfHandlers {
   arrange(option: ShelfOption, by: 1 | -1): void;
   /** Reads at the desk rather than by the shelves, or the reverse. Left out where there is no choice. */
   way?: (() => void) | undefined;
+  /** Shows the room around the bookcases, or only them. Left out where there is no choice. */
+  setting?: (() => void) | undefined;
   light(): void;
   sound(): void;
 }
@@ -30,6 +33,7 @@ export class ShelfInterface {
   readonly #panel = new Panel('arrange', 'Shelves');
   readonly #rows: ScaleRow[];
   readonly #way: ScaleRow | undefined;
+  readonly #setting: ScaleRow | undefined;
   readonly #arrange = button('Shelves', 'How the books stand');
   readonly #light = button('Light', 'Time of day');
   readonly #sound = button('Sound', 'Sound');
@@ -48,6 +52,10 @@ export class ShelfInterface {
     if (handlers.way) {
       this.#way = new ScaleRow(WAYS, handlers.way);
       this.#panel.element.append(this.#way.element);
+    }
+    if (handlers.setting) {
+      this.#setting = new ScaleRow(SURROUNDINGS, handlers.setting);
+      this.#panel.element.append(this.#setting.element);
     }
     this.#arrange.setAttribute('aria-controls', 'arrange');
     this.#arrange.addEventListener('click', () => this.showPanel(!this.#panel.open));
@@ -90,6 +98,10 @@ export class ShelfInterface {
 
   setWay(way: Way): void {
     this.#way?.show(WAYS.steps.findIndex(({ value }) => value === way));
+  }
+
+  setSurroundings(setting: Surroundings): void {
+    this.#setting?.show(SURROUNDINGS.steps.findIndex(({ value }) => value === setting));
   }
 
   setMood(mood: Mood): void {

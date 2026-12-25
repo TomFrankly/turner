@@ -3,6 +3,7 @@ import { composeCover } from '@turner/cover';
 import { arrange, type ArrangeOptions, bindingOf, estimatePageCount } from '@turner/library';
 import {
   type JacketSize,
+  type LayoutService,
   memory,
   type ReadingSession,
   type ReadingText,
@@ -11,7 +12,7 @@ import {
 import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
 import type { Mood, Quality } from '@turner/scene';
 import { Preparations } from '@turner/scene/warm-up';
-import type { ArtworkSource, ShelfSceneOptions } from '@turner/shelf';
+import type { ArtworkSource } from '@turner/shelf';
 import { EventDispatcher, Vector3 } from 'three';
 import {
   changeShelf,
@@ -29,6 +30,7 @@ import { BookNote } from './ui/book-note.ts';
 import { element } from './ui/dom.ts';
 import { Frontispiece } from './ui/frontispiece.ts';
 import { Hints } from './ui/hints.ts';
+import { type Surroundings, SURROUNDINGS } from './surroundings.ts';
 import { ShelfInterface } from './ui/shelf-interface.ts';
 import { type Equipment, type StartAt, Visit } from './visit.ts';
 import { chooseWay, type Way, WAYS } from './way.ts';
@@ -52,6 +54,14 @@ const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
 
+const newCanvas = () => element('canvas', { 'aria-label': 'Bookshelves', role: 'img' });
+/** In the order of need: for any book, for the first page turned, for the desk. */
+const newPreparations = () => ({
+  book: new Preparations(),
+  pages: new Preparations(),
+  desk: new Preparations(),
+});
+
 export interface LibraryExperienceOptions {
   books: readonly ShelfBook[];
   /** Fetches the words of a book, or finds the URL of their JSON. Rejects with a message for the reader. */
@@ -69,12 +79,16 @@ export interface LibraryExperienceOptions {
   coverUrl?(bookId: string, failed: string): Promise<string | undefined>;
   /** The same for the picture that is a book's icon. */
   iconUrl?(bookId: string, failed: string): Promise<string | undefined>;
-  /** Shows the page that a book has elsewhere. By default its `url` is an ordinary link. */
+  /** Shows the page that a book has elsewhere: offered while it is in the hand. */
   openPage?(book: ShelfBook): void;
+  /** What to call that. Default "Open its page". */
+  pageLabel?: string;
   /** Follows a link in a text. By default it opens in another tab. */
   openLink?(href: string): void;
-  /** `room` is a panelled library; `plain` a bookcase against a bare wall, with little to download. */
-  setting?: ShelfSceneOptions['setting'];
+  /** `room`, the default, is a panelled library; `plain` a bookcase against a bare wall, with less to download. */
+  setting?: Surroundings;
+  /** Offers the reader the other setting too. Off by default. */
+  chooseSetting?: boolean;
   /**
    * How a book is read. `full`: it is carried to a desk in a study. `light`: it opens in the air before the
    * shelves. `auto` decides by the device. With this option given the reader can choose the other way.
@@ -86,6 +100,11 @@ export interface LibraryExperienceOptions {
   arrangement?: ArrangeOptions;
   mood?: Mood;
   quality?: Quality;
+  /**
+   * What the choices about these shelves are remembered under: their order, light and setting, and the way of reading.
+   * By default all libraries at one origin share them. Places in books, type and sound go with the reader everywhere.
+   */
+  memoryPrefix?: string;
   /** Whose keys are listened to while reading. By default those pressed inside `host`. */
   keys?: EventTarget;
   /** Written on the page seen while the shelves are being filled. */
@@ -108,22 +127,18 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   readonly #host: HTMLElement;
   readonly #options: LibraryExperienceOptions;
-  readonly #canvas = element('canvas', { 'aria-label': 'Bookshelves', role: 'img' });
+  #canvas = newCanvas();
   readonly #frontispiece: Frontispiece;
   readonly #hints = new Hints('turner:learned');
-  readonly #note = new BookNote(() => this.putBack());
+  readonly #note: BookNote;
   readonly #abort = new AbortController();
   readonly #sounds: Sounds;
-  /** In the order of need: for any book, for the first page turned, for the desk. */
-  readonly #preparations = {
-    book: new Preparations(),
-    pages: new Preparations(),
-    desk: new Preparations(),
-  };
+  #preparations = newPreparations();
   readonly #pace = new Pace();
   #stage: LibraryStage | undefined;
   #desk: DeskRoom | undefined;
   #equipment: Equipment | undefined;
+  #layouts: LayoutService | undefined;
   #equipping: Promise<Equipment> | undefined;
   /** The studio is ready, or there is no use in waiting for it. */
   #rehearsed = false;
@@ -136,6 +151,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   /** When there was last time for preparations. */
   #lastRest = 0;
   #way: Way;
+  #setting: Surroundings;
+  /** Ends with the present canvas. */
+  #scene = new AbortController();
+  /** The shelves are being built again in other surroundings. */
+  #moving = false;
   #leisure: ReturnType<typeof setTimeout> | undefined;
   #shelves: ShelfInterface | undefined;
   #reading: ReadingInterface | undefined;
@@ -163,10 +183,16 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#options = options;
     this.#books = options.books;
     const { sort = 'author', group = 'none', display = 'spine' } = options.arrangement ?? {};
-    this.#choices = readShelfChoices(memory.recall('shelves'), { sort, group, display });
-    this.#mood = options.mood ?? (memory.recall('mood') === 'evening' ? 'evening' : 'afternoon');
+    this.#choices = readShelfChoices(this.#recall('shelves'), { sort, group, display });
+    this.#mood = options.mood ?? (this.#recall('mood') === 'evening' ? 'evening' : 'afternoon');
     this.#way = this.#recallWay();
+    this.#setting = this.#recallSetting();
     this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
+    const { openPage, pageLabel: label = 'Open its page' } = options;
+    this.#note = new BookNote(
+      () => this.putBack(),
+      openPage && { label, open: () => this.book && openPage(this.book) },
+    );
     this.#frontispiece = new Frontispiece(options.title, options.title && '');
     host.classList.add('turner');
     host.append(this.#canvas, this.#frontispiece.element);
@@ -285,6 +311,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   dispose(): void {
     this.#pause();
     this.#abort.abort();
+    this.#scene.abort();
     clearTimeout(this.#waiting);
     clearTimeout(this.#leisure);
     this.#hints.withdraw();
@@ -293,12 +320,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#visit = undefined;
     this.#sounds.suspend();
     this.#shelves?.dispose();
-    for (const work of Object.values(this.#preparations)) work.dispose();
-    this.#desk?.dispose();
-    this.#desk = undefined;
-    this.#equipment?.layouts.dispose();
-    this.#equipment?.studio.dispose();
-    this.#equipment = undefined;
+    this.#putAway();
+    this.#layouts?.dispose();
     this.#stage?.dispose();
     this.#stage = undefined;
     for (const part of [this.#canvas, this.#frontispiece, this.#hints, this.#note])
@@ -317,34 +340,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         );
       }
       frontispiece.progress(0.2);
-      const options = this.#options;
-      const { setting, artwork, quality = chooseQuality() } = options;
-      const stage = new LibraryStage({
-        canvas: this.#canvas,
-        books: this.#books,
-        arrangement: this.#arrangement(),
-        mood: this.#mood,
-        quality,
-        ...(setting && { setting }),
-        ...(artwork && { artwork }),
-        ...(options.coverUrl && {
-          renewCover: (id, failed) => options.coverUrl!(id, failed),
-        }),
-        ...(options.iconUrl && { renewIcon: (id, failed) => options.iconUrl!(id, failed) }),
-        onSelect: (id) => this.open(id),
-      });
-      this.#stage = stage;
-      this.#furnish(stage);
-      this.#listen(stage);
+      const stage = this.#build();
+      this.#furnish();
+      this.#listen();
+      this.#attend(stage);
       this.#resume();
       frontispiece.progress(0.6);
-      await stage.shelf.ready;
-      if (this.#abort.signal.aborted) return;
-      // While nobody sees it: the programs for these are made on the spot.
-      stage.redrawShadows();
-      stage.render(0);
+      if (!(await this.#show(stage))) return;
       frontispiece.dismiss();
-      this.#leisure = setTimeout(() => this.#prepareReading(stage), LEISURE);
       const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
       if (this.#books.length) this.#hints.offer('take', `${press} a book to take it down`, 1800);
     } catch (error) {
@@ -357,8 +360,77 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     }
   }
 
-  #furnish(stage: LibraryStage): void {
+  #build(): LibraryStage {
+    const options = this.#options;
+    const { artwork, quality = chooseQuality() } = options;
+    return (this.#stage = new LibraryStage({
+      canvas: this.#canvas,
+      books: this.#books,
+      arrangement: this.#arrangement(),
+      mood: this.#mood,
+      quality,
+      setting: this.#setting,
+      ...(artwork && { artwork }),
+      ...(options.coverUrl && {
+        renewCover: (id, failed) => options.coverUrl!(id, failed),
+      }),
+      ...(options.iconUrl && { renewIcon: (id, failed) => options.iconUrl!(id, failed) }),
+      onSelect: (id) => this.open(id),
+    }));
+  }
+
+  /** Has the first picture drawn, and begins what can wait until then. False if there is no more need. */
+  async #show(stage: LibraryStage): Promise<boolean> {
+    await stage.shelf.ready;
+    if (stage !== this.#stage) return false;
+    // While nobody sees it: the programs for these are made on the spot.
+    stage.redrawShadows();
+    stage.render(0);
+    this.#leisure = setTimeout(() => this.#prepareReading(stage), LEISURE);
+    return true;
+  }
+
+  /** Builds the shelves in other surroundings. The last picture of the old ones stays up until they can be seen. */
+  async #move(): Promise<void> {
+    const old = { stage: this.#stage!, canvas: this.#canvas };
+    this.#moving = true;
+    clearTimeout(this.#leisure);
+    this.#scene.abort();
+    this.#scene = new AbortController();
+    this.#putAway();
+    this.#shelves!.setCaption(null);
+    this.#anchor = undefined;
+    this.#canvas = newCanvas();
+    old.canvas.before(this.#canvas);
+    try {
+      const stage = this.#build();
+      this.#attend(stage);
+      await this.#show(stage);
+    } catch (error) {
+      console.error(error);
+      this.#frontispiece.explain('The library could not be opened', messageOf(error));
+    } finally {
+      old.stage.dispose();
+      old.canvas.remove();
+      this.#moving = false;
+    }
+  }
+
+  /** Disposes of all that depends on the present renderer, but for the shelves. */
+  #putAway(): void {
+    for (const work of Object.values(this.#preparations)) work.dispose();
+    this.#preparations = newPreparations();
+    this.#desk?.dispose();
+    this.#desk = undefined;
+    this.#equipment?.studio.dispose();
+    this.#equipment = undefined;
+    this.#equipping = undefined;
+    this.#rehearsed = false;
+  }
+
+  #furnish(): void {
     const consider = (book: ShelfBook | null) => {
+      const stage = this.#stage!;
       if (this.#visit) return;
       if (book) stage.browser.show(book.id);
       stage.shelf.hover(book?.id ?? null);
@@ -370,6 +442,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       choose: (book) => this.open(book.id),
       arrange: (option, by) => this.#arrange(option, by),
       way: this.#options.way && (() => this.#changeWay()),
+      setting: this.#options.chooseSetting ? () => this.#changeSetting() : undefined,
       light: () => this.#changeLight(),
       sound: () => {
         this.#sounds.mode = nextSoundMode(this.#sounds.mode);
@@ -381,25 +454,15 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     shelves.setChoices(this.#choices);
     shelves.setMood(this.#mood);
     shelves.setWay(this.#way);
+    shelves.setSurroundings(this.#setting);
     shelves.setSound(this.#sounds.mode);
-    shelves.setBooks(this.#standing(stage));
+    shelves.setBooks(this.#standing(this.#stage!));
     this.#host.append(this.#hints.element, this.#note.element);
-    stage.shelf.addEventListener('hover', ({ book, anchor }) => {
-      shelves.setCaption(book);
-      this.#anchor = book ? anchor.clone() : undefined;
-    });
   }
 
-  #listen(stage: LibraryStage): void {
+  /** To the page. */
+  #listen(): void {
     const options = { signal: this.#abort.signal };
-    const canvas = this.#canvas;
-    const observer = new ResizeObserver(() => {
-      stage.resize();
-      this.#resized();
-    });
-    observer.observe(canvas);
-    options.signal.addEventListener('abort', () => observer.disconnect());
-
     for (const gesture of ['pointerup', 'keydown'] as const)
       this.#host.addEventListener(gesture, () => this.#sounds.unlock(), {
         capture: true,
@@ -412,6 +475,42 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         passive: true,
         ...options,
       });
+
+    (this.#options.keys ?? this.#host).addEventListener(
+      'keydown',
+      (event) => this.#onKey(event as KeyboardEvent),
+      options,
+    );
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this.#pause();
+          this.#sounds.suspend();
+        } else {
+          this.#resume();
+          if (navigator.userActivation?.hasBeenActive) this.#sounds.unlock();
+        }
+      },
+      options,
+    );
+  }
+
+  /** To the canvas and the shelves on it. */
+  #attend(stage: LibraryStage): void {
+    const options = { signal: this.#scene.signal };
+    const canvas = this.#canvas;
+    stage.shelf.addEventListener('hover', ({ book, anchor }) => {
+      if (stage !== this.#stage) return;
+      this.#shelves!.setCaption(book);
+      this.#anchor = book ? anchor.clone() : undefined;
+    });
+    const observer = new ResizeObserver(() => {
+      stage.resize();
+      this.#resized();
+    });
+    observer.observe(canvas);
+    options.signal.addEventListener('abort', () => observer.disconnect());
 
     // A click that took the book is not also a click beside it.
     let press: { visit: Visit | undefined; x: number; y: number } | undefined;
@@ -429,24 +528,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         const visit = this.#visit;
         if (!visit || visit.leaving || press?.visit !== visit) return;
         if (Math.hypot(x - press.x, y - press.y) < DRAG) this.#clicked(visit, x, y);
-      },
-      options,
-    );
-    (this.#options.keys ?? this.#host).addEventListener(
-      'keydown',
-      (event) => this.#onKey(event as KeyboardEvent),
-      options,
-    );
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.hidden) {
-          this.#pause();
-          this.#sounds.suspend();
-        } else {
-          this.#resume();
-          if (navigator.userActivation?.hasBeenActive) this.#sounds.unlock();
-        }
       },
       options,
     );
@@ -583,12 +664,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #explain(visit: Visit, reason: string): void {
     clearTimeout(this.#waiting);
     const { book } = visit;
-    const { openPage } = this.#options;
     let link: HTMLElement | undefined;
-    if (openPage !== undefined) {
-      link = element('button', { type: 'button' }, 'Open its page');
-      link.addEventListener('click', () => openPage(book));
-    } else if (book.url && /^https?:/i.test(book.url)) {
+    // With `openPage` there is a button for that already.
+    if (!this.#options.openPage && book.url && /^https?:/i.test(book.url)) {
       const { host } = new URL(book.url);
       const name = host.replace(/^www\./, '');
       link = element('a', { href: book.url, target: '_blank', rel: 'noopener' }, `See ${name}`);
@@ -637,20 +715,48 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   #changeLight(): void {
     this.setMood(this.#mood === 'afternoon' ? 'evening' : 'afternoon');
-    memory.keep('mood', this.#mood);
+    this.#keep('mood', this.#mood);
   }
 
   #changeWay(): void {
     this.#way = this.#way === 'full' ? 'light' : 'full';
-    memory.keep('way', this.#way);
+    this.#keep('way', this.#way);
     this.#shelves!.setWay(this.#way);
     this.#prepareReading(this.#stage!);
+  }
+
+  #changeSetting(): void {
+    if (this.#moving || this.#visit) return;
+    this.#setting = this.#setting === 'room' ? 'plain' : 'room';
+    this.#keep('setting', this.#setting);
+    this.#shelves!.setSurroundings(this.#setting);
+    void this.#move();
+  }
+
+  #recallSetting(): Surroundings {
+    const { setting = 'room', chooseSetting } = this.#options;
+    const recalled = chooseSetting && this.#recall('setting');
+    return SURROUNDINGS.steps.find(({ value }) => value === recalled)?.value ?? setting;
+  }
+
+  /** What the reader has chosen for these shelves. */
+  #recall(name: string): unknown {
+    return memory.recall(this.#nameOf(name));
+  }
+
+  #keep(name: string, value: unknown): void {
+    memory.keep(this.#nameOf(name), value);
+  }
+
+  #nameOf(name: string): string {
+    const { memoryPrefix } = this.#options;
+    return memoryPrefix ? `${memoryPrefix}:${name}` : name;
   }
 
   #recallWay(): Way {
     const { way } = this.#options;
     if (!way) return 'light';
-    const recalled = memory.recall('way');
+    const recalled = this.#recall('way');
     const chosen = WAYS.steps.find(({ value }) => value === recalled)?.value;
     return chosen ?? (way === 'auto' ? chooseWay(this.#host) : way);
   }
@@ -677,17 +783,21 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #equip(stage: LibraryStage): Promise<Equipment> {
-    return (this.#equipping ??= this.#fetchEquipment(stage).catch((error: unknown) => {
-      this.#equipping = undefined;
-      throw error;
-    }));
+    if (this.#equipping) return this.#equipping;
+    const equipping = this.#fetchEquipment(stage);
+    this.#equipping = equipping;
+    equipping.catch(() => {
+      if (this.#equipping === equipping) this.#equipping = undefined;
+    });
+    return equipping;
   }
 
   async #fetchEquipment(stage: LibraryStage): Promise<Equipment> {
     const bench = await import('./bench.ts');
-    this.#abort.signal.throwIfAborted();
+    if (stage !== this.#stage) throw new Error('These shelves are no longer there');
     const studio = new bench.ReadingStudio(stage.renderer);
-    this.#equipment = { bench, studio, layouts: new bench.LayoutService() };
+    this.#layouts ??= new bench.LayoutService();
+    this.#equipment = { bench, studio, layouts: this.#layouts };
     this.#sounds.prepare();
     this.#lastRest = performance.now();
     const failed = (error: unknown) => console.warn(error);
@@ -769,7 +879,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   #arrange(option: ShelfOption, by: 1 | -1): void {
     this.#choices = changeShelf(this.#choices, option, by);
-    memory.keep('shelves', this.#choices);
+    this.#keep('shelves', this.#choices);
     this.#shelves!.setChoices(this.#choices);
     this.#rearrange();
   }

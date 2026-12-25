@@ -655,10 +655,9 @@
 .in-hand[data-shown] {
   opacity: 1;
 }
-.in-hand .back {
+.in-hand :is(.back, .page) {
   position: absolute;
   top: calc(0.7rem + env(safe-area-inset-top));
-  left: max(0.8rem, env(safe-area-inset-left));
   padding: 0.4rem 0.9rem;
   font-style: italic;
   color: rgb(241 228 204 / 85%);
@@ -667,16 +666,21 @@
   border-radius: 2rem;
   transition: color 200ms;
 }
+.in-hand .back {
+  left: max(0.8rem, env(safe-area-inset-left));
+}
+.in-hand .page {
+  right: max(0.8rem, env(safe-area-inset-right));
+}
 .in-hand .back::before {
   content: '←';
   margin-right: 0.5em;
   font-style: normal;
 }
-.in-hand .back:hover,
-.in-hand .back:focus-visible {
+.in-hand :is(.back, .page):is(:hover, :focus-visible) {
   color: var(--paper);
 }
-.in-hand[data-shown] :is(.back, .note[data-shown] > *) {
+.in-hand[data-shown] :is(.back, .page, .note[data-shown] > *) {
   pointer-events: auto;
 }
 .note {
