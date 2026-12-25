@@ -29,13 +29,6 @@ const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
 const TAUTNESS = 2.2;
-/**
- * A page taken at mid-height bends along a line parallel to the spine, and is then too stiff to be pressed
- * down over the spine. The hand carries it across in an arch at least this high, in lengths of the paper
- * between spine and hand: ARCH[0]·s + ARCH[1]·s², with s = 1 − x². The first term is about what a pointer
- * asks for.
- */
-const ARCH = [0.52, 0.35] as const;
 /** A page falling this near its stack, rad, still keeps this speed, rad/s, so that it does arrive. */
 const ARRIVAL = 0.12;
 /** The air caught under a landing page brakes it within this time, s. */
@@ -261,7 +254,7 @@ export class PaperSheet {
     turn.toAngle = Math.PI * (side === 'left' ? until : 1 - until);
     this.pace = options.pace ?? 1;
     turn.fromRadius = Math.hypot(rx, ry);
-    turn.z = solver.handZ;
+    turn.z = solver.handZ - solver.handShift;
     this.heading = side;
     this.committed = true;
   }
@@ -485,9 +478,6 @@ export class PaperSheet {
     const floor = solver.ground(x, z) + solver.contactOffset;
     const raised = floor + 2 * TIGHTEST_CURL * loop * (2 - loop);
     if (!(y > raised)) y = raised;
-    const s = Math.max(1 - ((x - solver.spineX) / reach) ** 2, 0);
-    const middling = Math.min(1.5 * (1 - Math.abs(2 * this.holdV - 1)), 1);
-    y = Math.max(y, solver.spineY + middling * reach * s * (ARCH[0] + ARCH[1] * s));
 
     // The bound edge is a whole line of anchors. A hold that slides by ζ along the spine is limited by
     // its far end, at distance `far` from the anchor: ρ² + ζ² + 2·ζ·far ≤ reach², with ρ the distance
@@ -505,7 +495,7 @@ export class PaperSheet {
     const kept = slide > 0 ? shrink : Math.min(reach / radius, 1);
     goal[0] = solver.spineX + dx * kept;
     goal[1] = solver.spineY + dy * kept;
-    goal[2] = anchorZ + Math.sign(dz) * Math.max(slide, 0);
+    goal[2] = anchorZ + Math.sign(dz) * Math.max(slide, 0) + solver.handShift;
   }
 
   private moveHand(): void {

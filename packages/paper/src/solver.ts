@@ -22,7 +22,11 @@ const SPACING_PER_TICK = 6.3;
 /** cm/s² */
 export const GRAVITY = 981;
 
-/** Hand force limit in dyn; 10³ is about one gram-force and a page weighs three. Beyond it the page slips behind the hand. */
+/**
+ * Limit in dyn to the force of the fingers on a corner; 10³ is about one gram-force and a page weighs three.
+ * Beyond it the page slips behind the hand. At mid-height it is twice that, since the page then bends
+ * over its whole height.
+ */
 const HAND_FORCE = 8e3;
 /** Compliance of the fingertips, cm/dyn. */
 const HAND_COMPLIANCE = 1e-5;
@@ -32,6 +36,8 @@ const HAND_COMPLIANCE = 1e-5;
  * The nearer to the head or foot it is taken, the shorter the rod, and the more freely the rest hangs back.
  */
 const HAND_RADIUS = 2.2;
+/** Half the length of the rod, as a multiple of the distance to the nearer of head and foot. */
+const ROD = 1.15;
 /**
  * Torque with which the fingers keep the rod parallel to the spine, dyn·cm per unit of slope. It grows without
  * bound towards mid-height and vanishes at the corners, where the page may hang as it likes.
@@ -155,6 +161,8 @@ export class SheetSolver {
   handX = 0;
   handY = 0;
   handZ = 0;
+  /** Distance along the spine from the point asked for to the middle of what is held, on the flat sheet. */
+  handShift = 0;
   private readonly handIndex: Int32Array;
   private readonly handWeight: Float64Array;
   /** Distance of each held point along the rod from their mean, over their mean square distance, 1/cm. */
@@ -164,6 +172,8 @@ export class SheetSolver {
   private handSlopeY = 0;
   /** Compliance of the fingers to a change of slope, 1/(dyn·cm); infinite where they leave it free. */
   private slopeCompliance = Infinity;
+  /** Most that the fingers can push, dyn. */
+  private handForce = HAND_FORCE;
 
   private across!: BendingLine;
   private along!: BendingLine;
@@ -462,7 +472,7 @@ export class SheetSolver {
     const { columns, rows, dx, dz, handIndex, handWeight } = this;
     const centreX = u * this.width;
     const centreZ = v * this.height;
-    const rod = Math.min(centreZ, this.height - centreZ);
+    const rod = Math.min(ROD * Math.min(centreZ, this.height - centreZ), this.height / 2);
     let count = 0;
     let total = 0;
     const c0 = Math.max(1, Math.floor((centreX - HAND_RADIUS) / dx));
@@ -474,8 +484,8 @@ export class SheetSolver {
         const falloff = 1 - (a * a + b * b) / (HAND_RADIUS * HAND_RADIUS);
         if (falloff <= 0) continue;
         const i = r * columns + c;
-        // In proportion to the mass of the point, so that an even pull does not bend the sheet.
-        const weight = (falloff * falloff) / this.w[i]!;
+        // The rows at head and foot have half the mass; an even pull should not bend them up.
+        const weight = falloff * falloff * (r === 0 || r === rows - 1 ? 0.5 : 1);
         handIndex[count] = i;
         handWeight[count++] = weight;
         total += weight;
@@ -491,18 +501,22 @@ export class SheetSolver {
     let x = 0;
     let y = 0;
     let z = 0;
+    this.handShift = -centreZ;
     for (let k = 0; k < count; k++) {
       const a = (handWeight[k]! /= total);
       const i = handIndex[k]!;
       x += a * this.x[i]!;
       y += a * this.y[i]!;
       z += a * this.z[i]!;
+      this.handShift += a * Math.floor(i / columns) * dz;
     }
     this.handCount = count;
     this.handX = x;
     this.handY = y;
     this.handZ = z;
-    this.holdSlope(rod / (this.height / 2));
+    const share = rod / (this.height / 2);
+    this.handForce = HAND_FORCE * (1 + share);
+    this.holdSlope(share);
   }
 
   /** @param share length of the rod as a share of the height of the page */
@@ -747,7 +761,7 @@ export class SheetSolver {
     }
     let lambda = 1 / sum;
     const force = (Math.sqrt(cx * cx + cy * cy + cz * cz) * lambda) / (this.h * this.h);
-    if (force > HAND_FORCE) lambda *= HAND_FORCE / force;
+    if (force > this.handForce) lambda *= this.handForce / force;
     for (let k = 0; k < handCount; k++) {
       const i = handIndex[k]!;
       const s = -lambda * handWeight[k]! * w[i]!;

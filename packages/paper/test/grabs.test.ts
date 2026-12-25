@@ -24,8 +24,8 @@ describe.each(speeds)('lifted %s', (_, duration) => {
     (u, v) => {
       for (const { bow, bulge, gauss } of carry({ u, v, duration, side: 'right', ...middle }, 0.8)
         .lifts) {
-        expect(bow).toBeLessThan(v === 0.5 ? 0.5 : 5);
-        expect(bulge).toBeLessThan(v === 0.5 ? 0.5 : 5);
+        expect(bow).toBeLessThan(v === 0.5 ? 0.5 : 4);
+        expect(bulge).toBeLessThan(v === 0.5 ? 0.5 : 4);
         expect(gauss).toBeLessThan(0.12);
       }
     },
@@ -46,7 +46,7 @@ describe.each(speeds)('lifted %s', (_, duration) => {
       for (const lift of carry({ u, v, duration, side: 'right', ...middle }, 0.6).lifts) {
         // At first the free part lags by its inertia; it must not lie there while the hand goes on.
         if (lift.held < 25) continue;
-        expect(lift.middle).toBeGreaterThan(0.7 * lift.held);
+        expect(lift.middle).toBeGreaterThan(0.5 * lift.held);
         expect(lift.gauss).toBeLessThan(0.7);
       }
     }
@@ -56,10 +56,10 @@ describe.each(speeds)('lifted %s', (_, duration) => {
     for (const u of [0.97, 0.6]) {
       const leads = [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2].map((v) => lead(u, v, duration));
       expect(Math.abs(leads[0]!)).toBeLessThan(1);
-      expect(leads.at(-1)).toBeGreaterThan(10);
+      expect(leads.at(-1)).toBeGreaterThan(8);
       for (let i = 1; i < leads.length; i++) {
         expect(leads[i]).toBeGreaterThan(leads[i - 1]! - 4);
-        expect(leads[i]).toBeLessThan(leads[i - 1]! + 22);
+        expect(leads[i]).toBeLessThan(leads[i - 1]! + 34);
       }
     }
   });

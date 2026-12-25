@@ -336,8 +336,13 @@ export function wander(frames: Frame[], from: number, to: number): number {
  * cm/s; `reversals` counts reversals larger than 0.1 mm.
  */
 export function landing(frames: Frame[], from: number) {
-  const some = frames.filter((frame) => frame.time >= from);
-  const end = some.at(-1)!;
+  const after = frames.filter((frame) => frame.time >= from);
+  const end = after.at(-1)!;
+  // A bent page first springs straight, and lifts what lay near the spine. Landing begins below 3 cm.
+  const high = after.findLastIndex(({ points }) =>
+    points.some((value, i) => i % 3 === 1 && value - end.points[i]! > 3),
+  );
+  const some = after.slice(Math.max(high, 0));
   let wobble = 0;
   let reversals = 0;
   let settle = 0;

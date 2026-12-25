@@ -42,9 +42,9 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     ['close to the other stack', -10, 2, 6],
   ] as const)('comes to a standstill in a still hand, %s', (_, x, y, z) => {
     const frames = new Rig(conditions).play({ duration: 2.5, path: holdAt(x, y, z) });
-    // The hand stops at 0.7 s. The last quarter of a millimetre, less than a pixel, may take a moment.
+    // The hand stops at 0.7 s.
     expect(wander(frames, 1, 2.5)).toBeLessThan(2.5);
-    expect(wander(frames, 1.6, 2.5)).toBeLessThan(0.15);
+    expect(wander(frames, 1.4, 2.5)).toBeLessThan(0.15);
     expect(buzz(frames, 1, 2.5).peak).toBeLessThan(0.15);
   });
 
@@ -84,7 +84,7 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     // Firm paper arches out beyond fingers that press it down over the spine, however slowly they move.
     const slow = new Rig(conditions).play({ duration: 4, path: carry(6, 4) });
     const lying = slow.filter(({ time, target }) => time > 0.3 && target.x < 12);
-    for (const { held, target } of lying) expect(Math.abs(held.x - target.x)).toBeLessThan(3.1);
+    for (const { held, target } of lying) expect(Math.abs(held.x - target.x)).toBeLessThan(2);
     const held = (x: number) => (lying.find(({ target }) => target.x < x) ?? lying.at(-1)!).held.x;
 
     const frames = new Rig(conditions).play({ duration: 1.5, path: carry(6, 1.2) });
