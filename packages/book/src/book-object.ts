@@ -260,6 +260,11 @@ export class BookObject extends Group<BookEventMap> {
       normalScale: new Vector2(0.5, 0.5),
       roughness: 0.95,
       side: FrontSide,
+      // The fore-edge is hollow, so from above some of it is seen exactly edge-on. Such slivers have no
+      // definite depth, and would glint through the page that covers them.
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     this.setPaperColor(new Color(options.paperColor ?? DEFAULT_PAPER));
     this.fibres = paperFibres();
