@@ -2,6 +2,7 @@ import {
   BookInteraction,
   BookObject,
   type PagePlace,
+  type Binding,
   type BookJump,
   type BookMotion,
   type BookPhase,
@@ -64,6 +65,8 @@ const OVERLAP = 0.22;
 export interface ReadingOptions {
   text: ReadingText;
   cover: JacketArt;
+  /** Boards already made in that cover, for the dimensions that `bookDimensions` gives. */
+  binding?: Binding;
   /** How the reader likes the type; by default, as the book has it. */
   type?: TypeChoices;
   /** Artwork for boards of another size, as when larger type makes a thicker book. */
@@ -216,7 +219,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const layout = this.#openFirstLayout();
     const dimensions = bookDimensions(text);
     const page = memory.recallPlace(text.id, dimensions.leafCount * 2) ?? 0;
-    [this.#volume, this.#interaction] = this.#put(this.#bind(layout, dimensions, page), page);
+    [this.#volume, this.#interaction] = this.#put(
+      this.#bind(layout, dimensions, page, false, options.binding),
+      page,
+    );
   }
 
   get book(): BookObject {
@@ -627,6 +633,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     dimensions: BookDimensions,
     initialPage: number,
     initiallyOpen = false,
+    binding?: Binding,
   ): Volume {
     const pageCount = dimensions.leafCount * 2;
     const { textures } = this.#options;
@@ -634,6 +641,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       dimensions,
       rasterizer: layout.rasterizer(pageCount, dimensions.pageHeight / dimensions.pageWidth),
       cover: this.#cover,
+      binding,
       initialPage,
       initiallyOpen,
       cradle: this.stage.cradle,

@@ -35,6 +35,9 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
   private readonly motes: number;
   private readonly positions: Float32Array;
   private readonly scratch = new Float32Array(3);
+  /** Seconds that each half of the motes has yet to move for. */
+  private readonly owed: [number, number] = [0, 0];
+  private turn: 0 | 1 = 0;
 
   constructor(
     count: number,
@@ -150,11 +153,23 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
     this.renderOrder = 11;
   }
 
+  /** Still air hardly moves the motes, so only every other one takes its step then, and a double one next time. */
   step(dt: number, air: Air): void {
+    this.owed[0] += dt;
+    this.owed[1] += dt;
+    this.turn = this.turn === 0 ? 1 : 0;
+    this.move(this.turn, air);
+    if (air.stirred) this.move(this.turn === 0 ? 1 : 0, air);
+    this.geometry.getAttribute('position').needsUpdate = true;
+  }
+
+  private move(half: 0 | 1, air: Air): void {
     const { positions, scratch } = this;
+    const dt = this.owed[half];
+    this.owed[half] = 0;
     const nearCount = Math.round(this.motes * NEAR_SHARE);
     const traits = this.geometry.getAttribute('traits').array;
-    for (let i = 0; i < this.motes; i++) {
+    for (let i = half; i < this.motes; i += 2) {
       const { min, size } = i < nearCount ? NEAR : WIDE;
       const at = i * 3;
       air.velocityAt(positions[at]!, positions[at + 1]!, positions[at + 2]!, scratch);
@@ -169,7 +184,6 @@ export class Dust extends Points<BufferGeometry, ShaderMaterial> {
         positions[at + axis] = value;
       }
     }
-    this.geometry.getAttribute('position').needsUpdate = true;
   }
 
   dispose(): void {

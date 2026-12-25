@@ -11,7 +11,6 @@ import {
   PlaneGeometry,
   Vector2,
   type Material,
-  type MeshDepthMaterial,
   type Object3D,
   Color,
   SRGBColorSpace,
@@ -20,7 +19,14 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { clothNormals, headbandTexture, printedJacket, shareTexture } from './materials.ts';
+import {
+  clothNormals,
+  headbandTexture,
+  paperFibres,
+  printedJacket,
+  shareTexture,
+  solidShadow,
+} from './materials.ts';
 import { pageTexture } from './page-textures.ts';
 import {
   blockThickness,
@@ -108,14 +114,12 @@ export class Binding extends Group {
   private readonly point = { x: 0, y: 0 };
   private readonly hingeShare: number;
 
-  constructor(
-    dimensions: BookDimensions,
-    cover: JacketArt,
-    fibres: Texture,
-    shadow: MeshDepthMaterial,
-  ) {
+  constructor(dimensions: BookDimensions, cover: JacketArt) {
     super();
     this.dimensions = dimensions;
+    const fibres = paperFibres();
+    this.textures.push(fibres);
+    const shadow = this.keep(solidShadow());
     const length = dimensions.pageHeight + 2 * dimensions.boardSquare;
 
     const art = (image: CoverArt['front']) => {

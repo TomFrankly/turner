@@ -119,7 +119,12 @@ const fibres = once(function* () {
   }
   return yield* normalTexture(heights, size, size, 0.9);
 });
-export const fibreNormals = () => shareTexture(fibres.get());
+/** At the scale of a page. */
+export function paperFibres(): Texture {
+  const texture = shareTexture(fibres.get());
+  texture.repeat.set(5, 7.5);
+  return texture;
+}
 
 /** Plain-weave book cloth. */
 const cloth = once(function* () {
@@ -192,6 +197,9 @@ const edges = once(function* () {
 export function* prepareMaterials(): Generator<undefined, void> {
   for (const { prepare } of [fibres, cloth, edges]) yield* prepare();
 }
+
+/** For what is too thick to let light through. */
+export const solidShadow = (): MeshDepthMaterial => shadowMaterial(0.05);
 
 /** Two-colour striped silk of a headband. */
 export function headbandTexture(cloth: string): DataTexture {

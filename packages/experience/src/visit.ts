@@ -1,5 +1,6 @@
 import type { CoverArt, ShelfBook } from '@turner/core';
 import {
+  bookDimensions,
   copyPose,
   DISSOLVE,
   type LayoutService,
@@ -11,7 +12,7 @@ import {
   type ReadingText,
   type TypeChoices,
 } from '@turner/reading';
-import { discardJacket, prepareJacket } from '@turner/book';
+import { Binding, discardJacket, prepareJacket } from '@turner/book';
 import type { Study } from '@turner/scene/study';
 import type { Preparation } from '@turner/scene/warm-up';
 import { toReader, type TakenBook } from '@turner/shelf';
@@ -89,6 +90,7 @@ export class Visit {
   readonly #front: number;
   #cover: Awaited<ReturnType<TakenBook['artwork']>> | undefined;
   #printing: Preparation | undefined;
+  #boards: Binding | undefined;
   /** In the state in which it will replace the shelf's own. */
   #bound: Bound | undefined;
   #passage: Passage | undefined;
@@ -163,7 +165,10 @@ export class Visit {
     else if (this.#bound) this.#introduce(this.#bound);
     else if (!this.session && !this.#leaving && this.#cover && this.#isPrinted()) {
       const where = this.#whereNow();
-      if (where) this.#begin(this.#cover, where);
+      // The boards take as long as all the rest, so they have a frame of their own.
+      if (!this.#boards)
+        this.#boards = new Binding(bookDimensions(this.#options.text), this.#cover);
+      else if (where) this.#begin(this.#cover, where);
     }
     const { session } = this;
     this.#passage?.look();
@@ -232,6 +237,8 @@ export class Visit {
   #dropCover(): void {
     this.#bound?.session.dispose();
     this.#bound = undefined;
+    this.#boards?.dispose();
+    this.#boards = undefined;
     this.#printing?.return();
     if (this.#cover) discardJacket(this.#cover);
   }
@@ -278,6 +285,7 @@ export class Visit {
       text,
       type,
       cover,
+      ...(this.#boards && { binding: this.#boards }),
       coverFor,
       layouts,
       studio,
@@ -293,6 +301,7 @@ export class Visit {
       ...(startAt ? { startAt } : {}),
       ...(onLink ? { onLink } : {}),
     });
+    this.#boards = undefined;
     this.#bound = { session, study, introduced: false };
   }
 

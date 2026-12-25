@@ -36,7 +36,8 @@ import {
 } from './leaf-ledger.ts';
 import {
   DEFAULT_PAPER,
-  fibreNormals,
+  paperFibres,
+  solidShadow,
   leafEdgeTextures,
   PaperMaterial,
   shadowMaterial,
@@ -117,6 +118,8 @@ export interface BookObjectOptions {
   dimensions: BookDimensions;
   rasterizer: PageRasterizer;
   cover: JacketArt;
+  /** Made ahead with the same dimensions and cover. It becomes the book's, which disposes of it. */
+  binding?: Binding | undefined;
   /** Page at which the closed book will open. Default 0. */
   initialPage?: number;
   /** Lies open at that page from the start. */
@@ -259,9 +262,8 @@ export class BookObject extends Group<BookEventMap> {
       side: FrontSide,
     });
     this.setPaperColor(new Color(options.paperColor ?? DEFAULT_PAPER));
-    this.fibres = fibreNormals();
-    this.fibres.repeat.set(5, 7.5);
-    this.solidShadow = shadowMaterial(0.05);
+    this.fibres = paperFibres();
+    this.solidShadow = solidShadow();
     this.leafShadow = shadowMaterial(0.12);
     this.textures = new PageTextures(
       options.rasterizer,
@@ -293,7 +295,7 @@ export class BookObject extends Group<BookEventMap> {
       this.edgeMaterial,
       this.solidShadow,
     );
-    this.binding = new Binding(d, options.cover, this.fibres, this.solidShadow);
+    this.binding = options.binding ?? new Binding(d, options.cover);
     this.local.add(this.binding, this.leftBlock, this.rightBlock);
     this.add(this.local);
     // The renderer is needed to upload textures ahead of time, and only drawing reveals it.

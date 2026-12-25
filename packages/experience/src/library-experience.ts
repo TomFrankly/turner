@@ -468,6 +468,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt): void {
     this.#returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // What has the focus is about to be put out of reach. Before anything on the page is changed, moving it costs no
+    // new layout.
+    this.#canvas.focus({ preventScroll: true });
     if (!this.#isInView(stage, book)) stage.browser.show(book.id);
     const { openLink } = this.#options;
     const studio = this.#prepareReading(stage);
@@ -491,8 +494,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#hints.learned('take');
     this.#shelves!.hidden = true;
     this.#note.show();
-    // What had the focus may just have been put out of reach.
-    this.#canvas.focus({ preventScroll: true });
     void visit.over.then(() => this.#visit === visit && this.#onReturn(visit));
     clearTimeout(this.#waiting);
     const tell = () => {

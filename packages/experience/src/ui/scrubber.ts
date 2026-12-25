@@ -48,7 +48,12 @@ export class Scrubber {
     this.#label,
   );
   readonly #handlers: ScrubberHandlers;
-  readonly #resized = new ResizeObserver(() => this.#drawTicks());
+  readonly #resized = new ResizeObserver(([entry]) => {
+    this.#width = entry!.contentRect.width;
+    this.#drawTicks();
+  });
+  /** Of the line, in pixels, without asking for a layout. */
+  #width = 0;
   #timeline: Timeline | undefined;
   #ticks: Tick[] = [];
   #page = 0;
@@ -58,7 +63,7 @@ export class Scrubber {
 
   constructor(handlers: ScrubberHandlers) {
     this.#handlers = handlers;
-    this.#resized.observe(this.element);
+    this.#resized.observe(this.#marks);
     this.#listenToPointer();
     const range = this.#range;
     range.addEventListener('input', () => {
@@ -168,7 +173,7 @@ export class Scrubber {
     if (!timeline) return;
     const at = timeline.shareOf(page);
     this.element.style.setProperty('--there', String(at));
-    this.#name(timeline.nameOf(page), x ?? at * this.#marks.clientWidth);
+    this.#name(timeline.nameOf(page), x ?? at * this.#width);
   }
 
   #name(name: PlaceName, x: number): void {
@@ -215,7 +220,7 @@ export class Scrubber {
   }
 
   #drawTicks(): void {
-    const width = this.#marks.clientWidth;
+    const width = this.#width;
     if (!this.#timeline || width === 0) return;
     this.#ticks = this.#timeline.ticks(width);
     this.#marks.replaceChildren(
