@@ -800,6 +800,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    * than a frame's worth of patience, in which case the last picture simply stays up.
    */
   #settle(): boolean {
+    this.book.skip();
     const deadline = performance.now() + 80;
     do {
       this.book.update(1 / 60);
