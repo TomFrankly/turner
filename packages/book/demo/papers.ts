@@ -31,6 +31,10 @@ export const SETTINGS: readonly Setting[] = [
 export const PAPERS: readonly { name: string; paper: Paper }[] = [
   {
     name: 'Book paper',
+    paper: { weight: 5, air: 6, landing: 5, curl: 5, stiffness: 7.5, follow: 8, calm: 7.5 },
+  },
+  {
+    name: 'Softer paper',
     paper: { weight: 5, air: 5, landing: 5, curl: 5, stiffness: 5, follow: 5, calm: 7 },
   },
   {
@@ -72,7 +76,7 @@ export function feelOf(paper: Paper): Partial<Feel> {
 
 const VERSION = 'Turner feel 1';
 
-/** For example `Turner feel 1, Book paper: weight 5, air 5, …`. */
+/** For example `Turner feel 1, Book paper: weight 5, air 6, …`. */
 export function describe(paper: Paper): string {
   const known = PAPERS.find(({ paper: other }) =>
     SETTINGS.every(({ key }) => other[key] === paper[key]),

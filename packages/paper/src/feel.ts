@@ -36,14 +36,14 @@ export interface Feel {
 }
 
 export const FEEL: Feel = {
-  calmResponse: 42,
-  briskResponse: 80,
+  calmResponse: 71,
+  briskResponse: 134,
   briskSpeed: 40,
-  heldDamping: 80,
-  rippleDamping: 200,
+  heldDamping: 97,
+  rippleDamping: 215,
   fallDamping: 90,
-  stiffness: 1,
-  fallSpeed: 2.6,
+  stiffness: 1.87,
+  fallSpeed: 2.23,
   inertia: 0.22,
   landing: 0.35,
   trail: 1,

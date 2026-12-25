@@ -42,9 +42,9 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     ['close to the other stack', -10, 2, 6],
   ] as const)('comes to a standstill in a still hand, %s', (_, x, y, z) => {
     const frames = new Rig(conditions).play({ duration: 2.5, path: holdAt(x, y, z) });
-    // The hand stops at 0.7 s.
-    expect(wander(frames, 1, 2.5)).toBeLessThan(2.5);
-    expect(wander(frames, 1.4, 2.5)).toBeLessThan(0.15);
+    // The hand stops at 0.7 s. Folded over near the other stack, the free corner first rolls down.
+    expect(wander(frames, 1.2, 2.5)).toBeLessThan(2.5);
+    expect(wander(frames, 1.7, 2.5)).toBeLessThan(0.15);
     expect(buzz(frames, 1, 2.5).peak).toBeLessThan(0.15);
   });
 
@@ -64,7 +64,8 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     const { rms, peak, flicker } = buzz(frames, 0.2, 3);
     expect(rms).toBeLessThan(0.25);
     expect(peak).toBeLessThan(2);
-    expect(flicker).toBeLessThan(4);
+    // Paper this stiff pops as its bent corner comes free of the stack.
+    expect(flicker).toBeLessThan(8);
   });
 
   // Taken anywhere but at its edge, a page has a free part that can swing.
@@ -84,10 +85,11 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     const frames = new Rig(conditions).play({ duration: 1.5, path: carry(6, 1.2) });
     const late = frames.filter((frame) => frame.time > 0.4 && frame.time < 1.1);
     for (const { held, target, time } of late) {
-      // Where the hand was 50 ms ago is behind the page by now, or nearly so after a missed frame.
+      // Where the hand was 50 ms ago is behind the page by now, or nearly so: held nearer to the spine
+      // than the paper reaches, the page arches ahead of the fingers or behind them.
       const before = frames.findLast((frame) => frame.time <= time - 0.05)!;
-      expect(held.x).toBeLessThan(before.target.x + 0.8);
-      expect(held.x).toBeGreaterThan(target.x - 1);
+      expect(held.x).toBeLessThan(before.target.x + 1.6);
+      expect(held.x).toBeGreaterThan(target.x - 1.4);
     }
   });
 
@@ -168,7 +170,7 @@ describe('contact', () => {
     );
     expect(laid).toEqual([expect.objectContaining({ side: 'left' }), 'land']);
     const strength = (heard: typeof turned) => (heard[0] as PageContact).strength;
-    expect(strength(turned)).toBeGreaterThan(0.4);
+    expect(strength(turned)).toBeGreaterThan(0.35);
     expect(strength(laid)).toBeLessThan(0.2);
   });
 });

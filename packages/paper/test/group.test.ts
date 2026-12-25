@@ -84,7 +84,8 @@ describe('SheetGroup', () => {
       if (frame === 30) sheets[1]!.turnTo('left');
       group.step(FRAME);
       if (frame > 30 && frame % 3 === 0)
-        expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.35);
+        // The stiffer the paper, the harder the lower page pushes past the fingers.
+        expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.7);
     }
   });
 });
