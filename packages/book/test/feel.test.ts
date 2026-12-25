@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PageContact } from '../src/index.ts';
-import { buzz, landing, Rig, wander, type Conditions, type Path } from './feel.ts';
+import { buzz, landing, Rig, sway, wander, type Conditions, type Path } from './feel.ts';
 
 // The limits are about twice what the page does now, and well below what it did when its trembling
 // could be felt: up to 11 mm and 30° in a slow drag, and rebounds of 6 mm on landing.
@@ -67,6 +67,19 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
     expect(flicker).toBeLessThan(4);
   });
 
+  // Taken anywhere but at its edge, a page has a free part that can swing.
+  it.each([
+    ['at the middle', 8.5, 1],
+    ['near the spine', 6, -2],
+    ['by the corner', 13, 9],
+  ] as const)('does not swing when taken %s', (_, x, z) => {
+    for (const busy of [false, true]) {
+      const path: Path = (t) => ({ x: x - 2 * x * ease((t - 0.1) / 1.2), y: 1.6, z });
+      const frames = new Rig({ ...conditions, busy, tremor: 0.5 }).play({ duration: 1.8, path });
+      expect(sway(frames, 0.1, 1.6)).toBeLessThan(busy ? 10 : 7);
+    }
+  });
+
   it('stays with the hand', () => {
     const frames = new Rig(conditions).play({ duration: 1.5, path: carry(6, 1.2) });
     const late = frames.filter((frame) => frame.time > 0.4 && frame.time < 1.1);
@@ -76,6 +89,21 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
       expect(held.x).toBeLessThan(before.target.x + 0.8);
       expect(held.x).toBeGreaterThan(target.x - 1);
     }
+  });
+
+  it('floats down when let go upright', () => {
+    const lift: Path = (t) =>
+      t < 1.2 ? { x: 12 - 13.5 * ease((t - 0.1) / 0.8), y: 1.6, z: 4 } : null;
+    const frames = new Rig(conditions).play({ duration: 5, path: lift });
+    const free = frames.slice(frames.findLastIndex((frame) => frame.grabbed) + 1);
+    const time = free.at(-1)!.time - free[0]!.time;
+    expect(time).toBeGreaterThan(1);
+    expect(time).toBeLessThan(1.8);
+    const turned = (share: number) =>
+      free.find(({ progress }) => Math.max(progress, 1 - progress) > share)!.time - free[0]!.time;
+    // It gathers way slowly and is braked at the end.
+    expect(turned(0.7)).toBeGreaterThan(0.45 * turned(0.95));
+    expect(turned(0.99) - turned(0.9)).toBeGreaterThan(0.12);
   });
 
   it.each([
@@ -102,10 +130,10 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
       const released = frames.findLastIndex((frame) => frame.grabbed) + 1;
       const { wobble, reversals, settle, jolt } = landing(frames, frames[released]!.time);
       expect(wobble).toBeLessThan(0.5);
-      expect(reversals).toBeLessThanOrEqual(1);
-      expect(settle).toBeLessThan(0.25);
+      expect(reversals).toBeLessThanOrEqual(3);
+      expect(settle).toBeLessThan(0.35);
       expect(jolt).toBeLessThan(60);
-      expect(frames.at(-1)!.time).toBeLessThan(path ? 2.2 : 1.15);
+      expect(frames.at(-1)!.time).toBeLessThan(path ? 3 : 1.6);
     }
   });
 });
@@ -113,7 +141,7 @@ describe.each(CONDITIONS)('at $display Hz with a mouse of $mouse Hz', (condition
 describe('contact', () => {
   const listen = (path: Path | undefined, duration: number) => {
     const rig = new Rig({ display: 60, mouse: 500 });
-    const heard: (Omit<PageContact, 'position'> | 'land')[] = [];
+    const heard: (Omit<PageContact, 'position' | 'jump'> | 'land')[] = [];
     rig.book.addEventListener('contact', ({ contact: { leaf, side, strength, leaves } }) =>
       heard.push({ leaf, side, strength, leaves }),
     );

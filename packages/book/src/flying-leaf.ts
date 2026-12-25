@@ -28,7 +28,7 @@ const TOUCH_SHARE = 0.3;
 const TOUCH_DISTANCE = 0.25;
 const TOUCH_PROGRESS = 0.85;
 /** Edge speed of a leaf turned briskly by hand, cm/s, and how quickly past speed is forgotten, s. */
-const BRISK = 90;
+const BRISK = 60;
 const MOMENTUM_MEMORY = 0.35;
 /** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs a quarter as much. */
 export const GRIDS = { fine: [21, 29], coarse: [13, 17] } as const;

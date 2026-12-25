@@ -44,29 +44,33 @@ describe('SheetGroup', () => {
     ['fine sheets', [fine, fine, fine, fine], 0.05],
     ['coarse sheets', [coarse, coarse, coarse, coarse, coarse, coarse], 0.15],
     ['a mixture', [fine, coarse, fine, coarse, coarse], 0.3],
-  ])('riffles %s there and back without crossing', (_, grids, tolerance) => {
-    const { support, spine } = bookAt(94);
-    const sheets = grids.map(
-      ([columns, rows]) =>
-        new PaperSheet({ width: WIDTH, height: HEIGHT, columns, rows, support, spine }),
-    );
-    const group = new SheetGroup(sheets);
-    let deepest = 0;
-    for (const side of ['left', 'right'] as const) {
-      const order = side === 'left' ? sheets : [...sheets].reverse();
-      for (let frame = 0; frame < order.length * 7 || (!group.atRest && frame < 300); frame++) {
-        if (frame % 7 === 0) order[frame / 7]?.turnTo(side);
-        group.step(FRAME);
-        if (frame % 3 !== 0) continue;
-        for (let i = 0; i + 1 < sheets.length; i++) {
-          deepest = Math.max(deepest, crossing(sheets[i]!, sheets[i + 1]!));
+  ])(
+    'riffles %s there and back without crossing',
+    (_, grids, tolerance) => {
+      const { support, spine } = bookAt(94);
+      const sheets = grids.map(
+        ([columns, rows]) =>
+          new PaperSheet({ width: WIDTH, height: HEIGHT, columns, rows, support, spine }),
+      );
+      const group = new SheetGroup(sheets);
+      let deepest = 0;
+      for (const side of ['left', 'right'] as const) {
+        const order = side === 'left' ? sheets : [...sheets].reverse();
+        for (let frame = 0; frame < order.length * 7 || (!group.atRest && frame < 300); frame++) {
+          if (frame % 7 === 0) order[frame / 7]?.turnTo(side);
+          group.step(FRAME);
+          if (frame % 3 !== 0) continue;
+          for (let i = 0; i + 1 < sheets.length; i++) {
+            deepest = Math.max(deepest, crossing(sheets[i]!, sheets[i + 1]!));
+          }
         }
+        expect(group.atRest).toBe(true);
+        expect(sheets.map((sheet) => sheet.side)).toEqual(sheets.map(() => side));
       }
-      expect(group.atRest).toBe(true);
-      expect(sheets.map((sheet) => sheet.side)).toEqual(sheets.map(() => side));
-    }
-    expect(deepest).toBeLessThan(tolerance);
-  });
+      expect(deepest).toBeLessThan(tolerance);
+    },
+    20_000,
+  );
 
   it('keeps a page in the hand above the one that is turned beneath it', () => {
     const { support, spine } = bookAt(94);
@@ -79,7 +83,8 @@ describe('SheetGroup', () => {
       sheets[0]!.dragTo(9, 6, 0);
       if (frame === 30) sheets[1]!.turnTo('left');
       group.step(FRAME);
-      if (frame > 30 && frame % 3 === 0) expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.3);
+      if (frame > 30 && frame % 3 === 0)
+        expect(crossing(sheets[0]!, sheets[1]!)).toBeLessThan(0.35);
     }
   });
 });

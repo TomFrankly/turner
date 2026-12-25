@@ -37,7 +37,7 @@ const CLICK_TIME = 350;
 const CLICK_DISTANCE = 6;
 
 /** A page let go while the pointer moves faster than this turns the way it was thrown, cm/s. */
-const FLICK_SPEED = 45;
+const FLICK_SPEED = 20;
 /** A pointer that has been still for this long is no longer throwing, ms. */
 const FLICK_MEMORY = 90;
 
@@ -258,7 +258,7 @@ export class BookInteraction {
       let side: Side | undefined;
       if (click) side = over;
       else if (Math.abs(this.speed) > FLICK_SPEED) side = this.speed < 0 ? 'left' : 'right';
-      book.releaseLeaf(grab.leaf, side);
+      book.releaseLeaf(grab.leaf, side, click);
     } else {
       const shut = book.model.cover.value < 0.5;
       book.model.releaseCover();

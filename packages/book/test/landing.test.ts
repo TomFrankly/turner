@@ -68,7 +68,7 @@ describe.each(['fine', 'coarse'] as const)('a %s sheet landing', (detail) => {
     [1, 20, 50, 94, 140, 170, 186].flatMap((s) => [[s, 'left'] as const, [s, 'right'] as const]),
   )('at spread %i on the %s settles into the shape of the stack', (spread, side) => {
     const { time, farthest } = turn(detail, spread, side);
-    expect(time).toBeLessThan(1.1);
+    expect(time).toBeLessThan(1.45);
     expect(farthest).toBeLessThan(0.15);
   });
 });

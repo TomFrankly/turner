@@ -3,6 +3,7 @@ export {
   type BookEventMap,
   type BookMotion,
   type BookObjectOptions,
+  type BookJump,
   type PageContact,
 } from './book-object.ts';
 export {
@@ -16,4 +17,4 @@ export type { PageTexturesOptions } from './page-textures.ts';
 export { prepareMaterials } from './materials.ts';
 export { spreadOfPage, type Side } from './leaf-ledger.ts';
 /** Adjustable while the book runs; see its definition. */
-export { FEEL, PaperSheet } from '@turner/paper';
+export { FEEL, type Feel, PaperSheet } from '@turner/paper';

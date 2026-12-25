@@ -62,6 +62,10 @@ export interface TurnOptions {
   duration?: number;
   /** Where the hand holds the page: 0 head, 1 foot. Default 0.86, near the lower corner. */
   v?: number;
+  /** How far the hand takes it: 0.5 is upright, 1 the other side. Default 0.64. */
+  until?: number;
+  /** Haste of the fall that follows, as a multiple of the usual speed. Default 1. */
+  pace?: number;
   /** Height of the hand's arc relative to a comfortable one. Default 1. */
   lift?: number;
 }

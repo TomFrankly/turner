@@ -1,0 +1,134 @@
+:root {
+  color-scheme: dark;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #15100c;
+  color: #eadfca;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+main {
+  position: fixed;
+  inset: 0 300px 0 0;
+}
+main.whole {
+  right: 0;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#status {
+  position: fixed;
+  inset: auto 300px 45% 0;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}
+#status:empty {
+  display: none;
+}
+#panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 300px;
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 12px 14px;
+  background: rgb(28 21 16 / 88%);
+}
+#panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+h1 {
+  margin: 0;
+  font-size: 15px;
+}
+.hint {
+  margin: 8px 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+button {
+  font: inherit;
+  color: inherit;
+  padding: 5px 9px;
+  border: 1px solid #6b5844;
+  border-radius: 6px;
+  background: #2d231a;
+  cursor: pointer;
+}
+button[aria-pressed='true'] {
+  background: #d9b98a;
+  border-color: #d9b98a;
+  color: #1c1510;
+}
+#presets {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+#presets button {
+  text-align: left;
+}
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin-top: 7px;
+}
+.slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: #d9b98a;
+}
+.slider small {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.check {
+  display: block;
+  margin: 12px 0 8px;
+}
+@media (width < 700px) {
+  main,
+  #status {
+    inset: 0 0 45%;
+  }
+  main.whole {
+    bottom: 0;
+  }
+  #panel {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-height: 45%;
+  }
+}
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+  color: inherit;
+  background: #1c1510;
+  border: 1px solid #4a3c2e;
+  border-radius: 6px;
+  resize: vertical;
+}

@@ -39,6 +39,8 @@ export interface BookMotion {
   velocity: Vector3;
   /** Leaves carried by the sheet; more than one in a riffle. */
   leaves: number;
+  /** The jump it is part of, or 0. */
+  jump: number;
 }
 
 /** A page has come down on a stack: the moment it is heard. It may take a little longer to lie flat. */
@@ -52,6 +54,36 @@ export interface PageContact {
   leaves: number;
   /** Middle of the fore-edge, world centimetres. */
   position: Vector3;
+  /** The jump it is part of, or 0. */
+  jump: number;
+}
+
+/** A move of several spreads at once: a block of leaves, or a few single ones, in one gesture. */
+export interface BookJump {
+  /** Counts from 1. */
+  id: number;
+  /**
+   * `begin` when the first sheet lifts, `land` when the block comes down (the first leaf, if there is no
+   * block), `end` when the last leaf has. `cancel` instead, if the reader changes course; the `begin` of
+   * the new jump then follows in the same frame.
+   */
+  phase: 'begin' | 'land' | 'end' | 'cancel';
+  from: Side;
+  to: Side;
+  /** Leaves crossed in all. */
+  leaves: number;
+  /** Leaves in the thick block; 0 if there are only single leaves. */
+  block: number;
+  /** Sheets that will be seen to fly. */
+  sheets: number;
+  /** Seconds from now to `end`, as expected at `begin` and `land`; otherwise 0. */
+  duration: number;
+  /** Seconds from now to `land`, as expected at `begin`; otherwise 0. */
+  landing: number;
+  /** At `land`: 0 laid down, 1 turned briskly. */
+  strength: number;
+  /** World centimetres. */
+  position: Vector3;
 }
 
 export interface BookEventMap extends Object3DEventMap {
@@ -61,6 +93,8 @@ export interface BookEventMap extends Object3DEventMap {
   motion: { motion: BookMotion };
   /** Precedes the `land` of the page's motion. `contact` is reused between events. */
   contact: { contact: PageContact };
+  /** `jump` is reused between events. */
+  jump: { jump: BookJump };
 }
 
 export interface BookObjectOptions {
@@ -84,6 +118,12 @@ export interface BookObjectOptions {
 
 /** Time constant with which the binding follows the weight of the pages, seconds. */
 const POSE_LAG = 0.16;
+/** Seconds for which a hand carries a page turned on its own, and one of several turned in a row. */
+const TURN_TIME = 0.74;
+const RIFFLE_TIME = 0.36;
+/** Haste with which pages come down in a riffle, and when another page is already following. */
+const RIFFLE_PACE = 3;
+const FOLLOWED_PACE = 1.7;
 
 /**
  * A case-bound book that can be opened, shut and paged through. Units are centimetres; the desk is
@@ -131,6 +171,7 @@ export class BookObject extends Group<BookEventMap> {
     position: new Vector3(),
     velocity: new Vector3(),
     leaves: 1,
+    jump: 0,
   };
   private readonly contact: PageContact = {
     leaf: 0,
@@ -138,6 +179,7 @@ export class BookObject extends Group<BookEventMap> {
     strength: 0,
     leaves: 1,
     position: new Vector3(),
+    jump: 0,
   };
   private readonly coverEdge = new Vector3();
   private coverDown = true;
@@ -352,11 +394,12 @@ export class BookObject extends Group<BookEventMap> {
     for (const leaf of this.leaves) if (leaf.peeking) this.releaseLeaf(leaf);
   }
 
-  /** @internal Lets a held leaf fall. With `side`, it is carried there instead. */
-  releaseLeaf(leaf: FlyingLeaf, side?: Side): void {
+  /** @internal Lets a held leaf fall. With `side`, it is thrown there, or carried if it was only clicked. */
+  releaseLeaf(leaf: FlyingLeaf, side?: Side, clicked = false): void {
     if (!leaf.held) return;
     leaf.held = leaf.peeking = false;
-    if (side) leaf.sheet.turnTo(side);
+    if (side && clicked) leaf.sheet.turnTo(side, { duration: TURN_TIME });
+    else if (side) leaf.sheet.toss(side);
     else leaf.sheet.release();
     leaf.lastSide = leaf.sheet.side;
     this.model.releaseLeaf(leaf.sheet.side);
@@ -406,8 +449,13 @@ export class BookObject extends Group<BookEventMap> {
     const from: Side = flight.side === 'left' ? 'right' : 'left';
     const leaf = this.leafOf(flight) ?? this.takeOff(flight, from, riffling ? 'coarse' : 'fine');
     if (!leaf) return;
+    for (const { sheet, flight: ahead } of this.leaves)
+      if (ahead && ahead !== flight && ahead.side === flight.side)
+        sheet.pace = Math.max(sheet.pace, FOLLOWED_PACE);
     leaf.sheet.turnTo(flight.side, {
-      duration: riffling ? 0.36 : 0.74,
+      duration: riffling ? RIFFLE_TIME : TURN_TIME,
+      until: riffling ? 0.86 : undefined,
+      pace: riffling ? RIFFLE_PACE : 1,
       v: 0.8 + 0.12 * this.random(),
       lift: riffling ? 0.9 + 0.2 * this.random() : 1,
     });

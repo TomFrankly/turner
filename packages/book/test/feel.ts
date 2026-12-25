@@ -54,6 +54,8 @@ export interface Conditions {
   /** Amplitude of the hand's tremor, pixels. */
   tremor?: number;
   leavesTurned?: number;
+  /** The machine has other things to do: frames of uneven length and now and then one of 30 to 60 ms. */
+  busy?: boolean;
 }
 
 /** Where the pointer aims, book-local, at a time in seconds; null when the button is up. */
@@ -157,7 +159,9 @@ export class Rig {
     if (!path) book.next();
     while (time < script.duration) {
       // Displays are regular; what varies is how long frames take, and now and then one is missed.
-      const dt = (random() < 0.02 ? 2 : 1) / display + (random() - 0.5) * 0.0006;
+      const { busy = false } = this.conditions;
+      let dt = (random() < 0.02 ? 2 : 1) / display + (random() - 0.5) * (busy ? 0.006 : 0.0006);
+      if (busy && random() < 0.05) dt += 0.03 + 0.03 * random();
       time += dt;
       const queue: { at: { x: number; y: number }; time: number }[] = [];
       // Once in a while the mouse has nothing to say for a frame or two, then catches up.
@@ -271,6 +275,40 @@ export function buzz(frames: Frame[], from: number, to: number) {
     tilt: n.rms * degrees,
     flicker: n.peak * degrees,
   };
+}
+
+/**
+ * Swaying of the page between two times, mm: the largest departure of any point from its own path smoothed
+ * over about 0.2 s, by a fitted parabola. It sees swings of 2 Hz and more, which `buzz` does not.
+ */
+export function sway(frames: Frame[], from: number, to: number): number {
+  const sigma = 0.07;
+  let most = 0;
+  for (const { time, points } of frames) {
+    if (time < from || time > to) continue;
+    const near = frames.filter((frame) => Math.abs(frame.time - time) < 3 * sigma);
+    const s = [0, 0, 0, 0, 0];
+    const terms = near.map((frame) => {
+      const t = frame.time - time;
+      const w = Math.exp((-t * t) / (2 * sigma * sigma));
+      for (let k = 0; k < 5; k++) s[k] = s[k]! + w * t ** k;
+      return { t, w, points: frame.points };
+    });
+    const [s0, s1, s2, s3, s4] = s as [number, number, number, number, number];
+    const a = s2 * s4 - s3 * s3;
+    const b = s2 * s3 - s1 * s4;
+    const c = s1 * s3 - s2 * s2;
+    const determinant = s0 * a + s1 * b + s2 * c;
+    for (let k = 0; k < points.length; k += 3) {
+      const off = [0, 1, 2].map((q) => {
+        let smooth = 0;
+        for (const { t, w, points: p } of terms) smooth += w * (a + b * t + c * t * t) * p[k + q]!;
+        return points[k + q]! - smooth / determinant;
+      });
+      most = Math.max(most, Math.hypot(...off));
+    }
+  }
+  return most * 10;
 }
 
 /** Largest distance, mm, by which any point strays from its last position between two times. */

@@ -19,7 +19,8 @@ export const TICK = 1 / 120;
  * what a single pass leaves unsolved grows with h² over the mass of a grid point.
  */
 const SPACING_PER_TICK = 6.3;
-const GRAVITY = 981;
+/** cm/s² */
+export const GRAVITY = 981;
 
 /** Hand force limit in dyn; 10³ is about one gram-force and a page weighs three. Beyond it the page slips behind the hand. */
 const HAND_FORCE = 8e3;
@@ -146,8 +147,9 @@ export class SheetSolver {
   private readonly handIndex = new Int32Array(MAX_HAND_POINTS);
   private readonly handWeight = new Float64Array(MAX_HAND_POINTS);
 
-  private readonly across: BendingLine;
-  private readonly along: BendingLine;
+  private across!: BendingLine;
+  private along!: BendingLine;
+  private stiffness = NaN;
   private readonly hinge: number;
   /**
    * How the leaf lies on the right and on the left: first strip, then second differences, per column.
@@ -280,21 +282,32 @@ export class SheetSolver {
     this.stripAlong = scratch().fill(dz);
     const mass = material.density * dx * dz;
     this.hinge = (material.gutter * dz) / (dx * dx);
-    const stiffAcross = new Float64Array(columns - 2);
-    for (let c = 1; c < columns - 1; c++) {
-      const t = Math.min((c * dx) / GUTTER_REACH, 1);
-      const limp = GUTTER_LIMPNESS + (1 - GUTTER_LIMPNESS) * t * t * (3 - 2 * t);
-      stiffAcross[c - 1] = (limp * material.bendAcross * dz) / dx ** 3;
-    }
-    const stiffAlong = new Float64Array(rows - 2).fill((material.bendAlong * dx) / dz ** 3);
-    this.across = factorBendingLine(columns - 1, mass / (this.h * this.h), stiffAcross, this.hinge);
-    this.along = factorBendingLine(rows, mass / (this.h * this.h), stiffAlong);
+    this.stiffen(1);
     for (let r = 0; r < rows; r++) {
       for (let c = 1; c < columns; c++) {
         const share = (c === columns - 1 ? 0.5 : 1) * (r === 0 || r === rows - 1 ? 0.5 : 1);
         this.w[r * columns + c] = 1 / (mass * share);
       }
     }
+  }
+
+  /** Makes the paper this many times as stiff as its material. */
+  stiffen(factor: number): void {
+    if (factor === this.stiffness) return;
+    this.stiffness = factor;
+    const { columns, rows, dx, dz, material } = this;
+    const inertia = (material.density * dx * dz) / (this.h * this.h);
+    const stiffAcross = new Float64Array(columns - 2);
+    for (let c = 1; c < columns - 1; c++) {
+      const t = Math.min((c * dx) / GUTTER_REACH, 1);
+      const limp = GUTTER_LIMPNESS + (1 - GUTTER_LIMPNESS) * t * t * (3 - 2 * t);
+      stiffAcross[c - 1] = (factor * limp * material.bendAcross * dz) / dx ** 3;
+    }
+    const stiffAlong = new Float64Array(rows - 2).fill(
+      (factor * material.bendAlong * dx) / dz ** 3,
+    );
+    this.across = factorBendingLine(columns - 1, inertia, stiffAcross, this.hinge);
+    this.along = factorBendingLine(rows, inertia, stiffAlong);
   }
 
   /**
@@ -790,7 +803,8 @@ export class SheetSolver {
   private solveTwist(): void {
     const { columns, rows, dx, dz, material, x, y, z, w, stripOrder } = this;
     const alpha =
-      (dx * dz) / (2 * Math.sqrt(material.bendAcross * material.bendAlong) * this.h * this.h);
+      (dx * dz) /
+      (2 * this.stiffness * Math.sqrt(material.bendAcross * material.bendAlong) * this.h * this.h);
     for (let q = 0; q < rows - 1; q++) {
       const row = stripOrder[q]! * columns;
       for (let c = 0; c < columns - 1; c++) {

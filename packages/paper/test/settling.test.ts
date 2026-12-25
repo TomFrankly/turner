@@ -11,7 +11,7 @@ const grids = [
 describe.each(grids)('on real gutters, grid $columns × $rows', (grid) => {
   it.each(
     leavesTurned.flatMap((turned) => [[turned, 'left'] as const, [turned, 'right'] as const]),
-  )('with %i leaves turned, a page turned to the %s lies flat within 1.1 s', (turned, side) => {
+  )('with %i leaves turned, a page turned to the %s lies flat within 1.4 s', (turned, side) => {
     const { support, spine } = bookAt(turned);
     const start = side === 'left' ? 'right' : 'left';
     const sheet = new PaperSheet({
@@ -28,7 +28,7 @@ describe.each(grids)('on real gutters, grid $columns × $rows', (grid) => {
       sheet.step(FRAME);
       time += FRAME;
     }
-    expect(time).toBeLessThan(1.1);
+    expect(time).toBeLessThan(1.4);
     expect(sheet.side).toBe(side);
     const { solver } = sheet;
     for (let i = 0; i < solver.count; i++) {

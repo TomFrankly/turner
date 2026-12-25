@@ -1,5 +1,5 @@
 import { FEEL } from './feel.ts';
-import { SheetSolver, TICK } from './solver.ts';
+import { GRAVITY, SheetSolver, TICK } from './solver.ts';
 import type {
   PaperMaterial,
   PaperSheetOptions,
@@ -21,17 +21,28 @@ export const PAPER_100GSM: Readonly<PaperMaterial> = {
 
 /**
  * Longest frame simulated in full, seconds. After a longer one the paper falls behind the clock
- * instead of catching up, so a slow frame costs at most twice a normal one and cannot snowball.
+ * instead of catching up, so slow frames cannot snowball.
  */
-export const MAX_FRAME = 1 / 30;
+export const MAX_FRAME = 1 / 15;
 /** Top speed of the fingertips, cm/s. */
 const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
 const TAUTNESS = 2.2;
-/** Turning speed below which a released page is urged on (whole turns per second), and how hard (cm/s²). */
-const TURN_RATE = 1.5;
-const URGE = 1700;
+/** A page falling this near its stack, rad, still keeps this speed, rad/s, so that it does arrive. */
+const ARRIVAL = 0.12;
+/** The air caught under a landing page brakes it within this time, s. */
+const BRAKING = 0.05;
+/** A hand near the spine does not whip the rest of the page round faster than this, rad/s. */
+const FASTEST_SPIN = 18;
+/** Share of its speed that a falling page regains in each tick from whatever holds it up. */
+const RESOLVE = 0.9;
+/** Speeds of the hand, rad/s, between which a page thrown is no faster than one let go, and at its fastest. */
+const GENTLE_THROW = 3;
+const HARD_THROW = 12;
+const FASTEST_THROW = 2.2;
+/** Number of smooth ways to move that `smoothModes` returns. */
+const SMOOTH = 9;
 /** A released page heads for where the hand would have been this much later, seconds. */
 const FLICK_REACH = 0.12;
 /** A sheet slower than this (cm/s) for this long (s) is at rest. */
@@ -69,6 +80,7 @@ export class PaperSheet {
   private held = false;
   private holdU = 1;
   private holdV = 0.5;
+  private readonly amounts = new Float64Array(SMOOTH);
   private readonly goal = new Float64Array(3);
   private readonly handVelocity = new Float64Array(3);
   private readonly turn = {
@@ -83,6 +95,15 @@ export class PaperSheet {
   };
 
   private static warming: Generator<void> | undefined;
+  /**
+   * Haste of the fall, as a multiple of the usual speed. Taking hold of the sheet makes it 1 again.
+   */
+  pace = 1;
+  /** Thrown or turned, and not to change its mind on the way. */
+  private committed = false;
+  /** Speed at which a free page turns towards the side it is heading for, rad/s. */
+  private fallRate = NaN;
+  private readonly modes: Float64Array[];
   private heading: Side = 'right';
   private _progress = 0;
   private progressRate = 0;
@@ -134,6 +155,7 @@ export class PaperSheet {
     this.positions = new Float32Array(this.solver.count * 3);
     this.normals = new Float32Array(this.solver.count * 3);
     this.previous = new Float64Array(this.solver.count * 3);
+    this.modes = smoothModes(this.columns, this.rows);
     this.reset(options.side ?? 'right');
   }
 
@@ -178,8 +200,20 @@ export class PaperSheet {
   release(): void {
     if (!this.held) return;
     this.held = false;
+    this.fallRate = NaN;
     this.solver.letGo();
     this.wake();
+  }
+
+  /** Lets go with a flick: the sheet flies to `side`, the sooner the faster the hand was. */
+  toss(side: Side): void {
+    if (!this.held) return;
+    const spin = Math.abs(this.handSpin());
+    const force = Math.min(Math.max((spin - GENTLE_THROW) / (HARD_THROW - GENTLE_THROW), 0), 1);
+    this.release();
+    this.pace = 1 + (FASTEST_THROW - 1) * force;
+    this.heading = side;
+    this.committed = true;
   }
 
   /**
@@ -207,11 +241,16 @@ export class PaperSheet {
     turn.time = 0;
     turn.duration = options.duration ?? 0.55;
     turn.lift = options.lift ?? 1;
+    // A page may lie lower than the spine; its angle then is just beyond that of a level one.
     turn.fromAngle = Math.atan2(ry, rx);
-    turn.toAngle = side === 'left' ? Math.PI * 0.86 : Math.PI * 0.14;
+    if (turn.fromAngle < -Math.PI / 2) turn.fromAngle += 2 * Math.PI;
+    const until = options.until ?? 0.64;
+    turn.toAngle = Math.PI * (side === 'left' ? until : 1 - until);
+    this.pace = options.pace ?? 1;
     turn.fromRadius = Math.hypot(rx, ry);
     turn.z = solver.handZ;
     this.heading = side;
+    this.committed = true;
   }
 
   /** Adds momentum around the point (u, v), in g·cm/s. A page weighs about 3 g. */
@@ -263,6 +302,8 @@ export class PaperSheet {
     const direction = side === 'right' ? 1 : -1;
     this.held = false;
     this.turn.active = false;
+    this.committed = false;
+    this.pace = 1;
     solver.letGo();
     solver.still();
     for (let r = 0; r < rows; r++) {
@@ -316,14 +357,15 @@ export class PaperSheet {
     this.rememberTick();
     this.solver.setTurned(this._progress);
     this.moveHand();
-    this.solver.cushion = FEEL.cushion;
+    this.solver.stiffen(FEEL.stiffness);
     // A page in the hand should not seem to stick to the stack.
     this.solver.clinging = !this.grabbed;
     if (this.held) {
       this.steady(FEEL.heldDamping, this.handSpin());
     } else if (!this.grabbed) {
-      this.steady(FEEL.fallDamping, this.pageSpin());
-      this.guideFall();
+      const spin = this.pageSpin();
+      this.steady(FEEL.fallDamping, spin);
+      this.float(spin);
     }
     this.solver.beginTick();
   }
@@ -387,6 +429,8 @@ export class PaperSheet {
     const { solver, goal } = this;
     solver.hold(this.holdU, this.holdV);
     this.handVelocity.fill(0);
+    this.committed = false;
+    this.pace = 1;
     goal[0] = solver.handX;
     goal[1] = solver.handY;
     goal[2] = solver.handZ;
@@ -440,6 +484,7 @@ export class PaperSheet {
       );
       if (s === 1) {
         turn.active = false;
+        this.fallRate = NaN;
         solver.letGo();
         return;
       }
@@ -476,18 +521,38 @@ export class PaperSheet {
   }
 
   /**
-   * Calms flapping and swinging at `rate` (1/s): slows whatever motion is not part of the page's
-   * turning about the spine at `spin` rad/s, so that the page neither trails nor stalls.
+   * Calms whatever motion is not part of the page's turning about the spine at `spin` rad/s: smooth
+   * swaying of the sheet as a whole at `rate` (1/s), and the rest, waves and ripples, faster still.
    */
   private steady(rate: number, spin: number): void {
-    const { solver, columns } = this;
+    const { solver, columns, modes } = this;
     const { count, x, y, vx, vy, vz } = solver;
-    const loss = 1 - Math.exp(-rate * TICK);
     for (let i = 0; i < count; i++) {
       if (i % columns === 0) continue;
-      vx[i] = vx[i]! - loss * (vx[i]! + spin * (y[i]! - solver.spineY));
-      vy[i] = vy[i]! - loss * (vy[i]! - spin * (x[i]! - solver.spineX));
-      vz[i] = vz[i]! * (1 - loss);
+      vx[i] = vx[i]! + spin * (y[i]! - solver.spineY);
+      vy[i] = vy[i]! - spin * (x[i]! - solver.spineX);
+    }
+    const sway = Math.exp(-rate * TICK);
+    const ripple = Math.exp(-Math.max(rate, FEEL.rippleDamping) * TICK);
+    for (const v of [vx, vy, vz]) {
+      const { amounts } = this;
+      for (let m = 0; m < modes.length; m++) {
+        const mode = modes[m]!;
+        let sum = 0;
+        for (let i = 0; i < count; i++) sum += mode[i]! * v[i]!;
+        amounts[m] = sum * (sway - ripple);
+      }
+      for (let i = 0; i < count; i++) v[i] = v[i]! * ripple;
+      for (let m = 0; m < modes.length; m++) {
+        const mode = modes[m]!;
+        const amount = amounts[m]!;
+        for (let i = 0; i < count; i++) v[i] = v[i]! + amount * mode[i]!;
+      }
+    }
+    for (let i = 0; i < count; i++) {
+      if (i % columns === 0) continue;
+      vx[i] = vx[i]! - spin * (y[i]! - solver.spineY);
+      vy[i] = vy[i]! + spin * (x[i]! - solver.spineX);
     }
   }
 
@@ -496,7 +561,8 @@ export class PaperSheet {
     const { solver, handVelocity } = this;
     const rx = solver.handX - solver.spineX;
     const ry = solver.handY - solver.spineY;
-    return (rx * handVelocity[1]! - ry * handVelocity[0]!) / Math.max(rx * rx + ry * ry, 16);
+    const spin = (rx * handVelocity[1]! - ry * handVelocity[0]!) / Math.max(rx * rx + ry * ry, 16);
+    return Math.min(Math.max(spin, -FASTEST_SPIN), FASTEST_SPIN);
   }
 
   /** Angular velocity about the spine of the page as a whole, rad/s. */
@@ -515,26 +581,78 @@ export class PaperSheet {
   }
 
   /**
-   * Finishes the turn. Falling paper is left to gravity and air; only a page that hangs back, let go
-   * near upright or flicked with a little too little force, is urged along about the spine.
+   * Governs how fast a free page turns about the spine, and leaves its shape to the simulation.
+   *
+   * A leaf of 14 cm carries more than its own mass of air along with it (added mass π/4·ρₐ·width =
+   * 0.013 g/cm² against 0.010 for the paper), so it gathers way slowly, comes to a steady speed, and
+   * is braked as it nears the stack by the air that has to escape from beneath. The difference to the
+   * speed it has is made up as a pressure that grows towards the fore-edge, which is why that trails.
    */
-  private guideFall(): void {
-    const { solver, columns } = this;
+  private float(spin: number): void {
     const direction = this.heading === 'left' ? 1 : -1;
-    const remaining = this.heading === 'left' ? 1 - this._progress : this._progress;
-    if (remaining < 0.08) return;
-    const lagging = Math.min(Math.max(1 - (direction * this.progressRate) / TURN_RATE, 0), 1);
-    const push = ((direction * URGE * lagging * Math.min(remaining * 3, 1)) / this.width) * TICK;
-    if (push === 0) return;
-    for (let i = 0; i < solver.count; i++) {
-      if (i % columns === 0) continue;
-      solver.vx[i] = solver.vx[i]! - push * (solver.y[i]! - solver.spineY);
-      solver.vy[i] = solver.vy[i]! + push * (solver.x[i]! - solver.spineX);
+    const remaining = Math.PI * (this.heading === 'left' ? 1 - this._progress : this._progress);
+    // Gravity has no hold on an upright page; one that is on its way gets across all the same.
+    const lean = Math.min(Math.max(1 - (remaining - 0.8) / 1.2, 0.45), 1);
+    const escape = remaining / (remaining + FEEL.landing);
+    // Haste is spent by the time the page arrives, so that it comes down no harder.
+    const pace = 1 + (this.pace - 1) * escape;
+    const steady = FEEL.fallSpeed * pace * lean * escape + ARRIVAL;
+    const speed = direction * spin;
+    // What gravity has done since the last tick. It may slow neither the page on its way up nor hurry
+    // it on its way down; whatever else has acted on the page counts.
+    if (Number.isNaN(this.fallRate)) this.fallRate = speed;
+    const pull = -direction * this.weightSpin();
+    let before = pull > 0 ? speed + pull : speed;
+    if (before > this.fallRate) before = this.fallRate;
+    // A sheet let go while bent springs straight, which must not throw it back.
+    else if (remaining > 0.5) before += RESOLVE * (this.fallRate - before);
+    const time = before < steady ? FEEL.inertia / pace : BRAKING + (escape * FEEL.inertia) / 2;
+    this.fallRate = before + (steady - before) * (1 - Math.exp(-TICK / time));
+    // Lying down is gravity's business: nothing presses the page onto the stack.
+    if (this.fallRate > speed && remaining < 0.15) return;
+    this.push(direction * (this.fallRate - speed), FEEL.trail);
+  }
+
+  /** Angular velocity about the spine that the page's weight gives it in one tick, rad/s. */
+  private weightSpin(): number {
+    const { solver } = this;
+    const { count, x, y } = solver;
+    let torque = 0;
+    let inertia = 0;
+    for (let i = 0; i < count; i++) {
+      const rx = x[i]! - solver.spineX;
+      const ry = y[i]! - solver.spineY;
+      torque -= rx * GRAVITY;
+      inertia += rx * rx + ry * ry;
+    }
+    return (torque / inertia) * TICK;
+  }
+
+  /** Changes the turning speed by `change` rad/s, by impulses that grow as r^(1 + trail). */
+  private push(change: number, trail: number): void {
+    const { solver, columns } = this;
+    const { count, x, y, vx, vy } = solver;
+    let inertia = 0;
+    let effect = 0;
+    for (let i = 0; i < count; i++) {
+      const rx = x[i]! - solver.spineX;
+      const ry = y[i]! - solver.spineY;
+      const r2 = rx * rx + ry * ry;
+      inertia += r2;
+      effect += r2 * ((i % columns) / (columns - 1)) ** trail;
+    }
+    const scale = (change * inertia) / effect;
+    for (let i = 0; i < count; i++) {
+      const c = i % columns;
+      if (c === 0) continue;
+      const s = scale * (c / (columns - 1)) ** trail;
+      vx[i] = vx[i]! - s * (y[i]! - solver.spineY);
+      vy[i] = vy[i]! + s * (x[i]! - solver.spineX);
     }
   }
 
   private updateHeading(): void {
-    if (this.turn.active) return;
+    if (this.turn.active || this.committed) return;
     const { solver } = this;
     let left: boolean;
     if (this.held && this.holdU > 0.4) {
@@ -607,4 +725,31 @@ export class PaperSheet {
     const i = r * columns + c;
     return solver.ground(solver.x[i]!, solver.z[i]!);
   }
+}
+
+/**
+ * Orthonormal basis, over the points of a grid, of the smooth deformations of a leaf bound at u = 0:
+ * u, u², u³ times 1, v, v². Rows of points, column by column, like the solver's.
+ */
+function smoothModes(columns: number, rows: number): Float64Array[] {
+  const modes: Float64Array[] = [];
+  for (let m = 0; m < SMOOTH; m++) {
+    const mode = new Float64Array(columns * rows);
+    for (let i = 0; i < mode.length; i++) {
+      const u = (i % columns) / (columns - 1);
+      const v = (2 * Math.floor(i / columns)) / (rows - 1) - 1;
+      mode[i] = u ** (1 + (m % 3)) * v ** Math.floor(m / 3);
+    }
+    // Twice, against loss of precision.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const other of modes) {
+        let along = 0;
+        for (let i = 0; i < mode.length; i++) along += mode[i]! * other[i]!;
+        for (let i = 0; i < mode.length; i++) mode[i] = mode[i]! - along * other[i]!;
+      }
+    }
+    const length = Math.hypot(...mode);
+    modes.push(mode.map((value) => value / length));
+  }
+  return modes;
 }

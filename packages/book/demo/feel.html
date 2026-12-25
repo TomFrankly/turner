@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Turner feel lab</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./feel.css" />
+  </head>
+  <body>
+    <main><canvas></canvas></main>
+    <p id="status" role="status">Laying out the pages…</p>
+    <form id="panel" aria-label="How the paper behaves">
+      <header>
+        <h1>How should a page feel?</h1>
+        <button type="button" id="fold" aria-expanded="true" aria-controls="settings">Hide</button>
+      </header>
+      <div id="settings">
+        <p class="hint">
+          Drag a page, let go halfway, flick it, or click it. Keys: <kbd>1</kbd> to
+          <kbd>5</kbd> change the paper, <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>0</kbd> goes back to
+          the last paper.
+        </p>
+        <div id="presets" role="group" aria-label="Papers"></div>
+        <button type="button" id="copy">Copy settings</button>
+        <div id="sliders"></div>
+        <label class="check"><input type="checkbox" id="sound" checked /> Sound</label>
+        <textarea id="text" rows="3" readonly aria-label="Settings as text"></textarea>
+      </div>
+    </form>
+    <script type="module" src="./feel.ts"></script>
+  </body>
+</html>

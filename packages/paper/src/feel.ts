@@ -1,23 +1,50 @@
 /**
- * How paper behaves in the hand and on landing, as far as it is a matter of taste rather than of
+ * How paper behaves in the hand and in the air, as far as it is a matter of taste rather than of
  * physics. The values are read on every tick, so they can be tuned while pages are turning.
  */
-export const FEEL = {
+export interface Feel {
   /**
    * How closely the fingertips follow the pointer: natural frequency of a critically damped spring,
    * 1/s; the lag is 2/ω. The calm value filters the hand's tremor and the pixel grid out of slow
    * movements, the brisk one applies from `briskSpeed` (cm/s) on.
    */
+  calmResponse: number;
+  briskResponse: number;
+  briskSpeed: number;
+  /**
+   * Rate at which the free part of a held page gives up any motion of its own and goes along with the
+   * hand, 1/s. The slowest swing of a page, some 2 Hz, needs 25 to be overdamped, the next one 60.
+   */
+  heldDamping: number;
+  /** The same for waves shorter than about half a page, held or falling, 1/s. */
+  rippleDamping: number;
+  /** Rate at which a page let go stops flapping as it falls, 1/s. Its turning is not slowed. */
+  fallDamping: number;
+  /** Bending stiffness as a multiple of that of the paper. */
+  stiffness: number;
+  /** Speed at which a page falls through the air once under way, rad/s about the spine. */
+  fallSpeed: number;
+  /** Time in which a page let go gathers that speed, s. Also how long a push by the hand lasts. */
+  inertia: number;
+  /** Angle above the stack at which the air caught beneath has halved the speed, rad. */
+  landing: number;
+  /**
+   * How far the air holds the free edge back while a page falls: the pressure on it grows with this power
+   * of the distance from the spine. 0 lets the sheet turn as one.
+   */
+  trail: number;
+}
+
+export const FEEL: Feel = {
   calmResponse: 42,
   briskResponse: 80,
   briskSpeed: 40,
-  /** Rate at which a held page stops swinging relative to the hand that carries it, 1/s. */
-  heldDamping: 9,
-  /** Rate at which a page let go stops flapping as it falls, 1/s. Its turning is not slowed. */
-  fallDamping: 35,
-  /**
-   * Air cushion that a page comes down on, g/(cm²·s): the larger, the softer and slower the
-   * landing. Real air between smooth plates gives about 0.3.
-   */
-  cushion: 1.2,
+  heldDamping: 80,
+  rippleDamping: 200,
+  fallDamping: 90,
+  stiffness: 1,
+  fallSpeed: 2.6,
+  inertia: 0.22,
+  landing: 0.35,
+  trail: 1,
 };
