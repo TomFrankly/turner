@@ -49,6 +49,8 @@ const ROD_INSIDE = 5;
  * bound towards mid-height and vanishes at the corners, where the page may hang as it likes.
  */
 const HAND_TORQUE = 2e4;
+/** Share of the time in which a page let go gives up its bend that the fingers take to part. */
+const HANDOVER = 0.25;
 /** Rate at which a slope that the page had when it was taken is straightened out, 1/s. */
 const STRAIGHTENING = 12;
 /**
@@ -181,6 +183,25 @@ export class SheetSolver {
   /** Most that the fingers can push, dyn. */
   private handForce = HAND_FORCE;
 
+  /**
+   * Forces on each point across and along the grain that would keep a page let go as bent as it was, and the
+   * share of them that acts. See `part`.
+   */
+  private readonly keptAcross: Float64Array[];
+  private readonly keptAlong: Float64Array[];
+  private kept = 0;
+  /**
+   * How far the fingers moved each point that they hold in the last tick; after they have parted also the
+   * share of it that is left, the time since then, and the time in which the bend halves.
+   */
+  private readonly partingX: Float64Array;
+  private readonly partingY: Float64Array;
+  private readonly partingZ: Float64Array;
+  private parting = 0;
+  private partingAge = 0;
+  private partingTime = 0;
+  private noting = false;
+
   private across!: BendingLine;
   private along!: BendingLine;
   private stiffness = NaN;
@@ -191,6 +212,9 @@ export class SheetSolver {
   private readonly restX: Float64Array[];
   private readonly restY: Float64Array[];
   private readonly restLength: Float64Array[];
+  /** The same shape as points relative to the spine. */
+  private readonly shapeX: Float64Array[];
+  private readonly shapeY: Float64Array[];
   /** Current length of each strip between two columns, and their sum from the spine to a column. */
   private readonly strip: Float64Array;
   private readonly reach: Float64Array;
@@ -305,9 +329,16 @@ export class SheetSolver {
     this.lineUpper = scratch();
     this.lineLambda = scratch();
 
+    this.keptAcross = [array(), array(), array()];
+    this.keptAlong = [array(), array(), array()];
+    this.partingX = array();
+    this.partingY = array();
+    this.partingZ = array();
     this.restX = [scratch(), scratch()];
     this.restY = [scratch(), scratch()];
     this.restLength = [scratch(), scratch()];
+    this.shapeX = [scratch(), scratch()];
+    this.shapeY = [scratch(), scratch()];
     this.strip = scratch();
     this.reach = scratch();
     this.loadX = scratch();
@@ -401,6 +432,29 @@ export class SheetSolver {
     }
   }
 
+  /**
+   * By how much the way from the spine to a point (x, y) relative to it, over the shoulder of the stack
+   * on that side, is longer than the straight line.
+   */
+  detour(x: number, y: number): number {
+    const side = x < 0 ? 1 : 0;
+    const restX = this.shapeX[side]!;
+    const restY = this.shapeY[side]!;
+    const length = Math.hypot(x, y);
+    let along = 0;
+    for (let c = 0; c < this.columns - 1; c++) {
+      const ax = x - restX[c]!;
+      const ay = y - restY[c]!;
+      const ex = restX[c + 1]! - restX[c]!;
+      const ey = restY[c + 1]! - restY[c]!;
+      // Seen from here, is the point above the stack?
+      const above = (ex * ay - ey * ax) * (side === 0 ? 1 : -1) >= 0;
+      if (above) return along + Math.hypot(ax, ay) - length;
+      along += Math.hypot(ex, ey);
+    }
+    return 0;
+  }
+
   private profileChanged(): boolean {
     const { profile, spineX, spineY, width } = this;
     let changed = profile[0] !== spineX || profile[1] !== spineY;
@@ -428,6 +482,10 @@ export class SheetSolver {
       const outY = this.restY[side]!;
       outX[0] = drapeX[1]! - drapeX[0]!;
       outY[0] = drapeY[1]! - drapeY[0]!;
+      for (let c = 0; c < columns; c++) {
+        this.shapeX[side]![c] = drapeX[c]! - drapeX[0]!;
+        this.shapeY[side]![c] = drapeY[c]! - drapeY[0]!;
+      }
       const lengths = this.restLength[side]!;
       for (let c = 0; c < columns - 1; c++) {
         lengths[c] = Math.hypot(drapeX[c + 1]! - drapeX[c]!, drapeY[c + 1]! - drapeY[c]!);
@@ -521,6 +579,7 @@ export class SheetSolver {
     this.handX = x;
     this.handY = y;
     this.handZ = z;
+    this.parting = 0;
     const share = Math.min(rod / (this.height / 2), 1);
     this.handForce = HAND_FORCE * (1 + share);
     this.holdSlope(share);
@@ -551,6 +610,107 @@ export class SheetSolver {
 
   letGo(): void {
     this.handCount = 0;
+    this.parting = 0;
+  }
+
+  /**
+   * The fingers part. A bent page is not let spring straight at once: the air on both sides of it and the
+   * loss in its fibres hold it back, so that it gives up half of its bend in `time` s. This is done by forces
+   * that balance those of the bend it had, and wane. The force of the fingers, now tied to the page
+   * instead of a place, bridges the moment in which these take over, so that nothing jumps.
+   */
+  part(time: number): void {
+    if (!(time > 0)) return this.letGo();
+    this.parting = 1;
+    this.partingAge = 0;
+    this.partingTime = time;
+    this.noting = true;
+  }
+
+  /** Those forces wane, and turn with the page by `angle` about the spine. */
+  private easeParting(angle: number): void {
+    if (this.parting === 0) {
+      // What the fingers do in this tick is about to be added up.
+      this.partingX.fill(0, 0, this.handCount);
+      this.partingY.fill(0, 0, this.handCount);
+      this.partingZ.fill(0, 0, this.handCount);
+    }
+    // In the first tick the fingers act as in the last one, and the bend is yet to be noted.
+    if (this.partingTime === 0 || this.noting) return;
+    this.partingAge += TICK;
+    const held = waning(this.partingAge / this.partingTime);
+    if (held < 1e-3) {
+      this.kept = this.partingTime = 0;
+      if (this.parting > 0) this.letGo();
+      return;
+    }
+    if (this.parting > 0) {
+      this.parting = waning(this.partingAge / (HANDOVER * this.partingTime));
+      if (this.parting < 1e-3) this.letGo();
+    }
+    this.kept = held - this.parting;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    for (const [fx, fy] of [
+      [this.partingX, this.partingY],
+      this.keptAcross as [Float64Array, Float64Array],
+      this.keptAlong as [Float64Array, Float64Array],
+    ] as const) {
+      for (let i = 0; i < fx.length; i++) {
+        const x = fx[i]!;
+        const y = fy[i]!;
+        fx[i] = x * cos - y * sin;
+        fy[i] = x * sin + y * cos;
+      }
+    }
+    this.balance();
+  }
+
+  /**
+   * What holds a page in its bend acts within it and does not turn it about the spine. Noted for one shape and
+   * applied to another, the forces would, so that much is taken out of them.
+   */
+  private balance(): void {
+    const { count, x, y, spineX, spineY, keptAcross, keptAlong } = this;
+    const [acrossX, acrossY] = keptAcross as [Float64Array, Float64Array];
+    const [alongX, alongY] = keptAlong as [Float64Array, Float64Array];
+    let torque = 0;
+    let inertia = 0;
+    for (let i = 0; i < count; i++) {
+      const rx = x[i]! - spineX;
+      const ry = y[i]! - spineY;
+      torque += rx * (acrossY[i]! + alongY[i]!) - ry * (acrossX[i]! + alongX[i]!);
+      inertia += rx * rx + ry * ry;
+    }
+    const spin = torque / inertia;
+    for (let i = 0; i < count; i++) {
+      acrossX[i] = acrossX[i]! + spin * (y[i]! - spineY);
+      acrossY[i] = acrossY[i]! - spin * (x[i]! - spineX);
+    }
+  }
+
+  /**
+   * Notes the forces of the bend across the grain (`stride` 1) or along it, as they were in the solve that has
+   * just been done: later in the substep other constraints move the points a little.
+   */
+  private noteBend(forces: Float64Array[], stride: number): void {
+    const { count, columns, rows, hinge, across, along, loadX, loadY } = this;
+    [this.x, this.y, this.z].forEach((q, axis) => {
+      const force = forces[axis]!.fill(0);
+      const load = axis === 0 ? loadX : axis === 1 ? loadY : undefined;
+      for (let i = 0; i < count; i++) {
+        const c = i % columns;
+        const r = (i - c) / columns;
+        if (c === 0) continue;
+        if (stride > 1) {
+          if (r > 0 && r < rows - 1) addBend(q, force, i, stride, along.stiffness[r - 1]!);
+          continue;
+        }
+        if (load) force[i] = force[i]! - load[c]!;
+        if (c === 1) force[i] = force[i]! + hinge * (q[i]! - q[i - 1]!);
+        if (c < columns - 1) addBend(q, force, i, 1, across.stiffness[c - 1]!);
+      }
+    });
   }
 
   computeNormals(): void {
@@ -581,7 +741,8 @@ export class SheetSolver {
   }
 
   /** Forces that vary slowly enough to be applied once per tick: air, internal damping, support slopes. */
-  beginTick(): void {
+  beginTick(spin: number): void {
+    this.easeParting(spin * TICK);
     const kept = Math.exp(-STRAIGHTENING * TICK);
     this.handSlopeX *= kept;
     this.handSlopeY *= kept;
@@ -733,6 +894,8 @@ export class SheetSolver {
 
   /** Forgets all motion. */
   still(): void {
+    this.kept = this.partingTime = 0;
+    this.noting = false;
     this.vx.fill(0);
     this.vy.fill(0);
     this.vz.fill(0);
@@ -752,8 +915,20 @@ export class SheetSolver {
   }
 
   private solveHand(): void {
-    const { handCount, handIndex, handWeight, x, y, z, w } = this;
+    const { handCount, handIndex, partingX, partingY, partingZ, parting, x, y, z } = this;
     if (handCount === 0) return;
+    if (parting === 0) return this.gripHand();
+    const share = parting / this.substeps;
+    for (let k = 0; k < handCount; k++) {
+      const i = handIndex[k]!;
+      x[i] = x[i]! + share * partingX[k]!;
+      y[i] = y[i]! + share * partingY[k]!;
+      z[i] = z[i]! + share * partingZ[k]!;
+    }
+  }
+
+  private gripHand(): void {
+    const { handCount, handIndex, handWeight, partingX, partingY, partingZ, x, y, z, w } = this;
     let cx = -this.handX;
     let cy = -this.handY;
     let cz = -this.handZ;
@@ -765,6 +940,9 @@ export class SheetSolver {
       cy += a * y[i]!;
       cz += a * z[i]!;
       sum += a * a * w[i]!;
+      partingX[k] = partingX[k]! - x[i]!;
+      partingY[k] = partingY[k]! - y[i]!;
+      partingZ[k] = partingZ[k]! - z[i]!;
     }
     let lambda = 1 / sum;
     const force = (Math.sqrt(cx * cx + cy * cy + cz * cz) * lambda) / (this.h * this.h);
@@ -777,6 +955,12 @@ export class SheetSolver {
       z[i] = z[i]! + s * cz;
     }
     if (this.slopeCompliance < Infinity) this.solveSlope();
+    for (let k = 0; k < handCount; k++) {
+      const i = handIndex[k]!;
+      partingX[k] = partingX[k]! + x[i]!;
+      partingY[k] = partingY[k]! + y[i]!;
+      partingZ[k] = partingZ[k]! + z[i]!;
+    }
   }
 
   private solveSlope(): void {
@@ -805,15 +989,21 @@ export class SheetSolver {
    * factorisation, computed at construction, solves them all exactly however stiff the paper is.
    */
   private solveBending(): void {
+    const { along, keptAcross, keptAlong } = this;
+    const { noting } = this;
     for (let r = 0; r < this.rows; r++) this.solveRow(r * this.columns);
-    this.solveColumns(this.x, this.along);
-    this.solveColumns(this.y, this.along);
-    this.solveColumns(this.z, this.along);
+    if (noting) this.noteBend(keptAcross, 1);
+    this.solveColumns(this.x, along, keptAlong[0]!);
+    this.solveColumns(this.y, along, keptAlong[1]!);
+    this.solveColumns(this.z, along, keptAlong[2]!);
+    if (noting) this.noteBend(keptAlong, this.columns);
+    this.noting = false;
   }
 
   /** Solved relative to the bound edge at `o`, which bending forces cannot see. */
   private solveRow(o: number): void {
-    const { x, y, z, loadX, loadY } = this;
+    const { x, y, z, loadX, loadY, kept } = this;
+    const [keptX, keptY, keptZ] = this.keptAcross as [Float64Array, Float64Array, Float64Array];
     const { l1, l2, pivot, size, inertia } = this.across;
     const ox = x[o]!;
     const oy = y[o]!;
@@ -830,9 +1020,9 @@ export class SheetSolver {
       const m = k === size - 1 ? inertia / 2 : inertia;
       const a = l1[k]!;
       const b = l2[k]!;
-      const qx = m * (x[i]! - ox) + loadX[k + 1]! - a * x1 - b * x2;
-      const qy = m * (y[i]! - oy) + loadY[k + 1]! - a * y1 - b * y2;
-      const qz = m * (z[i]! - oz) - a * z1 - b * z2;
+      const qx = m * (x[i]! - ox) + loadX[k + 1]! + kept * keptX[i]! - a * x1 - b * x2;
+      const qy = m * (y[i]! - oy) + loadY[k + 1]! + kept * keptY[i]! - a * y1 - b * y2;
+      const qz = m * (z[i]! - oz) + kept * keptZ[i]! - a * z1 - b * z2;
       x[i] = qx;
       y[i] = qy;
       z[i] = qz;
@@ -866,8 +1056,8 @@ export class SheetSolver {
     }
   }
 
-  private solveColumns(q: Float64Array, line: BendingLine): void {
-    const { columns } = this;
+  private solveColumns(q: Float64Array, line: BendingLine, force: Float64Array): void {
+    const { columns, kept } = this;
     const { l1, l2, pivot, size, inertia } = line;
     for (let k = 0; k < size; k++) {
       const m = k === 0 || k === size - 1 ? inertia / 2 : inertia;
@@ -876,7 +1066,7 @@ export class SheetSolver {
       const up1 = k > 0 ? columns : 0;
       const up2 = k > 1 ? 2 * columns : 0;
       for (let i = k * columns + 1, end = (k + 1) * columns; i < end; i++) {
-        q[i] = m * q[i]! - a * q[i - up1]! - b * q[i - up2]!;
+        q[i] = m * q[i]! + kept * force[i]! - a * q[i - up1]! - b * q[i - up2]!;
       }
     }
     for (let k = size - 1; k >= 0; k--) {
@@ -1200,6 +1390,26 @@ export class SheetSolver {
       pz[i] = pz[i]! + rebound * nz;
     }
   }
+}
+
+/** Adds to `force` what holds the points on either side of `i` in their bend. */
+function addBend(
+  q: Float64Array,
+  force: Float64Array,
+  i: number,
+  stride: number,
+  stiffness: number,
+): void {
+  const f = stiffness * (q[i - stride]! - 2 * q[i]! + q[i + stride]!);
+  force[i - stride] = force[i - stride]! + f;
+  force[i] = force[i]! - 2 * f;
+  force[i + stride] = force[i + stride]! + f;
+}
+
+/** Falls from 1 at 0, with no slope at first, to ½ at 1 and a tenth at 2.3. */
+function waning(age: number): number {
+  const t = 1.678 * age;
+  return (1 + t) * Math.exp(-t);
 }
 
 /** One-sided difference that ignores cliffs, such as the edge of a page stack. */

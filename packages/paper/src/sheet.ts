@@ -29,6 +29,11 @@ const HAND_SPEED = 420;
 /** Paper cannot be folded tighter than this by the hand alone, cm. */
 const TIGHTEST_CURL = 1.5;
 const TAUTNESS = 2.2;
+/**
+ * Least distance of an anchor that counts, cm. Drawn towards the middle, a corner tightens the paper next to its
+ * own end of the spine, which would have to leave the binding askew; it folds over instead.
+ */
+const NEAREST_ANCHOR = 4;
 /** A page falling this near its stack, rad, still keeps this speed, rad/s, so that it does arrive. */
 const ARRIVAL = 0.12;
 /** The air caught under a landing page brakes it within this time, s. */
@@ -204,10 +209,14 @@ export class PaperSheet {
 
   /** Lets go. The sheet keeps its velocity, so a flick carries it over. */
   release(): void {
+    this.part(FEEL.unbending);
+  }
+
+  private part(unbending: number): void {
     if (!this.held) return;
     this.held = false;
     this.fallRate = NaN;
-    this.solver.letGo();
+    this.solver.part(unbending);
     this.wake();
   }
 
@@ -216,7 +225,8 @@ export class PaperSheet {
     if (!this.held) return;
     const spin = Math.abs(this.handSpin());
     const force = Math.min(Math.max((spin - GENTLE_THROW) / (HARD_THROW - GENTLE_THROW), 0), 1);
-    this.release();
+    // It has less time to unbend in before it lands.
+    this.part(FEEL.unbending * (1 - force));
     this.pace = 1 + (FASTEST_THROW - 1) * force;
     this.heading = side;
     this.committed = true;
@@ -389,14 +399,14 @@ export class PaperSheet {
     this.solver.stiffen(FEEL.stiffness);
     // A page in the hand should not seem to stick to the stack.
     this.solver.clinging = !this.grabbed;
+    const spin = this.held ? this.handSpin() : this.pageSpin();
     if (this.held) {
-      this.steady(FEEL.heldDamping, this.handSpin());
+      this.steady(FEEL.heldDamping, spin);
     } else if (!this.grabbed) {
-      const spin = this.pageSpin();
       this.steady(FEEL.fallDamping, spin);
       this.float(spin);
     }
-    this.solver.beginTick();
+    this.solver.beginTick(spin);
   }
 
   /** @internal */
@@ -486,16 +496,29 @@ export class PaperSheet {
     const dx = x - solver.spineX;
     const dy = y - solver.spineY;
     const dz = z - anchorZ;
-    const radius = Math.hypot(dx, dy);
-    const far = this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1);
+    const far = Math.max(
+      this.height / 2 + Math.abs(anchorZ) * (dz * anchorZ > 0 ? 1 : -1),
+      NEAREST_ANCHOR,
+    );
     const b = far * TAUTNESS;
-    const distance = Math.hypot(radius, Math.abs(dz) + b);
-    const shrink = Math.min(Math.sqrt(b * b + reach * reach) / distance, 1);
-    const slide = (Math.abs(dz) + b) * shrink - b;
-    const kept = slide > 0 ? shrink : Math.min(reach / radius, 1);
+    let kept = 1;
+    let slide = Math.abs(dz);
+    // Drawn over the shoulder of a stack, the paper has further to go than as the crow flies.
+    for (let pass = 0; pass < 2; pass++) {
+      const radius = Math.hypot(dx, dy) * kept;
+      if (radius < 1e-6) break;
+      const detour = solver.detour(dx * kept, dy * kept);
+      const around = radius + detour;
+      const distance = Math.hypot(around, slide + b);
+      const shrink = Math.min(Math.sqrt(b * b + reach * reach) / distance, 1);
+      const slid = (slide + b) * shrink - b;
+      const allowed = slid > 0 ? around * shrink : Math.min(reach, around);
+      slide = Math.max(slid, 0);
+      kept *= Math.max(allowed - detour, 0) / radius;
+    }
     goal[0] = solver.spineX + dx * kept;
     goal[1] = solver.spineY + dy * kept;
-    goal[2] = anchorZ + Math.sign(dz) * Math.max(slide, 0) + solver.handShift;
+    goal[2] = anchorZ + Math.sign(dz) * slide + solver.handShift;
   }
 
   private moveHand(): void {

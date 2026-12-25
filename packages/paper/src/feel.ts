@@ -26,6 +26,8 @@ export interface Feel {
   fallSpeed: number;
   /** Time in which a page let go gathers that speed, s. Also how long a push by the hand lasts. */
   inertia: number;
+  /** Time in which a bent page let go gives up half of its bend, s. 0 lets it spring straight. */
+  unbending: number;
   /** Angle above the stack at which the air caught beneath has halved the speed, rad. */
   landing: number;
   /**
@@ -45,6 +47,7 @@ export const FEEL: Feel = {
   stiffness: 1.87,
   fallSpeed: 2.23,
   inertia: 0.22,
+  unbending: 0.08,
   landing: 0.35,
   trail: 1,
 };

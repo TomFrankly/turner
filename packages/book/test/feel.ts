@@ -65,6 +65,8 @@ export interface Script {
   duration: number;
   /** Omitted for a turn by keyboard. */
   path?: Path;
+  /** Sees the leaf in every frame. */
+  each?: (leaf: FlyingLeaf) => void;
 }
 
 export class Rig {
@@ -196,8 +198,10 @@ export class Rig {
       }
       book.update(dt);
       const { leaf } = this;
-      if (leaf) frames.push(this.snapshot(leaf, time, u, v));
-      else if (frames.length > 0 && (!path || !down)) break;
+      if (leaf) {
+        script.each?.(leaf);
+        frames.push(this.snapshot(leaf, time, u, v));
+      } else if (frames.length > 0 && (!path || !down)) break;
     }
     return frames;
   }

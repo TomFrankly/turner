@@ -821,7 +821,7 @@ export class BookObject extends Group<BookEventMap> {
           this.model.land(flight, (settled) => this.settle(settled));
         }
       }
-      leaf.update(dt);
+      leaf.update(dt, this.groundOf(leaf.flight, 'left'), this.groundOf(leaf.flight, 'right'));
       if (!leaf.inUse) this.group.remove(sheet);
       else if (leaf.flight && !sheet.atRest) {
         this.report('page', 'move', leaf.edge, leaf.edgeVelocity, 1);

@@ -27,6 +27,12 @@ const LANDING_PROGRESS = 0.98;
 const TOUCH_SHARE = 0.3;
 const TOUCH_DISTANCE = 0.25;
 const TOUCH_PROGRESS = 0.85;
+/** Height above a stack below which nothing of the leaf is drawn, cm. */
+const CLEARANCE = 0.01;
+/** Depth in a stack at which a point is shaded like the page that it lies on, cm. */
+const PRESSED = 0.1;
+/** What hangs out past head and foot by more than this may hang lower, cm. */
+const OVERHANG = 0.3;
 /** Edge speed of a leaf turned briskly by hand, cm/s, and how quickly past speed is forgotten, s. */
 const BRISK = 60;
 const MOMENTUM_MEMORY = 0.35;
@@ -66,6 +72,7 @@ export class FlyingLeaf {
   private weight = 0;
   private profile: StackProfile | null = null;
   private readonly point = { x: 0, y: 0 };
+  private readonly place = { x: 0, y: 0, nx: 0, ny: 1 };
 
   constructor(
     dimensions: BookDimensions,
@@ -187,8 +194,8 @@ export class FlyingLeaf {
     this.mesh.visible = false;
   }
 
-  /** Rebuilds the mesh after the simulation has been stepped. */
-  update(dt: number): void {
+  /** Rebuilds the mesh after the simulation has been stepped. The stacks are those on either side of it. */
+  update(dt: number, left: StackProfile, right: StackProfile): void {
     this.weight += this.flight ? dt / LIFT_BLEND : -dt / LANDING_BLEND;
     this.weight = Math.max(0, Math.min(1, this.weight));
     if (!this.flight && this.weight === 0) {
@@ -196,6 +203,7 @@ export class FlyingLeaf {
       return;
     }
     this.surface.update(this.sheet.positions);
+    this.clear(left, right);
     if (this.weight < 1 && this.profile) this.blend(this.profile);
     const { position, normal } = this.mesh.geometry.attributes;
     (position as BufferAttribute).needsUpdate = true;
@@ -221,6 +229,44 @@ export class FlyingLeaf {
     const { columns, rows, positions } = this.surface;
     const i = ((rows >> 1) * columns + columns - 1) * 3;
     this.edge.set(positions[i]!, positions[i + 1]!, positions[i + 2]!);
+  }
+
+  /**
+   * Brings to the surface what is drawn inside a stack. Contact is only made at the points of the grid, and the
+   * chords between them cut the shoulders of the stacks at the gutter, where the page would seem to come
+   * off the spine; a corner bent up sharply can sag between them as well.
+   */
+  private clear(left: StackProfile, right: StackProfile): void {
+    const { columns, positions, normals } = this.surface;
+    const { spineX } = this.sheet.solver;
+    const { place } = this;
+    const half = this.dimensions.pageHeight / 2;
+    const peak = Math.max(left.peak, right.peak) + CLEARANCE;
+    for (let i = 0; i < positions.length; i += 3) {
+      if (positions[i + 1]! >= peak || i % (columns * 3) === 0) continue;
+      const x = positions[i]!;
+      const y = positions[i + 1]!;
+      const isLeft = x < spineX;
+      const stack = isLeft ? left : right;
+      if (stack.thickness === 0 || y >= stack.heightAt(x) + CLEARANCE) continue;
+      const out = Math.max(0, Math.abs(positions[i + 2]!) - half) / OVERHANG;
+      if (out >= 1) continue;
+      stack.nearest(x, y, place);
+      const lift = (1 - out) * (1 - out);
+      const depth = Math.sqrt((place.x - x) ** 2 + (place.y - y) ** 2);
+      positions[i] = x + (place.x + place.nx * CLEARANCE - x) * lift;
+      positions[i + 1] = y + (place.y + place.ny * CLEARANCE - y) * lift;
+      // The recto of a leaf on the left faces down.
+      const sign = isLeft ? -1 : 1;
+      const share = lift * Math.min(1, depth / PRESSED);
+      const nx = normals[i]! + (sign * place.nx - normals[i]!) * share;
+      const ny = normals[i + 1]! + (sign * place.ny - normals[i + 1]!) * share;
+      const nz = normals[i + 2]! * (1 - share);
+      const scale = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+      normals[i] = nx * scale;
+      normals[i + 1] = ny * scale;
+      normals[i + 2] = nz * scale;
+    }
   }
 
   private blend(profile: StackProfile): void {

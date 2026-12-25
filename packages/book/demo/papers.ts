@@ -9,6 +9,7 @@ export interface Paper {
   stiffness: number;
   follow: number;
   calm: number;
+  unbending: number;
 }
 
 export interface Setting {
@@ -26,32 +27,87 @@ export const SETTINGS: readonly Setting[] = [
   { key: 'stiffness', label: 'Stiffness', ends: ['limp', 'stiff'] },
   { key: 'follow', label: 'Follow', ends: ['trails the hand', 'glued to it'] },
   { key: 'calm', label: 'Calm in the hand', ends: ['lively', 'still'] },
+  { key: 'unbending', label: 'Unbending', ends: ['springs straight', 'eases straight'] },
 ];
 
 export const PAPERS: readonly { name: string; paper: Paper }[] = [
   {
     name: 'Book paper',
-    paper: { weight: 5, air: 6, landing: 5, curl: 5, stiffness: 7.5, follow: 8, calm: 7.5 },
+    paper: {
+      weight: 5,
+      air: 6,
+      landing: 5,
+      curl: 5,
+      stiffness: 7.5,
+      follow: 8,
+      calm: 7.5,
+      unbending: 5,
+    },
   },
   {
     name: 'Softer paper',
-    paper: { weight: 5, air: 5, landing: 5, curl: 5, stiffness: 5, follow: 5, calm: 7 },
+    paper: {
+      weight: 5,
+      air: 5,
+      landing: 5,
+      curl: 5,
+      stiffness: 5,
+      follow: 5,
+      calm: 7,
+      unbending: 6,
+    },
   },
   {
     name: 'Light novel',
-    paper: { weight: 2, air: 4, landing: 4, curl: 7, stiffness: 2, follow: 7, calm: 5 },
+    paper: {
+      weight: 2,
+      air: 4,
+      landing: 4,
+      curl: 7,
+      stiffness: 2,
+      follow: 7,
+      calm: 5,
+      unbending: 4,
+    },
   },
   {
     name: 'Heavy paper',
-    paper: { weight: 8, air: 4, landing: 6, curl: 2, stiffness: 9, follow: 4, calm: 8 },
+    paper: {
+      weight: 8,
+      air: 4,
+      landing: 6,
+      curl: 2,
+      stiffness: 9,
+      follow: 4,
+      calm: 8,
+      unbending: 3,
+    },
   },
   {
     name: 'Slow and floating',
-    paper: { weight: 6, air: 8, landing: 9, curl: 7, stiffness: 4, follow: 4, calm: 9 },
+    paper: {
+      weight: 6,
+      air: 8,
+      landing: 9,
+      curl: 7,
+      stiffness: 4,
+      follow: 4,
+      calm: 9,
+      unbending: 8,
+    },
   },
   {
     name: 'Quick and lively',
-    paper: { weight: 1, air: 1, landing: 1, curl: 3, stiffness: 5, follow: 7, calm: 1 },
+    paper: {
+      weight: 1,
+      air: 1,
+      landing: 1,
+      curl: 3,
+      stiffness: 5,
+      follow: 7,
+      calm: 1,
+      unbending: 1,
+    },
   },
 ];
 
@@ -71,6 +127,7 @@ export function feelOf(paper: Paper): Partial<Feel> {
     fallSpeed: between(paper.air, 9, 2.6, 1.2),
     landing: between(paper.landing, 0.05, 0.35, 1),
     trail: paper.curl / 5,
+    unbending: between(paper.unbending, 0.02, 0.08, 0.32),
   };
 }
 

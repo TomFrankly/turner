@@ -126,6 +126,7 @@ export class StackProfile {
   /** -1 for the left-hand stack, which is solved as the mirror image of a right-hand one. */
   private readonly mirror: 1 | -1;
   private readonly heights = new Float32Array(HEIGHT_SAMPLES);
+  private highest = -Infinity;
 
   constructor(dimensions: BookDimensions, side: 'left' | 'right', layers = 10) {
     this.dimensions = dimensions;
@@ -182,6 +183,37 @@ export class StackProfile {
     out.y = this.y[a]! + (this.y[b]! - this.y[a]!) * t;
   }
 
+  /** Height of the highest point of the visible page. */
+  get peak(): number {
+    return this.highest;
+  }
+
+  /** The point of the visible page nearest to (x, y), and its upward normal there. */
+  nearest(x: number, y: number, out: { x: number; y: number; nx: number; ny: number }): void {
+    const { top, columns } = this;
+    // It is no further than the point straight above or below, give or take the coarseness of the samples.
+    let least = (Math.abs(this.heightAt(x) - y) + 0.05) ** 2;
+    for (let i = top; i < top + columns - 1; i++) {
+      const ax = this.x[i]!;
+      const ay = this.y[i]!;
+      const ex = this.x[i + 1]! - ax;
+      const aside = Math.max(Math.min(ax, ax + ex) - x, x - Math.max(ax, ax + ex), 0);
+      if (aside * aside >= least) continue;
+      const ey = this.y[i + 1]! - ay;
+      const along = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey || 1);
+      const t = Math.min(1, Math.max(0, along));
+      const px = ax + ex * t;
+      const py = ay + ey * t;
+      const distance = (x - px) ** 2 + (y - py) ** 2;
+      if (distance >= least) continue;
+      least = distance;
+      out.x = px;
+      out.y = py;
+      out.nx = this.nx[i]! + (this.nx[i + 1]! - this.nx[i]!) * t;
+      out.ny = this.ny[i]! + (this.ny[i + 1]! - this.ny[i]!) * t;
+    }
+  }
+
   private get extent(): number {
     return boardReach(this.dimensions) + blockThickness(this.dimensions);
   }
@@ -189,6 +221,8 @@ export class StackProfile {
   private sampleHeights(): void {
     const { heights, x, y, top, columns, extent } = this;
     heights.fill(-Infinity);
+    this.highest = -Infinity;
+    for (let i = top; i < top + columns; i++) this.highest = Math.max(this.highest, y[i]!);
     const scale = (HEIGHT_SAMPLES - 1) / (2 * extent);
     for (let i = 0; i < columns - 1; i++) {
       let a = (x[top + i]! + extent) * scale;

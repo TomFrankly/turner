@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bookAt } from './book-profiles.ts';
 import { carry, type Lift } from './grabs.ts';
+import type { PaperSheet } from '../src/index.ts';
 import { FRAME } from './gestures.ts';
 
 // A sheet hardly stretches, so it bends in one direction at a time and cannot dome up around the fingers.
@@ -84,19 +85,33 @@ it('treats head and foot alike', () => {
 it.each([0.9, 0.5].flatMap((u) => [0.5, 0.3, 0.1].map((v) => [u, v] as const)))(
   'does not jump when taken out of the air at (%f, %f)',
   (u, v) => {
-    const { sheet } = carry({ u: 0.97, v: 0.05, duration: 2, side: 'right', ...middle }, 0.3);
-    sheet.release();
-    for (let frame = 0; frame < 3; frame++) sheet.step(FRAME);
-    sheet.grab(u, v);
-    const { positions } = sheet;
-    const before = positions.slice();
-    for (let frame = 0; frame < 12; frame++) {
-      before.set(positions);
+    const fly = (frames: number) => {
+      const { sheet } = carry({ u: 0.97, v: 0.05, duration: 2, side: 'right', ...middle }, 0.3);
+      sheet.release();
+      for (let frame = 0; frame < frames; frame++) sheet.step(FRAME);
+      return sheet;
+    };
+    const steps = (sheet: PaperSheet) => {
+      const before = sheet.positions.slice();
       sheet.step(FRAME);
-      for (let i = 0; i < before.length; i += 3) {
-        const moved = [0, 1, 2].map((k) => positions[i + k]! - before[i + k]!);
-        expect(Math.hypot(...moved)).toBeLessThan(0.6);
-      }
-    }
+      return sheet.positions.map((p, i) => p - before[i]!);
+    };
+    const longest = (step: Float32Array | Float64Array) => {
+      let most = 0;
+      for (let i = 0; i < step.length; i += 3)
+        most = Math.max(most, Math.hypot(step[i]!, step[i + 1]!, step[i + 2]!));
+      return most;
+    };
+
+    // Once it has unbent, a page moves little.
+    const calm = fly(20);
+    calm.grab(u, v);
+    for (let frame = 0; frame < 12; frame++) expect(longest(steps(calm))).toBeLessThan(0.6);
+
+    // While it still unbends it moves anyway; being taken changes that only a little.
+    const free = steps(fly(3));
+    const taken = fly(3);
+    taken.grab(u, v);
+    expect(longest(steps(taken).map((step, i) => step - free[i]!))).toBeLessThan(0.6);
   },
 );
