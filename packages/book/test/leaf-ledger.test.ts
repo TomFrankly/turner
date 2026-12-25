@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LeafLedger, riffleChunk, spreadOfPage } from '../src/leaf-ledger.ts';
+import { LeafLedger, nextHandful, spreadOfPage } from '../src/leaf-ledger.ts';
 
 describe('spreadOfPage', () => {
   it('puts even pages on the right and odd ones on the left of the same spread', () => {
@@ -66,6 +66,8 @@ describe('LeafLedger', () => {
       const flight = ledger.flights[random(Math.max(1, ledger.flights.length))];
       if (random(3) === 0) ledger.launch(random(2) ? 'left' : 'right', 1 + random(9));
       else if (flight && random(4) === 0) ledger.redirect(flight, random(2) ? 'left' : 'right');
+      else if (flight && random(3) === 0 && flight.last > flight.first)
+        ledger.split(flight, random(2) ? 'left' : 'right', 1 + random(flight.last - flight.first));
       else if (flight) ledger.land(flight);
 
       let next = ledger.restingLeft;
@@ -80,12 +82,25 @@ describe('LeafLedger', () => {
   });
 });
 
-it('riffles any distance in a modest number of sheets, ending one leaf at a time', () => {
-  for (const distance of [1, 2, 7, 50, 188, 600]) {
-    const chunks: number[] = [];
-    for (let left = distance; left > 0; left -= chunks.at(-1)!) chunks.push(riffleChunk(left));
-    expect(chunks.reduce((a, b) => a + b)).toBe(distance);
-    expect(chunks.length).toBeLessThan(30);
-    expect(chunks.at(-1)).toBe(1);
+it('takes a few leaves one by one, and more in one block with some loose ones after it', () => {
+  for (const distance of [1, 2, 6, 7, 11, 50, 188, 600]) {
+    const handfuls: number[] = [];
+    for (let left = distance; left > 0; left -= handfuls.at(-1)!) handfuls.push(nextHandful(left));
+    expect(handfuls.reduce((a, b) => a + b)).toBe(distance);
+    expect(handfuls.length).toBeLessThan(7);
+    expect(handfuls.slice(1).every((leaves) => leaves === 1)).toBe(true);
+    expect(handfuls[0]! > 1).toBe(distance > 6);
   }
+});
+
+it('parts a block in the air without losing a leaf', () => {
+  const ledger = new LeafLedger(60, 10);
+  const block = ledger.launch('left', 30)!;
+  const part = ledger.split(block, 'right', 12);
+  expect([block.first, block.last, part.first, part.last]).toEqual([10, 27, 28, 39]);
+  ledger.redirect(part, 'right');
+  expect(ledger.spread).toBe(28);
+  ledger.land(part);
+  ledger.land(block);
+  expect([ledger.restingLeft, ledger.restingRight]).toEqual([28, 28]);
 });

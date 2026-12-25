@@ -79,6 +79,12 @@ button[aria-pressed='true'] {
   gap: 4px;
   margin-bottom: 10px;
 }
+#jumps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-top: 10px;
+}
 #presets button {
   text-align: left;
 }

@@ -1,14 +1,20 @@
 export type Side = 'left' | 'right';
 
-/** One sheet in the air. It stands for leaves `first`..`last`, several of them during a riffle. */
+/** Leaves `first`..`last` in the air together: a single one, or a block of them. */
 export interface Flight {
   readonly id: number;
-  readonly first: number;
-  readonly last: number;
+  first: number;
+  last: number;
+  /** Moves as a solid block. */
+  readonly block: boolean;
   /** The stack it is heading for. */
   side: Side;
   landed: boolean;
+  /** It has been heard to come down. */
+  touched: boolean;
 }
+
+export const leavesIn = (flight: Flight): number => flight.last - flight.first + 1;
 
 /**
  * Keeps account of where every leaf is: resting on the left, in the air, or resting on the right.
@@ -68,10 +74,24 @@ export class LeafLedger {
       if (last < first) return undefined;
       this.left = first;
     }
-    const flight: Flight = { id: this.nextId++, first, last, side, landed: false };
+    const flight: Flight = {
+      id: this.nextId++,
+      first,
+      last,
+      block: last > first,
+      side,
+      landed: false,
+      touched: false,
+    };
     if (side === 'left') this.flights.push(flight);
     else this.flights.unshift(flight);
     return flight;
+  }
+
+  /** Lays every leaf on one side or the other, with none left in the air. */
+  lay(leavesTurned: number): void {
+    this.flights.length = 0;
+    this.left = this.right = leavesTurned;
   }
 
   /** The airborne sheet nearest to changing its mind in favour of `side`. */
@@ -83,6 +103,33 @@ export class LeafLedger {
     return undefined;
   }
 
+  /**
+   * Parts a block in the air. The `count` leaves on its `side` become a block of their own, which is returned;
+   * both are still bound for where the whole one was.
+   */
+  split(flight: Flight, side: Side, count: number): Flight {
+    const at = this.flights.indexOf(flight);
+    const part: Flight = { ...flight, id: this.nextId++ };
+    if (side === 'left') {
+      part.last = flight.first + count - 1;
+      flight.first = part.last + 1;
+      this.flights.splice(at, 0, part);
+    } else {
+      part.first = flight.last - count + 1;
+      flight.last = part.first - 1;
+      this.flights.splice(at + 1, 0, part);
+    }
+    return part;
+  }
+
+  /** Adds to a block in the air the leaves next to it, which are bound for the same side. */
+  merge(block: Flight, other: Flight): void {
+    block.first = Math.min(block.first, other.first);
+    block.last = Math.max(block.last, other.last);
+    block.landed = block.touched = false;
+    this.flights.splice(this.flights.indexOf(other), 1);
+  }
+
   /** Changes where a sheet is bound for; sheets that would be in its way are sent along. */
   redirect(flight: Flight, side: Side): void {
     const at = this.flights.indexOf(flight);
@@ -92,7 +139,7 @@ export class LeafLedger {
       const f = this.flights[i]!;
       if (f.side !== side) {
         f.side = side;
-        f.landed = false;
+        f.landed = f.touched = false;
       }
     }
   }
@@ -121,10 +168,19 @@ export function spreadOfPage(pageIndex: number, leafCount: number): number {
   return Math.max(0, Math.min(leafCount, Math.ceil(pageIndex / 2)));
 }
 
+/** Up to this many leaves are turned one by one. */
+export const FEW = 6;
+
 /**
- * How many leaves the next sheet of a riffle carries with `remaining` still to go. A long way off
- * they go over by the handful, and the last few one at a time.
+ * How many leaves to take next with `remaining` still to turn. A hand skipping far takes them all in one
+ * block, but for a few loose ones that follow, so that the arrival can be seen.
  */
-export function riffleChunk(remaining: number): number {
-  return Math.max(1, Math.ceil((remaining - 3) / 5));
+export function nextHandful(remaining: number): number {
+  if (remaining <= FEW) return 1;
+  return remaining - (remaining < 12 ? 2 : 3);
+}
+
+/** Seconds in which a hand turns over a block of leaves: thicker ones are heavier. */
+export function blockTime(leaves: number): number {
+  return 1.1 + 0.25 * Math.min(1, leaves / 250);
 }

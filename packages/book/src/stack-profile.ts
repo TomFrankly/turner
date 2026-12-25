@@ -6,6 +6,8 @@ const BEND_POINTS = 22;
 const FLAT_POINTS = 26;
 const BEND_QUADRATURE = 12;
 const HEIGHT_SAMPLES = 512;
+/** Points along each leaf. */
+export const LEAF_POINTS = BEND_POINTS + FLAT_POINTS + 1;
 
 /** Direction of a leaf along its bend: 1 at the spine easing to 0, with no jump in curvature. */
 function bend(t: number): number {
@@ -18,18 +20,98 @@ function swellSlope(t: number): number {
   return 45.56 * t * r * r * r * (2 - 6 * t);
 }
 
+/** Where `layLeaf` writes: points, unit normals on the upper side, and distance from the spine, 0..1. */
+export interface LeafCurves {
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly nx: Float32Array;
+  readonly ny: Float32Array;
+  readonly u: Float32Array;
+}
+
+/**
+ * Cross-section of one bound leaf, `depth` cm from a board at the angle `board`. It leaves the spine at right
+ * angles, bends through the angle between spine and board, and runs on parallel to the board. `curl` turns
+ * its outer part further from the board, by that many radians at the fore-edge.
+ *
+ * `mirror` is 1 for leaves counted from the back board and -1 for those counted from the front one, whose
+ * angles are measured from the left. Both agree on a leaf at right angles to the spine.
+ */
+export function layLeaf(
+  d: BookDimensions,
+  pose: BookPose,
+  mirror: 1 | -1,
+  board: number,
+  depth: number,
+  curl: number,
+  out: LeafCurves,
+  at: number,
+): void {
+  const total = blockThickness(d);
+  const width = d.pageWidth;
+  const tilt = pose.tilt * mirror;
+  const hingeX = (mirror < 0 ? pose.leftHingeX : pose.rightHingeX) * mirror;
+  const hingeY = mirror < 0 ? pose.leftHingeY : pose.rightHingeY;
+  const sin = Math.sin(tilt);
+  const cos = Math.cos(tilt);
+  const turn = Math.PI / 2 - tilt - board;
+  let integral = 0;
+  for (let i = 0; i < BEND_QUADRATURE; i++) {
+    integral += Math.sin(turn * bend((i + 0.5) / BEND_QUADRATURE)) / BEND_QUADRATURE;
+  }
+
+  const across = total > 0 ? depth / total : 0;
+  const bulge = pose.round * 4 * across * (1 - across);
+  const bound = depth + BOARD_GAP;
+  let px = hingeX - cos * bound - sin * bulge;
+  let py = hingeY + sin * bound - cos * bulge;
+  const start = (py - hingeY) * Math.cos(board) - (px - hingeX) * Math.sin(board);
+  const rise = bound - start;
+  const length = Math.min(
+    width * 0.8,
+    Math.max(0.03, Math.abs(integral) > 1e-4 ? rise / integral : 0),
+  );
+  // Paper resists lying flat: leaves arch up a little beyond the bend, more so near the top.
+  const openness = Math.sin(Math.min(Math.PI, Math.max(0, turn)) / 2) ** 2;
+  const swell = 0.26 * openness * (depth / (depth + 0.5)) * across;
+  const angleAt = (s: number) =>
+    board +
+    turn * bend(s / length) +
+    (swell * swellSlope(s / width)) / width +
+    curl * (s / width) * (s / width);
+
+  let s = 0;
+  for (let i = 0; i < LEAF_POINTS; i++) {
+    const next =
+      i <= BEND_POINTS
+        ? (length * i) / BEND_POINTS
+        : length + (width - length) * ((i - BEND_POINTS) / FLAT_POINTS);
+    const step = next - s;
+    if (step > 0) {
+      const angle = angleAt(s + step / 2);
+      px += Math.cos(angle) * step;
+      py += Math.sin(angle) * step;
+    }
+    s = next;
+    const angle = angleAt(s);
+    out.x[at + i] = px * mirror;
+    out.y[at + i] = py;
+    out.nx[at + i] = -Math.sin(angle) * mirror;
+    out.ny[at + i] = Math.cos(angle);
+    out.u[at + i] = s / width;
+  }
+}
+
 /**
  * Cross-section of the leaves lying on one board.
  *
- * Every leaf leaves the spine at right angles, bends through the angle between spine and board, and
- * then runs parallel to the board at its own depth in the stack. The length of the bend follows from
- * that depth, so successive leaves nest without crossing, and since all leaves are equally long the
- * fore-edge fans out by itself.
+ * The length of a leaf's bend follows from its depth in the stack, so successive leaves nest without
+ * crossing, and since all leaves are equally long the fore-edge fans out by itself.
  *
  * Curves are stored per layer, from the board (layer 0) to the visible page (the last layer).
  */
 export class StackProfile {
-  readonly columns = BEND_POINTS + FLAT_POINTS + 1;
+  readonly columns = LEAF_POINTS;
   readonly layers: number;
   readonly x: Float32Array;
   readonly y: Float32Array;
@@ -62,65 +144,16 @@ export class StackProfile {
     return (this.layers - 1) * this.columns;
   }
 
-  update(pose: BookPose): void {
+  /** Lays `leaves` leaves on the board, by default as many as the posture says lie on this side. */
+  update(pose: BookPose, leaves?: number): void {
     const { dimensions: d, mirror, layers } = this;
-    const total = blockThickness(d);
     const isLeft = mirror < 0;
-    const leaves = isLeft ? pose.leavesTurned : d.leafCount - pose.leavesTurned;
+    leaves ??= isLeft ? pose.leavesTurned : d.leafCount - pose.leavesTurned;
     this.thickness = leaves * d.leafThickness;
-    const tilt = pose.tilt * mirror;
     const board = isLeft ? Math.PI - pose.leftBoardAngle : pose.rightBoardAngle;
-    const hingeX = (isLeft ? pose.leftHingeX : pose.rightHingeX) * mirror;
-    const hingeY = isLeft ? pose.leftHingeY : pose.rightHingeY;
-    const sin = Math.sin(tilt);
-    const cos = Math.cos(tilt);
-    const boardNormalX = -Math.sin(board);
-    const boardNormalY = Math.cos(board);
-    const turn = Math.PI / 2 - tilt - board;
-
-    let integral = 0;
-    for (let i = 0; i < BEND_QUADRATURE; i++) {
-      integral += Math.sin(turn * bend((i + 0.5) / BEND_QUADRATURE)) / BEND_QUADRATURE;
-    }
-
     for (let layer = 0; layer < layers; layer++) {
       const depth = (this.thickness * layer) / (layers - 1);
-      const across = total > 0 ? depth / total : 0;
-      const bulge = pose.round * 4 * across * (1 - across);
-      const bound = depth + BOARD_GAP;
-      let px = hingeX - cos * bound - sin * bulge;
-      let py = hingeY + sin * bound - cos * bulge;
-      const start = (px - hingeX) * boardNormalX + (py - hingeY) * boardNormalY;
-      const rise = bound - start;
-      const length = Math.min(
-        d.pageWidth * 0.8,
-        Math.max(0.03, Math.abs(integral) > 1e-4 ? rise / integral : 0),
-      );
-      // Paper resists lying flat: leaves arch up a little beyond the bend, more so near the top.
-      const openness = Math.sin(Math.min(Math.PI, Math.max(0, turn)) / 2) ** 2;
-      const swell = 0.26 * openness * (depth / (depth + 0.5)) * across;
-
-      let s = 0;
-      const base = layer * this.columns;
-      for (let i = 0; i < this.columns; i++) {
-        const next =
-          i <= BEND_POINTS
-            ? (length * i) / BEND_POINTS
-            : length + (d.pageWidth - length) * ((i - BEND_POINTS) / FLAT_POINTS);
-        const step = next - s;
-        if (step > 0) {
-          const angle = this.angleAt(s + step / 2, board, turn, length, swell);
-          px += Math.cos(angle) * step;
-          py += Math.sin(angle) * step;
-        }
-        s = next;
-        const angle = this.angleAt(s, board, turn, length, swell);
-        this.x[base + i] = px * mirror;
-        this.y[base + i] = py;
-        this.nx[base + i] = -Math.sin(angle) * mirror;
-        this.ny[base + i] = Math.cos(angle);
-        this.u[base + i] = s / d.pageWidth;
-      }
+      layLeaf(d, pose, mirror, board, depth, 0, this, layer * this.columns);
     }
     this.sampleHeights();
   }
@@ -151,11 +184,6 @@ export class StackProfile {
 
   private get extent(): number {
     return boardReach(this.dimensions) + blockThickness(this.dimensions);
-  }
-
-  private angleAt(s: number, board: number, turn: number, length: number, swell: number): number {
-    const width = this.dimensions.pageWidth;
-    return board + turn * bend(s / length) + (swell * swellSlope(s / width)) / width;
   }
 
   private sampleHeights(): void {

@@ -23,6 +23,12 @@
         </p>
         <div id="presets" role="group" aria-label="Papers"></div>
         <button type="button" id="copy">Copy settings</button>
+        <div id="jumps" role="group" aria-label="Skip pages">
+          <button type="button" data-pages="-200" aria-label="Back 200 pages">« 200</button>
+          <button type="button" data-pages="-8" aria-label="Back 8 pages">‹ 8</button>
+          <button type="button" data-pages="8" aria-label="On 8 pages">8 ›</button>
+          <button type="button" data-pages="200" aria-label="On 200 pages">200 »</button>
+        </div>
         <div id="sliders"></div>
         <label class="check"><input type="checkbox" id="sound" checked /> Sound</label>
         <textarea id="text" rows="3" readonly aria-label="Settings as text"></textarea>

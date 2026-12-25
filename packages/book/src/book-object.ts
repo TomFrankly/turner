@@ -16,9 +16,24 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { Binding, type JacketArt } from './binding.ts';
-import { BookModel, type BookState, type CoverSide } from './book-model.ts';
+import {
+  BLOCK_LEAD,
+  BookModel,
+  type BookState,
+  type CoverSide,
+  type Jump,
+  type Manner,
+} from './book-model.ts';
 import { FlyingLeaf, type LeafDetail } from './flying-leaf.ts';
-import { riffleChunk, spreadOfPage, type Flight, type Side } from './leaf-ledger.ts';
+import { LeafBlock } from './leaf-block.ts';
+import {
+  blockTime,
+  leavesIn,
+  nextHandful,
+  spreadOfPage,
+  type Flight,
+  type Side,
+} from './leaf-ledger.ts';
 import {
   DEFAULT_PAPER,
   fibreNormals,
@@ -28,7 +43,8 @@ import {
 } from './materials.ts';
 import { PageBlock } from './page-block.ts';
 import { PageTextures, type PageTexturesOptions, type Tier } from './page-textures.ts';
-import { solvePose, type BookPose } from './pose.ts';
+import { solvePose, spinePoint, type BookPose } from './pose.ts';
+import { StackProfile } from './stack-profile.ts';
 
 /** Something of the book moving through the air. World centimetres and seconds. */
 export interface BookMotion {
@@ -37,7 +53,7 @@ export interface BookMotion {
   phase: 'lift' | 'move' | 'land';
   position: Vector3;
   velocity: Vector3;
-  /** Leaves carried by the sheet; more than one in a riffle. */
+  /** Leaves carried by the sheet; more than one in a block. */
   leaves: number;
   /** The jump it is part of, or 0. */
   jump: number;
@@ -50,7 +66,7 @@ export interface PageContact {
   side: Side;
   /** From the sheet's recent motion: 0 laid down, 1 turned briskly. */
   strength: number;
-  /** Leaves carried by the sheet; more than one in a riffle. */
+  /** Leaves carried by the sheet; more than one in a block. */
   leaves: number;
   /** Middle of the fore-edge, world centimetres. */
   position: Vector3;
@@ -93,7 +109,7 @@ export interface BookEventMap extends Object3DEventMap {
   motion: { motion: BookMotion };
   /** Precedes the `land` of the page's motion. `contact` is reused between events. */
   contact: { contact: PageContact };
-  /** `jump` is reused between events. */
+  /** Moves over several spreads at once. */
   jump: { jump: BookJump };
 }
 
@@ -120,10 +136,20 @@ export interface BookObjectOptions {
 const POSE_LAG = 0.16;
 /** Seconds for which a hand carries a page turned on its own, and one of several turned in a row. */
 const TURN_TIME = 0.74;
-const RIFFLE_TIME = 0.36;
+const RIFFLE_TIME = 0.42;
 /** Haste with which pages come down in a riffle, and when another page is already following. */
-const RIFFLE_PACE = 3;
+const RIFFLE_PACE = 2.5;
 const FOLLOWED_PACE = 1.7;
+/** The last leaf of several may be seen to settle. */
+const LAST_TIME = 0.5;
+const LAST_PACE = 1.7;
+/** The hand on a leaf may be this much further on its way than the whole of the leaf in front. */
+const LEAF_LEAD = 0.12;
+/** Blocks bound for the same side become one when no further apart than this share of the way. */
+const TOGETHER = 0.003;
+/** How long such leaves are on their way until they touch, s. */
+const RIFFLE_FLIGHT = 0.48;
+const LAST_FLIGHT = 0.6;
 
 /**
  * A case-bound book that can be opened, shut and paged through. Units are centimetres; the desk is
@@ -160,10 +186,14 @@ export class BookObject extends Group<BookEventMap> {
 
   private readonly leaves: FlyingLeaf[] = [];
   private readonly group = new SheetGroup();
-  private readonly support: SupportSurface;
-  /** Leaves on the left as the binding sees them, easing toward the true count. */
+  private readonly blocks: LeafBlock[] = [];
+  /** Ground for leaves above a block in the air: the stack as it will be with the block on it. */
+  private readonly grounds: { side: Side; leaves: number; profile: StackProfile }[] = [];
+  /** Leaves in the left-hand stack as the binding sees them, easing toward the true count. */
   private weight: number;
   private weightRate = 0;
+  /** Length of the frame being computed, s. */
+  private frame = 0;
   private renderer: WebGLRenderer | null = null;
   private readonly motion: BookMotion = {
     kind: 'page',
@@ -182,6 +212,7 @@ export class BookObject extends Group<BookEventMap> {
     jump: 0,
   };
   private readonly coverEdge = new Vector3();
+  private readonly foreEdge = new Vector3();
   private coverDown = true;
   private readonly maxSheets: number;
   private readonly cradle: number;
@@ -202,7 +233,9 @@ export class BookObject extends Group<BookEventMap> {
     this.model = new BookModel(
       d.leafCount,
       {
-        onLaunch: (flight, riffling) => this.launch(flight, riffling),
+        onLaunch: (flight, manner) => this.launch(flight, manner),
+        onSplit: (whole, part) => this.part(whole, part),
+        onJump: (phase, jump) => this.reportJump(phase, jump),
         onStateChange: () => this.dispatchEvent({ type: 'statechange', state: this.state }),
         onSpreadChange: () => {
           this.updateWishes();
@@ -270,15 +303,6 @@ export class BookObject extends Group<BookEventMap> {
       };
     });
 
-    this.support = {
-      heightAt: (x) => {
-        const side = x < this.pose.gutterX ? this.leftBlock : this.rightBlock;
-        const height = side.profile.heightAt(x);
-        return height === -Infinity ? 0 : height;
-      },
-      restPoint: (side, u, out) =>
-        (side === 'left' ? this.leftBlock : this.rightBlock).profile.pointAt(u, out),
-    };
     this.pose = solvePose(d, start, 0, 1);
     this.applyPose();
     // Measuring brings the binding's own matrices up to date, but not those above it.
@@ -334,9 +358,31 @@ export class BookObject extends Group<BookEventMap> {
     this.model.previous();
   }
 
+  /**
+   * Puts all pages where they are bound without turning them, for readers who ask for less motion. Covers
+   * still take their time. Does nothing while a page is held.
+   */
+  skip(): void {
+    const { ledger, targetSpread } = this.model;
+    if (ledger.flights.length === 0 && ledger.spread === targetSpread) return;
+    if (!this.model.skip()) return;
+    for (const leaf of this.leaves) if (leaf.inUse) this.retire(leaf);
+    for (const block of this.blocks) {
+      if (!block.inUse) continue;
+      for (const face of block.faces) this.group.remove(face);
+      block.finish();
+    }
+    this.weight = targetSpread;
+    this.weightRate = 0;
+    this.settlePose();
+    this.updateWishes();
+    this.bindTextures();
+    this.needsRender = true;
+  }
+
   /** Advances the simulation. Returns whether anything visible has changed. */
   update(dt: number): boolean {
-    dt = Math.min(dt, 0.1);
+    this.frame = dt = Math.min(dt, 0.1);
     let changed = false;
     this.textures.pump(this.renderer);
 
@@ -344,20 +390,14 @@ export class BookObject extends Group<BookEventMap> {
       this.model.step(dt);
       changed = true;
     }
+    this.stepBlocks(dt);
     if (this.easeWeight(dt) || changed) {
-      solvePose(
-        this.dimensions,
-        this.weight,
-        this.model.front.value,
-        this.model.back.value,
-        this.pose,
-        this.cradle,
-      );
-      this.applyPose();
+      this.settlePose();
       this.reportCover();
       changed = true;
     }
     if (this.stepLeaves(dt)) changed = true;
+    this.landBlocks();
     if (changed || this.textures.dirty) {
       this.textures.dirty = false;
       this.bindTextures();
@@ -425,6 +465,7 @@ export class BookObject extends Group<BookEventMap> {
     this.leftBlock.dispose();
     this.rightBlock.dispose();
     for (const leaf of this.leaves) leaf.dispose();
+    for (const block of this.blocks) block.dispose();
     for (const texture of [
       this.blank,
       this.fibres,
@@ -445,53 +486,302 @@ export class BookObject extends Group<BookEventMap> {
     this.removeFromParent();
   }
 
-  private launch(flight: Flight, riffling: boolean): void {
+  private launch(flight: Flight, manner: Manner): void {
     const from: Side = flight.side === 'left' ? 'right' : 'left';
-    const leaf = this.leafOf(flight) ?? this.takeOff(flight, from, riffling ? 'coarse' : 'fine');
+    if (flight.block) {
+      this.hurry(flight, RIFFLE_PACE);
+      (this.blockOf(flight) ?? this.takeOffBlock(flight, from)).send();
+      return;
+    }
+    const riffling = manner !== 'single';
+    const returning = this.leafOf(flight);
+    // Leaves sent back together follow one another.
+    const ahead = returning ? this.model.ledger.flights.filter((f) => f.side === flight.side) : [];
+    const leaf = returning ?? this.takeOff(flight, from, riffling ? 'coarse' : 'fine');
     if (!leaf) return;
-    for (const { sheet, flight: ahead } of this.leaves)
-      if (ahead && ahead !== flight && ahead.side === flight.side)
-        sheet.pace = Math.max(sheet.pace, FOLLOWED_PACE);
+    this.hurry(flight, FOLLOWED_PACE);
     leaf.sheet.turnTo(flight.side, {
-      duration: riffling ? RIFFLE_TIME : TURN_TIME,
+      duration:
+        { single: TURN_TIME, riffle: RIFFLE_TIME, last: LAST_TIME }[manner] +
+        0.11 * Math.max(0, ahead.length - 1),
       until: riffling ? 0.86 : undefined,
-      pace: riffling ? RIFFLE_PACE : 1,
+      pace: { single: 1, riffle: RIFFLE_PACE, last: LAST_PACE }[manner],
       v: 0.8 + 0.12 * this.random(),
       lift: riffling ? 0.9 + 0.2 * this.random() : 1,
     });
     leaf.lastSide = leaf.sheet.side;
     this.updateWishes();
-    this.report('page', 'lift', leaf.edge, leaf.edgeVelocity, flight.last - flight.first + 1);
+    this.report('page', 'lift', leaf.edge, leaf.edgeVelocity, 1);
+  }
+
+  /** Makes the leaves going the same way as `flight` come down at least at this pace. */
+  private hurry(flight: Flight, pace: number): void {
+    for (const { sheet, flight: other } of this.leaves)
+      if (other && other !== flight && other.side === flight.side)
+        sheet.pace = Math.max(sheet.pace, pace);
+  }
+
+  private takeOffBlock(flight: Flight, from: Side): LeafBlock {
+    this.clearStack(from);
+    const block = this.spareBlock();
+    const like = this.blocks.find((other) => other.inUse);
+    block.start(flight, like);
+    if (from === 'left') this.weight = Math.max(0, this.weight - leavesIn(flight));
+    this.groupBlock(block);
+    this.layStacks();
+    this.shapeBlocks(0);
+    this.updateWishes();
+    this.bindTextures();
+    this.report('page', 'lift', block.edge, block.edgeVelocity, leavesIn(flight));
+    return block;
+  }
+
+  private part(whole: Flight, part: Flight): void {
+    const block = this.spareBlock();
+    block.partFrom(this.blockOf(whole)!, part);
+    this.groupBlock(block);
+    this.shapeBlocks(0);
+    this.updateWishes();
+    this.bindTextures();
+  }
+
+  private spareBlock(): LeafBlock {
+    let block = this.blocks.find((candidate) => !candidate.inUse);
+    if (!block) {
+      block = new LeafBlock(
+        this.dimensions,
+        this.blank,
+        this.paperColor,
+        this.fibres,
+        this.edgeMaterial,
+        this.solidShadow,
+      );
+      this.blocks.push(block);
+      this.local.add(block);
+    }
+    return block;
+  }
+
+  private groupBlock(block: LeafBlock): void {
+    const at = this.placeInGroup(block.flight!);
+    this.group.insert(block.faces[0], at);
+    this.group.insert(block.faces[1], at + 1);
+  }
+
+  /** Where the sheets of a flight belong in the group; a block has two, its outer pages. */
+  private placeInGroup(flight: Flight): number {
+    let at = 0;
+    for (const other of this.model.ledger.flights) {
+      if (other === flight) break;
+      at += other.block ? 2 : 1;
+    }
+    return at;
+  }
+
+  /** Leaves on the left as the balance of the book has it; those in a block count by its progress. */
+  private get leavesTurned(): number {
+    let turned = this.weight;
+    for (const { flight, progress } of this.blocks)
+      if (flight) turned += leavesIn(flight) * progress;
+    return Math.min(this.dimensions.leafCount, turned);
+  }
+
+  private get leavesInBlocks(): number {
+    let leaves = 0;
+    for (const { flight } of this.blocks) if (flight) leaves += leavesIn(flight);
+    return leaves;
+  }
+
+  private layStacks(): void {
+    const right = this.dimensions.leafCount - this.weight - this.leavesInBlocks;
+    this.leftBlock.update(this.pose, this.weight);
+    this.rightBlock.update(this.pose, Math.max(0, right));
+    this.grounds.length = 0;
+  }
+
+  /** Leaves of the blocks between a flight and the board on one side. */
+  private leavesBetween(flight: Flight, side: Side): number {
+    const { flights } = this.model.ledger;
+    const at = flights.indexOf(flight);
+    let leaves = 0;
+    flights.forEach((other, i) => {
+      if (other.block && (side === 'left' ? i < at : i > at)) leaves += leavesIn(other);
+    });
+    return leaves;
+  }
+
+  /** The stack that a leaf will find on one side, once the blocks in its way have landed there. */
+  private groundOf(flight: Flight | null, side: Side): StackProfile {
+    const stack = side === 'left' ? this.leftBlock : this.rightBlock;
+    const extra = flight && this.leavesInBlocks > 0 ? this.leavesBetween(flight, side) : 0;
+    if (extra === 0) return stack.profile;
+    const resting =
+      side === 'left' ? this.weight : this.dimensions.leafCount - this.weight - this.leavesInBlocks;
+    const leaves = Math.max(0, resting) + extra;
+    let ground = this.grounds.find((g) => g.side === side && g.leaves === leaves);
+    if (!ground) {
+      ground = { side, leaves, profile: new StackProfile(this.dimensions, side, 2) };
+      ground.profile.update(this.pose, leaves);
+      this.grounds.push(ground);
+    }
+    return ground.profile;
+  }
+
+  /** Where a leaf in the air is bound. */
+  private spineOf(flight: Flight): { x: number; y: number } {
+    if (this.leavesInBlocks === 0) return { x: this.pose.gutterX, y: this.pose.gutterY };
+    const { leafCount } = this.dimensions;
+    const right = leafCount - this.weight - this.leavesInBlocks;
+    const across = (right + this.leavesBetween(flight, 'right')) / leafCount;
+    spinePoint(this.dimensions, this.pose, Math.max(0, Math.min(1, across)), spine);
+    return spine;
+  }
+
+  private stepBlocks(dt: number): void {
+    const { flights } = this.model.ledger;
+    flights.forEach((flight, i) => {
+      const block = flight.block && this.blockOf(flight);
+      if (!block) return;
+      // A single leaf ahead of it, on its way to the same stack, is not to be run over.
+      const next = flights[flight.side === 'left' ? i - 1 : i + 1];
+      const leaf = next && next.side === flight.side ? this.leafOf(next) : undefined;
+      block.step(dt, leaf?.sheet.progress);
+    });
+    for (let i = 0; i + 1 < flights.length;) {
+      const flight = flights[i++]!;
+      const next = flights[i]!;
+      const block = this.blockOf(flight);
+      const other = this.blockOf(next);
+      if (!block && !other) continue;
+      const at = block?.progress ?? this.leafOf(flight)?.sheet.progress ?? 1;
+      const gap = at - (other?.progress ?? this.leafOf(next)?.sheet.progress ?? 0);
+      if (flight.side !== next.side) {
+        if (block && other && gap < 0) block.meet(other);
+      } else if (!flight.landed && !next.landed && gap < (block && other ? TOGETHER : 0)) {
+        this.join(flight, next);
+        i--;
+      }
+    }
+  }
+
+  /** Two blocks have met, or a block has swept up a single leaf. */
+  private join(flight: Flight, next: Flight): void {
+    const [whole, part] = flight.block ? [flight, next] : [next, flight];
+    const block = this.blockOf(whole)!;
+    const other = this.blockOf(part);
+    const leaf = this.leafOf(part);
+    if (other) {
+      block.meet(other);
+      for (const face of other.faces) this.group.remove(face);
+      other.finish();
+    }
+    if (leaf) {
+      this.retire(leaf);
+      // The posture counts single leaves by where they are bound.
+      if (part.side === 'left') this.weight = Math.max(0, this.weight - 1);
+    }
+    this.model.ledger.merge(whole, part);
+    block.send();
+    // Its middle is now elsewhere, which is not a movement.
+    this.shapeBlocks(0);
+    this.updateWishes();
+    this.bindTextures();
+  }
+
+  /** Keeps the hands that turn single leaves from pulling them through what is in front of them. */
+  private leashLeaves(): void {
+    const { flights } = this.model.ledger;
+    flights.forEach((flight, i) => {
+      const sheet = this.leafOf(flight)?.sheet;
+      if (!sheet) return;
+      const next = flights[flight.side === 'left' ? i - 1 : i + 1];
+      sheet.leash = Infinity;
+      if (next?.side !== flight.side) return;
+      const block = this.blockOf(next);
+      const at = block?.progress ?? this.leafOf(next)?.sheet.progress ?? 1;
+      sheet.leash = (flight.side === 'left' ? at : 1 - at) + (block ? 0 : LEAF_LEAD);
+    });
+  }
+
+  /** Rebuilds the blocks, from left to right. */
+  private shapeBlocks(dt: number): void {
+    if (this.leavesInBlocks === 0) return;
+    const { leafCount } = this.dimensions;
+    const right = Math.max(0, leafCount - this.weight - this.leavesInBlocks);
+    let ahead: LeafBlock | undefined;
+    for (const flight of this.model.ledger.flights) {
+      const block = flight.block && this.blockOf(flight);
+      if (!block) continue;
+      const onLeft = this.weight + this.leavesBetween(flight, 'left');
+      block.update(this.pose, onLeft, right + this.leavesBetween(flight, 'right'), dt, ahead);
+      ahead = block;
+    }
+  }
+
+  private landBlocks(): void {
+    for (const block of this.blocks) {
+      const { flight } = block;
+      if (!flight) continue;
+      const leaves = leavesIn(flight);
+      if (!flight.touched && block.touches) this.reportContact(flight, block.edge, block.strength);
+      if (!flight.landed && block.down) {
+        this.report('page', 'land', block.edge, block.edgeVelocity, leaves);
+        this.model.land(flight, (settled) => this.settle(settled));
+      } else if (!flight.landed) {
+        this.report('page', 'move', block.edge, block.edgeVelocity, leaves);
+      }
+    }
   }
 
   private takeOff(flight: Flight, from: Side, detail: LeafDetail = 'fine'): FlyingLeaf | null {
-    // A sheet still easing onto this stack would be hidden under the new one.
-    for (const leaf of this.leaves)
-      if (leaf.inUse && !leaf.flight && leaf.lastSide === from) this.retire(leaf);
+    this.clearStack(from);
     let leaf = this.leaves.find((candidate) => !candidate.inUse && candidate.detail === detail);
     if (!leaf) {
-      leaf = new FlyingLeaf(
+      let created: FlyingLeaf | undefined;
+      created = new FlyingLeaf(
         this.dimensions,
-        this.support,
+        this.supportFor(() => created?.flight ?? null),
         this.blank,
         this.paperColor,
         this.fibres,
         this.leafShadow,
         detail,
       );
+      leaf = created;
       this.leaves.push(leaf);
       this.local.add(leaf.mesh);
     }
-    const block = from === 'left' ? this.leftBlock : this.rightBlock;
-    leaf.start(flight, from, block.profile, this.pose.gutterX, this.pose.gutterY);
-    this.group.insert(leaf.sheet, this.model.ledger.flights.indexOf(flight));
+    const { x, y } = this.spineOf(flight);
+    leaf.start(flight, from, this.groundOf(flight, from), x, y);
+    this.group.insert(leaf.sheet, this.placeInGroup(flight));
     this.bindTextures();
     return leaf;
+  }
+
+  private supportFor(flight: () => Flight | null): SupportSurface {
+    return {
+      heightAt: (x) => {
+        const side = x < this.pose.gutterX ? 'left' : 'right';
+        const height = this.groundOf(flight(), side).heightAt(x);
+        return height === -Infinity ? 0 : height;
+      },
+      restPoint: (side, u, out) => this.groundOf(flight(), side).pointAt(u, out),
+    };
+  }
+
+  /** A sheet still easing onto this stack would be hidden under the next one to leave it. */
+  private clearStack(side: Side): void {
+    for (const leaf of this.leaves)
+      if (leaf.inUse && !leaf.flight && leaf.lastSide === side) this.retire(leaf);
   }
 
   private retire(leaf: FlyingLeaf): void {
     leaf.finish();
     this.group.remove(leaf.sheet);
+  }
+
+  private blockOf(flight: Flight): LeafBlock | undefined {
+    return this.blocks.find((block) => block.flight === flight);
   }
 
   private leafOf(flight: Flight): FlyingLeaf | undefined {
@@ -501,8 +791,11 @@ export class BookObject extends Group<BookEventMap> {
   private stepLeaves(dt: number): boolean {
     if (!this.leaves.some((leaf) => leaf.inUse)) return false;
     for (const leaf of this.leaves) {
-      if (leaf.flight) leaf.sheet.setSpine(this.pose.gutterX, this.pose.gutterY);
+      if (!leaf.flight) continue;
+      const { x, y } = this.spineOf(leaf.flight);
+      leaf.sheet.setSpine(x, y);
     }
+    this.leashLeaves();
     this.group.step(dt);
 
     for (const leaf of this.leaves) {
@@ -513,29 +806,33 @@ export class BookObject extends Group<BookEventMap> {
         if (side !== leaf.lastSide) this.model.redirect(flight, side);
         else if (side !== flight.side) sheet.turnTo(flight.side);
         leaf.lastSide = sheet.side;
-        const block = flight.side === 'left' ? this.leftBlock : this.rightBlock;
-        if (!flight.landed && leaf.takeTouch(block.profile)) this.reportContact(leaf, flight);
-        if (!flight.landed && leaf.isDown(block.profile)) {
-          this.report('page', 'land', leaf.edge, leaf.edgeVelocity, flight.last - flight.first + 1);
+        const ground = this.groundOf(flight, flight.side);
+        if (!flight.landed && leaf.takeTouch(ground))
+          this.reportContact(flight, leaf.edge, leaf.strength);
+        if (!flight.landed && leaf.isDown(ground)) {
+          this.report('page', 'land', leaf.edge, leaf.edgeVelocity, 1);
           this.model.land(flight, (settled) => this.settle(settled));
         }
       }
       leaf.update(dt);
       if (!leaf.inUse) this.group.remove(sheet);
       else if (leaf.flight && !sheet.atRest) {
-        this.report(
-          'page',
-          'move',
-          leaf.edge,
-          leaf.edgeVelocity,
-          leaf.flight.last - leaf.flight.first + 1,
-        );
+        this.report('page', 'move', leaf.edge, leaf.edgeVelocity, 1);
       }
     }
     return true;
   }
 
   private settle(flight: Flight): void {
+    const block = this.blockOf(flight);
+    if (block) {
+      for (const face of block.faces) this.group.remove(face);
+      if (flight.side === 'left') this.weight += leavesIn(flight);
+      block.finish();
+      this.layStacks();
+      this.updateWishes();
+      return;
+    }
     const leaf = this.leafOf(flight);
     if (!leaf) return;
     leaf.settle((flight.side === 'left' ? this.leftBlock : this.rightBlock).profile);
@@ -545,7 +842,10 @@ export class BookObject extends Group<BookEventMap> {
 
   /** Critically damped approach of the binding to the weight now on the left. */
   private easeWeight(dt: number): boolean {
-    const goal = this.model.ledger.spread;
+    const { ledger } = this.model;
+    let goal = ledger.spread;
+    for (const flight of ledger.flights)
+      if (flight.block && flight.side === 'left') goal -= leavesIn(flight);
     if (this.weight === goal && this.weightRate === 0) return false;
     const omega = 1 / POSE_LAG;
     const offset = this.weight - goal;
@@ -557,14 +857,21 @@ export class BookObject extends Group<BookEventMap> {
       this.weight = goal;
       this.weightRate = 0;
     }
-    this.weight = Math.max(0, Math.min(this.dimensions.leafCount, this.weight));
+    const most = this.dimensions.leafCount - this.leavesInBlocks;
+    this.weight = Math.max(0, Math.min(most, this.weight));
     return true;
+  }
+
+  private settlePose(): void {
+    const { front, back } = this.model;
+    solvePose(this.dimensions, this.leavesTurned, front.value, back.value, this.pose, this.cradle);
+    this.applyPose();
   }
 
   private applyPose(): void {
     this.local.position.x = this.pose.shiftX;
-    this.leftBlock.update(this.pose);
-    this.rightBlock.update(this.pose);
+    this.layStacks();
+    this.shapeBlocks(this.frame);
     this.binding.update(this.pose);
   }
 
@@ -577,6 +884,8 @@ export class BookObject extends Group<BookEventMap> {
       if (!leaf.flight) continue;
       leaf.mesh.material.setMaps(of(leaf.flight.first * 2), of(leaf.flight.last * 2 + 1));
     }
+    for (const block of this.blocks)
+      if (block.flight) block.setMaps(of(block.flight.first * 2), of(block.flight.last * 2 + 1));
   }
 
   /** What to draw next: the spread being read, sheets in the air, the riffle ahead, neighbours. */
@@ -592,7 +901,7 @@ export class BookObject extends Group<BookEventMap> {
     }
     for (let at = ledger.spread; at !== targetSpread;) {
       const direction = Math.sign(targetSpread - at);
-      const next = at + direction * riffleChunk(Math.abs(targetSpread - at));
+      const next = at + direction * nextHandful(Math.abs(targetSpread - at));
       add(Math.min(at, next) * 2, 'draft');
       add(Math.max(at, next) * 2 - 1, 'draft');
       at = next;
@@ -631,14 +940,56 @@ export class BookObject extends Group<BookEventMap> {
     this.coverDown = down;
   }
 
-  private reportContact(leaf: FlyingLeaf, flight: Flight): void {
+  private reportContact(flight: Flight, position: Vector3, strength: number): void {
     const { contact } = this;
+    const { ledger, targetSpread, jump } = this.model;
+    flight.touched = true;
     contact.leaf = flight.id;
     contact.side = flight.side;
-    contact.strength = leaf.strength;
-    contact.leaves = flight.last - flight.first + 1;
-    this.local.localToWorld(contact.position.copy(leaf.edge));
+    contact.strength = strength;
+    contact.leaves = leavesIn(flight);
+    contact.jump = jump?.id ?? 0;
+    this.local.localToWorld(contact.position.copy(position));
     this.dispatchEvent({ type: 'contact', contact });
+
+    if (!jump) return;
+    const over = ledger.spread === targetSpread && ledger.flights.every((f) => f.touched);
+    if (
+      !jump.landed &&
+      ((flight.side === jump.side && (flight.block || jump.block === 0)) || over)
+    ) {
+      jump.landed = true;
+      this.reportJump('land', jump, position, strength);
+    }
+    if (!over) return;
+    this.model.endJump();
+    this.reportJump('end', jump, position);
+  }
+
+  private reportJump(
+    phase: BookJump['phase'],
+    { id, side, leaves, block, sheets }: Jump,
+    position = this.foreEdge.set(this.dimensions.pageWidth * (side === 'left' ? 1 : -1), 0, 0),
+    strength = 0,
+  ): void {
+    const alone = LAST_FLIGHT + (sheets - 1) * 0.1;
+    const landing = block > 0 ? 0.88 * blockTime(block) : RIFFLE_FLIGHT;
+    const whole =
+      block > 0 ? BLOCK_LEAD * blockTime(block) + LAST_FLIGHT + (sheets - 2) * 0.1 : alone;
+    const jump: BookJump = {
+      id,
+      phase,
+      from: side === 'left' ? 'right' : 'left',
+      to: side,
+      leaves,
+      block,
+      sheets,
+      duration: phase === 'begin' ? whole : phase === 'land' ? Math.max(0, whole - landing) : 0,
+      landing: phase === 'begin' ? landing : 0,
+      strength,
+      position: this.local.localToWorld(new Vector3().copy(position)),
+    };
+    this.dispatchEvent({ type: 'jump', jump });
   }
 
   private report(
@@ -652,6 +1003,7 @@ export class BookObject extends Group<BookEventMap> {
     motion.kind = kind;
     motion.phase = phase;
     motion.leaves = leaves;
+    motion.jump = kind === 'page' ? (this.model.jump?.id ?? 0) : 0;
     this.local.localToWorld(motion.position.copy(position));
     const length = speed.length();
     motion.velocity.copy(speed).transformDirection(this.local.matrixWorld).multiplyScalar(length);
@@ -666,6 +1018,7 @@ export class BookObject extends Group<BookEventMap> {
 }
 
 const velocity = new Vector3();
+const spine = { x: 0, y: 0 };
 
 /** Colour of the unprinted corner of a page. */
 function groundColor(image: CanvasImageSource): Color {

@@ -77,6 +77,7 @@ export class PaperSheet {
   private stale = true;
   private readonly restHeights = new Float64Array(12);
 
+  private placed = false;
   private held = false;
   private holdU = 1;
   private holdV = 0.5;
@@ -94,6 +95,11 @@ export class PaperSheet {
     z: 0,
   };
 
+  /**
+   * Furthest that the hand of `turnTo` may take the sheet for now, as a share of the way to the side it is
+   * heading for. It waits there, for whatever is in front to get out of its way.
+   */
+  leash = Infinity;
   private static warming: Generator<void> | undefined;
   /**
    * Haste of the fall, as a multiple of the usual speed. Taking hold of the sheet makes it 1 again.
@@ -296,14 +302,36 @@ export class PaperSheet {
     this.wake();
   }
 
+  /**
+   * Puts the sheet where it is told, point by point, for something stiff that others must not pass through.
+   * It takes no part in the simulation until it is `reset`.
+   */
+  place(at: (u: number, v: number, out: { x: number; y: number; z: number }) => void): void {
+    const { solver, columns, rows } = this;
+    this.placed = this.resting = true;
+    const point = { x: 0, y: 0, z: 0 };
+    for (let r = 0, i = 0; r < rows; r++) {
+      for (let c = 0; c < columns; c++, i++) {
+        at(c / (columns - 1), r / (rows - 1), point);
+        solver.x[i] = point.x;
+        solver.y[i] = point.y;
+        solver.z[i] = point.z;
+      }
+    }
+    this.stale = true;
+    this.writeOutput(1);
+  }
+
   /** Lays the sheet flat on one side, at rest. */
   reset(side: Side): void {
     const { solver, columns, rows } = this;
     const direction = side === 'right' ? 1 : -1;
+    this.placed = false;
     this.held = false;
     this.turn.active = false;
     this.committed = false;
     this.pace = 1;
+    this.leash = Infinity;
     solver.letGo();
     solver.still();
     for (let r = 0; r < rows; r++) {
@@ -346,6 +374,7 @@ export class PaperSheet {
 
   /** @internal Returns whether there is anything to simulate. */
   beginFrame(): boolean {
+    if (this.placed) return false;
     if (this.resting && this.groundMoved()) this.wake();
     if (this.resting) return false;
     this.solver.learnSupport();
@@ -387,6 +416,7 @@ export class PaperSheet {
 
   /** @internal */
   wake(): void {
+    if (this.placed) return;
     this.resting = false;
     this.quietTime = 0;
     this.landedTime = 0;
@@ -471,7 +501,7 @@ export class PaperSheet {
   private moveHand(): void {
     const { solver, goal, turn } = this;
     if (turn.active) {
-      turn.time += TICK;
+      if (this.handProgress() < this.leash) turn.time += TICK;
       const s = Math.min(turn.time / turn.duration, 1);
       // Accelerates out of rest and is still moving when it lets go.
       const eased = s * s * (2.2 - 1.2 * s);
@@ -554,6 +584,15 @@ export class PaperSheet {
       vx[i] = vx[i]! - spin * (y[i]! - solver.spineY);
       vy[i] = vy[i]! + spin * (x[i]! - solver.spineX);
     }
+  }
+
+  /** How far the hand has come on its way to the side the sheet is heading for, 0..1. */
+  private handProgress(): number {
+    const { solver } = this;
+    const x = solver.handX - solver.spineX;
+    let angle = Math.atan2(solver.handY - solver.spineY, x);
+    if (angle < -Math.PI / 2) angle += 2 * Math.PI;
+    return this.heading === 'left' ? angle / Math.PI : 1 - angle / Math.PI;
   }
 
   /** Angular velocity of the hand about the spine, rad/s. */

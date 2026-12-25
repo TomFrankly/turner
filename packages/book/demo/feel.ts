@@ -155,6 +155,12 @@ async function begin(): Promise<void> {
     else if (event.key === 'ArrowLeft' && !slider) session.advance(-1);
   });
 
+  for (const button of panel.querySelectorAll<HTMLButtonElement>('#jumps button'))
+    button.addEventListener('click', () => {
+      const goal = session.page + Number(button.dataset.pages);
+      session.goToPage(Math.max(0, Math.min(session.pageCount - 1, goal)));
+    });
+
   let last = performance.now();
   requestAnimationFrame(function frame(now) {
     requestAnimationFrame(frame);

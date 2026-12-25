@@ -20,6 +20,8 @@ function create(start = 0): BookModel {
         launches++;
         airborne.set(flight, 0.5);
       },
+      onSplit: (whole, part) => airborne.set(part, airborne.get(whole)!),
+      onJump: () => {},
       onStateChange: () => events.push(model.state.phase),
       onSpreadChange: () => events.push(`spread ${model.state.spread}`),
     },

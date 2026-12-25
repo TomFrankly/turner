@@ -9,7 +9,7 @@ import {
   type MeshDepthMaterial,
 } from 'three';
 import { EDGE_LEAVES, type PaperMaterial } from './materials.ts';
-import type { BookPose } from './pose.ts';
+import { blockThickness, type BookPose } from './pose.ts';
 import type { Side } from './leaf-ledger.ts';
 import { StackProfile } from './stack-profile.ts';
 
@@ -48,8 +48,9 @@ export class PageBlock extends Group {
     this.add(this.page, this.edges);
   }
 
-  update(pose: BookPose): void {
-    this.profile.update(pose);
+  /** Shows `leaves` leaves, by default as many as the posture says lie on this side. */
+  update(pose: BookPose, leaves?: number): void {
+    this.profile.update(pose, leaves);
     this.visible = this.profile.thickness > 1e-4;
     if (!this.visible) return;
     this.updatePage(pose);
@@ -146,9 +147,11 @@ export class PageBlock extends Group {
     const normal = geometry.attributes.normal as BufferAttribute;
     const uv = geometry.attributes.uv as BufferAttribute;
     const face = columns * layers;
-    const repeat = thickness / (EDGE_LEAVES * dimensions.leafThickness);
+    const perLeaf = 1 / (EDGE_LEAVES * dimensions.leafThickness);
     for (let layer = 0; layer < layers; layer++) {
-      const v = (repeat * layer) / (layers - 1);
+      // Counted from the front of the book on either side, so that every leaf keeps its own look.
+      const depth = (thickness * layer) / (layers - 1);
+      const v = perLeaf * (this.mirrored ? depth : blockThickness(dimensions) - depth);
       for (let i = 0; i < columns; i++) {
         const p = layer * columns + i;
         for (let end = 0; end < 2; end++) {
@@ -177,7 +180,7 @@ export class PageBlock extends Group {
   }
 }
 
-function dynamicGeometry(
+export function dynamicGeometry(
   position: Float32Array,
   uv: Float32Array,
   index: number[],
