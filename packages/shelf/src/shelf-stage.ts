@@ -23,6 +23,7 @@ export class ShelfStage {
   private readonly fullPixelRatio: number;
   private lastFrame = 0;
   private stale = true;
+  private drew = false;
 
   constructor(options: ShelfStageOptions) {
     const quality = QUALITY[options.quality ?? 'medium'];
@@ -73,11 +74,13 @@ export class ShelfStage {
   /** Advances the library by `dt` seconds, and draws a frame if anything has changed. */
   render(dt: number): void {
     const now = performance.now();
-    if (this.lastFrame && this.resolution?.sample(now - this.lastFrame)) this.resize();
+    // Frames in which nothing was drawn say nothing about what the resolution costs.
+    if (this.drew && this.resolution?.sample(now - this.lastFrame)) this.resize();
     this.lastFrame = now;
     const moved = this.browser.update(dt);
     const changed = this.shelf.update(dt, this);
-    if (!moved && !changed && !this.stale) return;
+    this.drew = moved || changed || this.stale;
+    if (!this.drew) return;
     this.stale = false;
     this.pipeline.vignette = this.shelf.mood === 'evening' ? 0.5 : 0.3;
     this.pipeline.render(dt);

@@ -505,10 +505,12 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.object.updateMatrixWorld();
     this.look(camera);
     if (this.rollLadders(step)) changed = true;
-    if (this.volumes.shadowsChanged) {
-      this.volumes.shadowsChanged = false;
-      this.lights.refresh();
-    }
+    const { disturbed } = this.volumes;
+    if (this.volumes.shadowsChanged) this.lights.refresh();
+    else if (!disturbed.isEmpty())
+      this.lights.refresh(disturbed.applyMatrix4(this.object.matrixWorld));
+    this.volumes.shadowsChanged = false;
+    disturbed.makeEmpty();
     if (this.lights.follow(this.lookedAt, this.lookedNormal, this.lookedRadius, step))
       changed = true;
     const height = renderer.getDrawingBufferSize(drawingBuffer).y;

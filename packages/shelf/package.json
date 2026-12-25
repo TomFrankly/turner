@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "scripts": {
+    "steady": "tsx scripts/steady.ts"
+  },
   "exports": {
     ".": "./src/index.ts"
   },

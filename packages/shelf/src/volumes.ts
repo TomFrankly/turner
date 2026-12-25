@@ -1,6 +1,7 @@
 import type { BookSize, ShelfBook } from '@turner/core';
 import type { Binding, Steps } from '@turner/cover';
 import {
+  Box3,
   BoxGeometry,
   type BufferGeometry,
   Color,
@@ -16,6 +17,7 @@ import {
   type MeshStandardMaterial,
   NearestFilter,
   type PerspectiveCamera,
+  Quaternion,
   RGBAFormat,
   Sphere,
   Vector3,
@@ -114,6 +116,8 @@ export class Volumes extends Group {
   readonly material: MeshStandardMaterial;
   /** Set when a shadow somewhere has changed. */
   shadowsChanged = true;
+  /** Where books have moved, so that shadows have changed there alone. Whoever draws them empties it. */
+  readonly disturbed = new Box3();
 
   private readonly data: Float32Array;
   private readonly texture: DataTexture;
@@ -152,6 +156,8 @@ export class Volumes extends Group {
   private readonly lastView = new Matrix4();
   private readonly sphere = new Sphere();
   private readonly eye = new Vector3();
+  private readonly corner = new Vector3();
+  private readonly turn = new Quaternion();
   private readonly color = new Color();
 
   constructor(
@@ -295,6 +301,7 @@ export class Volumes extends Group {
     const { data } = this;
     const at = slot * STRIDE;
     const scale = volume.visible ? 1 : 0;
+    this.disturb(at);
     pose.position.toArray(data, at);
     pose.quaternion.toArray(data, at + 4);
     data[at + 8] = size.thickness * scale;
@@ -302,7 +309,28 @@ export class Volumes extends Group {
     data[at + 10] = size.width * scale;
     data[at + 11] = volume.shelter;
     data[at + 31] = volume.clearance;
-    this.touched = this.shadowsChanged = true;
+    this.disturb(at);
+    this.touched = true;
+  }
+
+  /** Counts the place of a book, as the shader knows it, among those where shadows have changed. */
+  private disturb(at: number): void {
+    const { data, corner, turn } = this;
+    const [thickness, height, width] = [data[at + 8]!, data[at + 9]!, data[at + 10]!];
+    if (!height) return;
+    turn.fromArray(data, at + 4);
+    for (let i = 0; i < 8; i++) {
+      corner.set(
+        thickness * (i & 1 ? 0.5 : -0.5),
+        i & 2 ? height : 0,
+        width * (i & 4 ? 0.5 : -0.5),
+      );
+      corner.applyQuaternion(turn);
+      corner.x += data[at]!;
+      corner.y += data[at + 1]!;
+      corner.z += data[at + 2]!;
+      this.disturbed.expandByPoint(corner);
+    }
   }
 
   /** Unlike other changes this one shows in the very next picture, even without a `prepare` before it. */
@@ -428,8 +456,7 @@ export class Volumes extends Group {
       if (pixels > NEAR_PIXELS) nearList.setX(nears++, volume.slot);
       else farList.setX(fars++, volume.slot);
       if (volume.facing || volume === this.wanted) {
-        if (pixels > smallCover || volume === this.wanted)
-          covers.push({ volume, pixels: volume === this.wanted ? 1e9 : pixels });
+        if (pixels > smallCover || volume === this.wanted) covers.push({ volume, pixels });
       }
       if (!volume.facing && pixels > small) spines.push({ volume, pixels });
     }
@@ -440,13 +467,23 @@ export class Volumes extends Group {
     awaiting.sort((a, b) => b.pixels - a.pixels);
     for (const { volume } of awaiting) this.fetch(volume);
     this.share(this.nearSpines, spines);
-    this.share(this.nearCovers, covers);
+    this.share(this.nearCovers, covers, this.wanted);
   }
 
-  /** Gives the largest books on screen a cell in a sheet, in place of those out of use for longest. */
-  private share(t: Tier, wanted: { volume: Volume; pixels: number }[]): void {
+  /**
+   * Gives the largest books on screen a cell in a sheet, in place of those out of use for longest. Where one
+   * book may be asked for in particular a cell is kept for it, so that the others do not change with it.
+   */
+  private share(
+    t: Tier,
+    wanted: { volume: Volume; pixels: number }[],
+    favourite?: Volume | null,
+  ): void {
     wanted.sort((a, b) => b.pixels - a.pixels);
-    wanted.length = Math.min(wanted.length, t.sheet.capacity);
+    const places = t.sheet.capacity - (favourite === undefined ? 0 : 1);
+    const extra = wanted.slice(places).filter(({ volume }) => volume === favourite);
+    wanted.length = Math.min(wanted.length, places);
+    wanted.push(...extra);
     const missing: Volume[] = [];
     for (const { volume } of wanted) {
       const held = t.cells.get(volume);

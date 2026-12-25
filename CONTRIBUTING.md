@@ -6,6 +6,7 @@ npm run dev        # the reader
 npm run dev:library   # the bookshelf
 npm test
 npm run typecheck
+npm run steady -w @turner/shelf   # does anything flicker while the pointer is on a book?
 ```
 
 A build is a folder of static files with relative addresses. Some hosts do not serve `.glb`; for those,

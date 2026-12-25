@@ -1,4 +1,6 @@
 import {
+  Box2,
+  type Box3,
   BoxGeometry,
   Color,
   DoubleSide,
@@ -211,6 +213,9 @@ export class Lights extends Group {
 
   /** Centres the light on what is in view. Returns true if shadows have to be drawn again. */
   follow(focus: Vector3, normal: Vector3, radius: number, dt: number): boolean {
+    // Whoever else asks for shadows from here on means all of them.
+    for (const { shadow } of [this.sun, this.lamp])
+      if (shadow.map && !shadow.needsUpdate) shadow.map.scissorTest = false;
     const reach = REACHES.find((r) => r >= radius) ?? REACHES.at(-1)!;
     let changed = false;
     // Moving the light a whole number of shadow texels at a time keeps edges from crawling.
@@ -262,10 +267,13 @@ export class Lights extends Group {
     return Math.max(1, Math.min(4, this.lampRadius / 190));
   }
 
-  /** Asks for new shadows. */
-  refresh(): void {
-    this.sun.shadow.needsUpdate = true;
-    if (this.lampOn) this.lamp.shadow.needsUpdate = true;
+  /**
+   * Asks for new shadows, everywhere or only of what is within `region`, in world space. The rest of a shadow
+   * map then keeps its contents to the bit, and costs next to nothing.
+   */
+  refresh(region?: Box3): void {
+    redraw(this.sun, region);
+    if (this.lampOn) redraw(this.lamp, region);
   }
 
   /** 0 in the afternoon, 1 in the evening. */
@@ -347,6 +355,41 @@ export class Lights extends Group {
     lamp.updateMatrixWorld();
     lamp.target.updateMatrixWorld();
   }
+}
+
+/** Has the shadow map of a light drawn anew, or the part of it that `region` lies in. */
+function redraw({ shadow }: SpotLight, region?: Box3): void {
+  const { map, matrix, needsUpdate } = shadow;
+  shadow.needsUpdate = true;
+  if (!map) return;
+  // Asked for already, all of it, and not drawn yet.
+  if (needsUpdate && !map.scissorTest) return;
+  map.scissorTest = region !== undefined;
+  if (!region) return;
+  const area = new Box2();
+  for (let i = 0; i < 8; i++) {
+    const { x, y, z } = new Vector3(
+      region[i & 1 ? 'max' : 'min'].x,
+      region[i & 2 ? 'max' : 'min'].y,
+      region[i & 4 ? 'max' : 'min'].z,
+    ).applyMatrix4(matrix);
+    // Behind the light nothing can be said about where it is.
+    if (z < 0 || z > 1) return void (map.scissorTest = false);
+    area.expandByPoint(new Vector2(x * map.width, y * map.height));
+  }
+  area.min.floor().subScalar(1);
+  area.max.ceil().addScalar(1);
+  const { scissor } = map;
+  if (needsUpdate)
+    area.union(
+      new Box2(
+        new Vector2(scissor.x, scissor.y),
+        new Vector2(scissor.x + scissor.z, scissor.y + scissor.w),
+      ),
+    );
+  area.intersect(new Box2(new Vector2(), new Vector2(map.width, map.height)));
+  if (area.isEmpty()) scissor.set(0, 0, 0, 0);
+  else scissor.set(area.min.x, area.min.y, area.max.x - area.min.x, area.max.y - area.min.y);
 }
 
 /**
