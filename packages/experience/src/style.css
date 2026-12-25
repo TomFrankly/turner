@@ -740,6 +740,16 @@
   }
 }
 
+/* As in the side column of a page. */
+@container turner (max-width: 21rem) {
+  .controls .row {
+    column-gap: 0.6rem;
+    font-size: 0.86em;
+  }
+  .controls .toggles {
+    gap: 0.7rem;
+  }
+}
 @container turner (max-height: 30rem) {
   .controls {
     padding-top: 2.5rem;
