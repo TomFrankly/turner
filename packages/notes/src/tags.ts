@@ -30,6 +30,7 @@ const NAMES = BLOCK_NAMES.split(' ')
   .join('|');
 
 const OPENING = new RegExp(String.raw`^([ \t]*)<(${NAMES})(?![\w-])${ATTRIBUTES}(\/)?>`, 'i');
+const CLOSING = new RegExp(String.raw`<\/(${NAMES})(?![\w-])`, 'gi');
 const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/;
 
 const ENTITIES: Record<string, string> = {
@@ -105,6 +106,11 @@ export class Extractor {
     };
 
     const lines = source.split('\n');
+    // Past the last closing tag of its name a tag has no end, and looking for one would take ever longer.
+    const lastClosing = new Map<string, number>();
+    lines.forEach((line, i) => {
+      for (const m of line.matchAll(CLOSING)) lastClosing.set(m[1]!.toLowerCase(), i);
+    });
     const fences = new FenceTracker();
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
@@ -131,17 +137,19 @@ export class Extractor {
       }
       const [whole, indent, name, attributes, isEmpty] = opening as unknown as string[];
       const tag: Tag = { name: name!.toLowerCase(), attributes: parseAttributes(attributes!) };
-      const rest = [line.slice(whole!.length), ...lines.slice(i + 1)];
+      const beside = line.slice(whole!.length);
       if (isEmpty) {
         own(indent!, { type: 'element', tag, body: '' });
-        if (rest[0]!.trim()) lines[i--] = indent + rest[0]!.trimStart();
+        if (beside.trim()) lines[i--] = indent + beside.trimStart();
         continue;
       }
-      const end = closingTag(rest, tag.name);
+      const closes = (lastClosing.get(tag.name) ?? -1) >= i;
+      const rest = closes ? [beside, ...lines.slice(i + 1)] : [];
+      const end = closes ? closingTag(rest, tag.name) : null;
       if (!end) {
         // Without its end, the tag is dropped and what it held is kept.
         this.#malformed(whole!.trim());
-        if (rest[0]!.trim()) lines[i--] = indent + rest[0]!.trimStart();
+        if (beside.trim()) lines[i--] = indent + beside.trimStart();
         continue;
       }
       const body = [...rest.slice(0, end.line), rest[end.line]!.slice(0, end.from)];
