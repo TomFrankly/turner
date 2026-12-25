@@ -17,6 +17,7 @@ const NAMES: Record<keyof ColumnMapping, string[]> = {
     'pubdate',
     'release date',
   ],
+  date: ['date', 'day', 'entry date', 'meeting date', 'date written', 'written on'],
   language: ['language', 'lang'],
   pageCount: [
     'page count',
@@ -52,6 +53,7 @@ const NAMES: Record<keyof ColumnMapping, string[]> = {
     'thumbnail',
     'artwork',
   ],
+  icon: ['icon', 'emoji'],
   color: ['color', 'colour', 'spine color', 'spine colour', 'cloth', 'cloth color', 'cloth colour'],
   display: ['display', 'face out', 'cover out', 'featured', 'orientation'],
   width: ['width', 'width cm', 'trim width'],
@@ -126,7 +128,7 @@ export function guessMapping(
     'link',
     'book',
   ]);
-  vague.add('image').add('published').add('depth').add('words');
+  vague.add('image').add('published').add('depth').add('words').add('date').add('day').add('icon');
   pass((column, name) => !vague.has(name) && ` ${column} `.includes(` ${name} `));
 
   return mapping.title === undefined ? undefined : (mapping as ColumnMapping);

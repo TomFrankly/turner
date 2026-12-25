@@ -1,3 +1,5 @@
+import type { BookIcon } from '@turner/core';
+
 /**
  * Reads values as databases deliver them. A cell may be a plain value (SQLite, CSV, JSON) or a property object as
  * Notion's custom block SDK and REST API return it: `{ type: 'number', number: 362 }`. Every reader returns
@@ -87,6 +89,34 @@ export function readYear(cell: unknown): number | undefined {
 
 const plausibleYear = (year: number): number | undefined =>
   Number.isInteger(year) && year !== 0 && year > -4000 && year < 3000 ? year : undefined;
+
+/** A day, or a moment, as ISO 8601. Other ways of writing a date are not guessed at: 3/4 is two different days. */
+export function readDate(cell: unknown): string | undefined {
+  const value = unwrap(cell);
+  if (value instanceof Date)
+    return Number.isNaN(value.getTime()) ? undefined : value.toISOString().slice(0, 10);
+  const text = readText(value);
+  const written = text && /^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d\S*)?$/.test(text);
+  return written && !Number.isNaN(Date.parse(text)) ? text.replace(' ', 'T') : undefined;
+}
+
+/** An emoji, or the address of a picture. Reads the icon of a Notion page too. */
+export function readIcon(cell: unknown): BookIcon | undefined {
+  const value = unwrap(cell);
+  // One without a picture has only a name, which is no address.
+  if (isRecord(cell) && cell.type === 'custom_emoji' && !(isRecord(value) && value.url))
+    return undefined;
+  const text = readText(value);
+  if (
+    text &&
+    text.length <= 24 &&
+    /^[\p{Emoji}\p{Emoji_Component}]+$/u.test(text) &&
+    !/^[\d#*]+$/.test(text)
+  )
+    return { emoji: text };
+  const url = readUrl(value);
+  return url ? { url } : undefined;
+}
 
 /** A length in centimetres. Bare numbers are taken to be centimetres already. */
 export function readLength(cell: unknown): number | undefined {

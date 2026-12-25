@@ -1,6 +1,8 @@
 import type { BookDisplay, BookSize, BookText, ShelfBook } from '@turner/core';
 import {
   readBoolean,
+  readDate,
+  readIcon,
   readLength,
   readNumber,
   readPositive,
@@ -25,11 +27,15 @@ export interface ColumnMapping {
   author?: string;
   /** A year, or any date. */
   year?: string;
+  /** The day a note or a diary is about, or was written. A date object, or text in the form of ISO 8601. */
+  date?: string;
   language?: string;
   pageCount?: string;
   wordCount?: string;
   category?: string;
   coverUrl?: string;
+  /** An emoji, or the address of a small picture. Without one, a Notion page's own icon is used. */
+  icon?: string;
   color?: string;
   /** "Cover" or a ticked box stands the book face out. */
   display?: string;
@@ -111,11 +117,13 @@ function readBook(row: Row, mapping: ColumnMapping): Omit<ShelfBook, 'id'> | str
     title,
     author: readText(cell('author')) ?? '',
     year: readYear(cell('year')),
+    date: readDate(cell('date')),
     language: readText(cell('language')),
     pageCount: pages && Math.round(pages),
     wordCount: words && Math.round(words),
     category: readText(cell('category')),
     coverUrl: readUrl(cell('coverUrl')) ?? readUrl(page?.cover),
+    icon: readIcon(cell('icon')) ?? readIcon(page?.icon),
     color: color && parseColor(color) ? color : undefined,
     size: readSize(cell),
     display: readDisplay(cell('display')),

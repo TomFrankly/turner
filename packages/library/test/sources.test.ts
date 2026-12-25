@@ -233,6 +233,46 @@ describe('Notion', () => {
   });
 });
 
+describe('days and icons', () => {
+  const mapping: ColumnMapping = { title: 'title', date: 'date', icon: 'icon' };
+  const read = (row: object) => fromRows([{ title: 'A note', ...row }], mapping)[0]!;
+
+  it.each<[unknown, string | undefined]>([
+    ['2024-03-05', '2024-03-05'],
+    ['2024-03-05T09:30:00.000+01:00', '2024-03-05T09:30:00.000+01:00'],
+    [{ type: 'date', date: { start: '2024-03-05', end: null } }, '2024-03-05'],
+    [new Date('2024-03-05T00:00:00Z'), '2024-03-05'],
+    ['3/4/2024', undefined],
+    ['2024-19-45', undefined],
+    [undefined, undefined],
+  ])('reads the day in %j', (date, expected) => expect(read({ date }).date).toBe(expected));
+
+  it.each<[unknown, object | undefined]>([
+    ['🧭', { emoji: '🧭' }],
+    ['🏴‍☠️', { emoji: '🏴‍☠️' }],
+    ['https://example.com/icon.png', { url: 'https://example.com/icon.png' }],
+    ['7', undefined],
+    ['compass', undefined],
+  ])('reads the icon in %j', (icon, expected) => expect(read({ icon }).icon).toEqual(expected));
+
+  it.each<[object, object | undefined]>([
+    [{ type: 'emoji', emoji: '🧭' }, { emoji: '🧭' }],
+    [
+      { type: 'custom_emoji', customEmoji: { name: 'a', url: 'https://example.com/a.png' } },
+      { url: 'https://example.com/a.png' },
+    ],
+    [
+      { type: 'file', file: { url: 'https://example.com/b.png' } },
+      { url: 'https://example.com/b.png' },
+    ],
+    [{ type: 'custom_emoji', custom_emoji: { name: 'no.picture' } }, undefined],
+  ])('takes the icon of a page %j', (icon, expected) => {
+    const properties = { title: { type: 'rich_text', rich_text: [{ plain_text: 'A note' }] } };
+    const [book] = fromRows([{ object: 'page', id: 'p', icon, properties }], mapping);
+    expect(book!.icon).toEqual(expected);
+  });
+});
+
 describe('guessMapping', () => {
   it.each<[string[], Partial<ColumnMapping>]>([
     [
@@ -276,6 +316,11 @@ describe('guessMapping', () => {
     ],
   ])('understands %j', (columns, expected) => {
     expect(guessMapping(columns)).toMatchObject(expected);
+  });
+
+  it('takes a column named only Date for the day, and leaves other dates alone', () => {
+    expect(guessMapping(['Title', 'Date', 'Icon'])).toMatchObject({ date: 'Date', icon: 'Icon' });
+    expect(guessMapping(['Title', 'Date Added', 'Date Read'])).toEqual({ title: 'Title' });
   });
 
   it('gives no column two meanings, and needs a title', () => {
