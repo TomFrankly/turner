@@ -767,10 +767,25 @@
     font-size: 0.92em;
   }
   .panel {
-    padding-inline: 1rem 0.4rem;
+    right: 0.8rem;
+    width: calc(100cqw - 1.6rem);
+    padding-inline: 0.9rem 0.3rem;
+    font-size: 1.05rem;
   }
-  .panel .row {
-    grid-template-columns: auto 2rem 1fr 2rem;
+  .panel .name {
+    min-width: 4.2rem;
+  }
+  .panel .row,
+  #arrange .row {
+    grid-template-columns: auto 1.8rem 1fr 1.8rem;
+  }
+  /* Of two buttons only one has room for its words; the arrow says enough. */
+  .in-hand:has(.page) .back {
+    font-size: 0;
+  }
+  .in-hand:has(.page) .back::before {
+    margin: 0;
+    font-size: 1rem;
   }
 }
 @container turner (max-height: 30rem) {

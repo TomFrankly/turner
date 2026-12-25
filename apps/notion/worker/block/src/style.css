@@ -57,14 +57,16 @@ body {
   }
 }
 
-[role='status'] {
+#root > [role='status'],
+#root > main > [role='status'] {
   margin: 0;
   padding: var(--spacing-12);
   color: var(--content-secondary);
   font-style: italic;
 }
 
-[role='status']:empty {
+#root > [role='status']:empty,
+#root > main > [role='status']:empty {
   display: none;
 }
 
