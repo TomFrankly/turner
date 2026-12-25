@@ -1,5 +1,6 @@
 import type {
   Book,
+  BookMeta,
   DisplayItem,
   LaidOutBook,
   Page,
@@ -231,7 +232,7 @@ export class BookTypesetter {
       trim: { ...this.style.trim },
       fonts: this.#usedFonts(pages),
       pages,
-      toc: contentsTree(listed, pages, meta.title),
+      toc: contentsTree(listed, pages, meta),
       starts: pageStarts(drafts),
     };
     const missing = missingCharacters(pages);
@@ -495,7 +496,9 @@ function shorten(text: string, room: number, width: (text: string) => number): s
 }
 
 /** Text without a heading of its own goes by the title of the book. */
-function contentsTree(listed: Section[], pages: Page[], title: string): TocEntry[] {
+const NUMERAL = /^([ivxlcdm]+|\d+)$/i;
+
+function contentsTree(listed: Section[], pages: Page[], { title, division }: BookMeta): TocEntry[] {
   const firstPage = new Map<string, Page>();
   for (const p of pages) {
     if (p.sectionId && !firstPage.has(p.sectionId)) firstPage.set(p.sectionId, p);
@@ -508,6 +511,7 @@ function contentsTree(listed: Section[], pages: Page[], title: string): TocEntry
     return {
       sectionId: s.id,
       label: [s.label, s.title].filter(Boolean).join(' · ') || title,
+      ...(division && !s.title && NUMERAL.test(s.label ?? '') ? { division } : {}),
       depth: s.kind === 'chapter' && inPart ? 1 : 0,
       pageIndex: page.index,
       folio: page.folio,

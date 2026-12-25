@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Shakespeare’s Sonnets",
-    "year": 1609
+    "year": 1609,
+    "division": "Sonnet"
   }
 }

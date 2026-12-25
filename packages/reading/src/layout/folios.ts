@@ -69,7 +69,7 @@ export function sectionAt(toc: readonly TocEntry[], pageIndex: number): TocEntry
   return toc.findLast((entry) => entry.pageIndex <= pageIndex);
 }
 
-/** "Chapter VI" for a chapter known only by its number; other headings speak for themselves. */
-export function headingOf({ label }: TocEntry): string {
-  return /^([ivxlcdm]+|\d+)$/i.test(label) ? `Chapter ${label}` : label;
+/** "Sonnet VI", if the book says what its numbers count; other headings speak for themselves. */
+export function headingOf({ label, division }: TocEntry): string {
+  return division ? `${division} ${label}` : label;
 }

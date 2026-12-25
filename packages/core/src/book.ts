@@ -12,6 +12,8 @@ export interface BookMeta {
   /** Year of first publication, if known. */
   year?: number;
   publisher?: string;
+  /** What the book calls the sections whose label is only a numeral: "Chapter", "Sonnet". */
+  division?: string;
   source?: { name: string; id?: string; url?: string };
   /** Printed as a notice. When absent, only texts from well-known public-domain libraries get one. */
   rights?: 'public-domain' | { text: string };

@@ -173,6 +173,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #restyling = 0;
   /** The book as its text has turned out to be, to be put in place of the first in the next step. */
   #asked: number | undefined;
+  /** The side that the reader has asked for by its number. */
+  #aim: PageSide | undefined;
   #revised: { volume: Volume; page: number } | undefined;
   #disposed = false;
   /** Of the frame, width over height. */
@@ -332,8 +334,15 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   goToPage(pageIndex: number): void {
     this.#whenHere(() => {
+      const side = pageIndex % 2 === 1 ? 'left' : 'right';
+      const { spread } = this.book.state;
+      this.#aim = side;
       this.book.goToPage(pageIndex);
-      this.#showSide(pageIndex % 2 === 1 ? 'left' : 'right');
+      this.#aim = undefined;
+      if (this.book.state.spread !== spread) return;
+      const { page } = this;
+      this.#showSide(side);
+      if (this.page !== page) this.#announcePlace();
     });
   }
 
@@ -640,7 +649,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     book.addEventListener('statechange', () => this.#onState());
     book.addEventListener('spreadchange', () => {
       const { spread } = book.state;
-      this.#showSide(spread > this.#lastSpread ? 'left' : 'right');
+      this.#showSide(this.#aim ?? (spread > this.#lastSpread ? 'left' : 'right'));
       this.#lastSpread = spread;
       this.#announcePlace();
     });

@@ -45,7 +45,7 @@ function summary(starts = true): LayoutSummary {
     toc: [
       entry('preface', 'Preface', 6),
       entry('one', 'I · Down the Rabbit-Hole', 10),
-      entry('two', 'II', 13),
+      { ...entry('two', 'II', 13), division: 'Chapter' },
       entry('three', 'Epilogue', 16),
     ],
     trim: { width: 1, height: 1 } as LayoutSummary['trim'],

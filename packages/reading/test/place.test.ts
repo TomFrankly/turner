@@ -1,0 +1,81 @@
+import type { JacketArt } from '@turner/book';
+import { Group, PerspectiveCamera, type WebGLRenderer } from 'three';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { Layout, LayoutSummary } from '../src/index.ts';
+import { ReadingSession } from '../src/session.ts';
+
+const PAGES = 60;
+const panel = { width: 10, height: 10 };
+const cover = {
+  front: panel,
+  spine: panel,
+  back: panel,
+  clothColor: '#234',
+  endpaperColor: '#eee',
+} as unknown as JacketArt;
+
+beforeAll(() => {
+  const context = {
+    drawImage() {},
+    getImageData: () => ({ data: new Uint8ClampedArray(64) }),
+  };
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+});
+afterAll(() => vi.unstubAllGlobals());
+
+const summary: LayoutSummary = {
+  pageCount: PAGES,
+  folios: Array.from({ length: PAGES }, (_, i) => String(i + 1)),
+  toc: [],
+  trim: { width: 396, height: 612 } as LayoutSummary['trim'],
+};
+const layout: Layout = {
+  ready: Promise.resolve(summary),
+  rasterizer: (pageCount, aspect) => ({
+    pageCount,
+    aspect,
+    rasterize: () => new Promise(() => {}),
+  }),
+  read: async (pages) => pages.map(() => ''),
+  links: async (pages) => pages.map(() => []),
+  close() {},
+};
+
+function phone(): HTMLElement {
+  const size = { clientWidth: 390, clientHeight: 844 };
+  const bounds = { left: 0, top: 0, width: 390, height: 844 };
+  return Object.assign(new EventTarget(), size, {
+    style: {},
+    getBoundingClientRect: () => bounds,
+  }) as unknown as HTMLElement;
+}
+
+it('says which page is showing when the frame has room for only one', async () => {
+  const session = new ReadingSession({
+    text: { id: 'sample', title: 'Sample', author: '', book: {} } as never,
+    cover,
+    layout,
+    layouts: {} as never,
+    stage: 'desk',
+    host: {
+      renderer: {} as WebGLRenderer,
+      camera: new PerspectiveCamera(),
+      element: phone(),
+      anchor: new Group(),
+    },
+  });
+  await layout.ready;
+  await Promise.resolve();
+  expect(session.singlePage).toBe(true);
+  const places: (number | null)[] = [];
+  session.addEventListener('place', ({ page }) => places.push(page));
+
+  for (const page of [29, 30, 11, 12, 11]) {
+    session.goToPage(page);
+    expect(session.page).toBe(page);
+  }
+  expect(places).toEqual([29, 30, 11, 12, 11]);
+  session.dispose();
+});

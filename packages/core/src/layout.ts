@@ -136,6 +136,8 @@ export interface Page {
 export interface TocEntry {
   sectionId: string;
   label: string;
+  /** What the book calls this kind of section, if the label is only a numeral. */
+  division?: string;
   depth: number;
   pageIndex: number;
   folio: string | null;
