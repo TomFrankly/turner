@@ -10,11 +10,12 @@ const STAND_IN = '\ua66e';
 
 /**
  * Text with a form of its own: addresses, paths, command-line flags, arrows, telephone numbers, and identifiers
- * such as "TR-12-30", where a hyphen between digits is not a range.
+ * such as "TR-12-30", where a hyphen between digits is not a range. Also rows of dots, which stand for lines left out.
  */
 const LITERAL = new RegExp(
   [
     STAND_IN,
+    String.raw`\.(?:[ \u00a0]?\.){4,}`,
     String.raw`(?:https?:\/\/|www\.)[^\s"'<>]+`,
     String.raw`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`,
     String.raw`(?<![\w)])(?:~|\.{1,2})?\/[\w.-]+(?:\/[\w.-]*)*`,

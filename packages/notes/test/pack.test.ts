@@ -60,6 +60,18 @@ describe('what Notion has no blocks for', () => {
 
   it.each<[string, Block[]]>([
     [
+      'rows of dots for lines left out',
+      [
+        {
+          type: 'verse',
+          lines: ['The boats go out,', '. . . . . . .', 'and none come in.'].map((text) => ({
+            indent: 0,
+            inlines: [{ text }],
+          })),
+        },
+      ],
+    ],
+    [
       'verse, and text that goes on after it',
       [
         p({ text: 'He sang:' }),
