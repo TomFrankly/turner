@@ -15,7 +15,7 @@ export type PublishResult =
   | 'ignored';
 
 /** Changing how pages become books means that every page must be published again. */
-const converter = 3;
+const converter = 4;
 
 /** `page-<fingerprint of the text>-<length in words>.json`. `block/src/rows.ts` reads the length from it. */
 const isBook = (name: string) => /^page-[0-9a-f]{16}-\d+\.json$/.test(name);

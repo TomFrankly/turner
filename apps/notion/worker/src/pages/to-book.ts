@@ -27,6 +27,8 @@ export function toBook(
 
 /** The images that were uploaded to the page and would be in its book, in order. */
 export function uploadedImages(blocks: BlockTree[]): PageImage[] {
+  // Reading a novel takes a second or two, and few have pictures.
+  if (!blocks.some(hasImage)) return [];
   const images: PageImage[] = [];
   const imageSource = (url: string, block: BlockTree) => {
     if (block.type === 'image' && block.image.type === 'file') images.push({ id: block.id, url });
@@ -35,6 +37,9 @@ export function uploadedImages(blocks: BlockTree[]): PageImage[] {
   notionToBook({ blocks }, {}, { ...options, imageSource });
   return images;
 }
+
+const hasImage = ({ type, children }: BlockTree): boolean =>
+  type === 'image' || children.some(hasImage);
 
 export const isEmpty = (book: Book): boolean =>
   book.sections.every(({ title, blocks }) => !title && blocks.length === 0);

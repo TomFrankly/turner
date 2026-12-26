@@ -44,6 +44,49 @@ must be these.
 | Colour       | Text   | Of the cloth: `#6b2f2a`                                                      |
 | Display      | Select | `Spine` or `Cover`                                                           |
 
+## Import books
+
+`npm run import` writes books from this repository, or others made with `npm run ingest`, into pages of a data source.
+The properties **Book**, **Author**, **Year** and **Gutenberg ID** should exist first, with the types above; only
+**Gutenberg ID** is required. The connection whose token is used needs access to the data source, and the capabilities
+to read, insert and update content.†
+
+```sh
+cd apps/notion/worker
+npm run import -- --dry-run ../../../books/*/book.json   # sizes only; no account needed
+read -rs NOTION_API_TOKEN && export NOTION_API_TOKEN     # paste the token; it is not shown
+npm run import -- --data-source <id> --dry-run ../../../books/*/book.json   # † looks, and changes nothing
+npm run import -- --data-source <id> ../../../books/*/book.json             # †
+```
+
+- A book goes into the row with its Gutenberg ID, or into a new one. Of a row's properties only empty ones are filled
+  in, and no other rows are touched.
+- It can be run again at any time. Books that are there are skipped, and interrupted ones completed. A page with
+  anything else on it is reported and left alone, unless `--replace` is given, which erases it first.
+- The text is attached to the **Book** property exactly as the Worker would do it, so imported books can be read before
+  the Worker has a token or a webhook. Import before subscribing the webhook, to save it needless runs.
+- Requests run one at a time, and wait for as long as Notion asks.
+
+Paragraphs are packed into as few blocks as possible, separated by blank lines: a block holds 100 pieces of text of
+2,000 characters each. _Middlemarch_ is 196 blocks instead of 4,800, written in 5 requests. That matters on Notion's
+free plan, where the API stops at 1,000 blocks in a workspace with several members, or 5,000 in some with one. Deleted
+blocks count too. The import stops when Notion refuses more.
+
+What Notion has no blocks for is written so that it is legible there and comes back as it was:
+
+| In the book              | In Notion                                                                     |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| New paragraph            | A blank line                                                                  |
+| Verse                    | Lines that begin with an em space, and one more for each step of indentation  |
+| Inscriptions, signatures | Lines that begin with three tabs, or six                                      |
+| Breaks                   | `* * *`, or `*` for a blank line                                              |
+| Chapter number and title | The two lines of a heading. Parts are a level above                           |
+| Dedication, epigraph     | A heading of that name                                                        |
+| Small capitals           | **Bold** for words that open a line, such as speakers in a play, or else lost |
+| Letters and extracts     | Quotes, without the difference between them                                   |
+
+Pages written by hand may use the same conventions.
+
 ## The shelves
 
 | In the block        | Behaviour                                                                                                     |

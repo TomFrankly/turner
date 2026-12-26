@@ -4,7 +4,7 @@ import {
   inlinesOf,
   isTemporary,
   oneLine,
-  paragraphsOf,
+  passagesOf,
   safeLink,
   tidyUrl,
   withStyle,
@@ -113,7 +113,7 @@ export class Converter {
   }
 
   #paragraphs(items: unknown): Block[] {
-    return paragraphsOf(richText(items), this.#reading).map(paragraph);
+    return passagesOf(richText(items), this.#reading);
   }
 
   #flow(blocks: readonly NotionBlock[], place: Place): FlowItem[] {

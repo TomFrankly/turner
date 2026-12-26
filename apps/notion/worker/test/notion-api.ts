@@ -23,8 +23,64 @@ export function block(type: string, body: string | Json, children: Json[] = []):
   };
 }
 
-/** Enough of the Notion API, over HTTP, to publish pages with the real client. */
-export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } = {}) {
+/** Throws where Notion would refuse blocks: its documented limits, counting UTF-16 units to be on the safe side. */
+function checkBlocks(blocks: Json[], isTopLevel = true): number {
+  if (!Array.isArray(blocks) || blocks.length > 100) throw new Error('more than 100 children');
+  let count = 0;
+  for (const child of blocks) {
+    const body = child[child.type] as Json | undefined;
+    if (!body) throw new Error(`no body for ${child.type}`);
+    for (const texts of [body.rich_text ?? [], ...(body.cells ?? [])] as Json[][]) {
+      if (texts.length > 100) throw new Error('more than 100 rich text objects');
+      for (const { text } of texts) {
+        if (text.content.length > 2000) throw new Error('more than 2000 characters');
+        if (!text.content.isWellFormed()) throw new Error('half a character');
+        if ((text.link?.url.length ?? 0) > 2000) throw new Error('more than 2000 in a URL');
+      }
+    }
+    count += 1 + checkBlocks(body.children ?? [], false);
+  }
+  if (isTopLevel && count > 1000) throw new Error('more than 1000 blocks');
+  return count;
+}
+
+/** Blocks as they are read once they have been written. */
+const stored = (blocks: Json[]): Json[] =>
+  blocks.map((written) => {
+    const { children = [], ...body } = written[written.type] as Json;
+    const read = (texts: Json[]) =>
+      texts
+        .filter(({ text }) => text.content !== '')
+        .map((item) => ({ ...item, plain_text: item.text.content, href: item.text.link?.url }));
+    if (body.rich_text) body.rich_text = read(body.rich_text);
+    if (body.cells) body.cells = body.cells.map(read);
+    return block(written.type, body, stored(children));
+  });
+
+function matches(page: Json, filter?: Json): boolean {
+  if (!filter) return true;
+  const property = page.properties[filter.property];
+  if (filter.number) return property?.number === filter.number.equals;
+  return property?.title.map((item: Json) => item.text.content).join('') === filter.title.equals;
+}
+
+interface Failure {
+  /** Matched against, for example, `PATCH /v1/blocks/<id>/children`. */
+  request: RegExp;
+  status: number;
+  code: string;
+  /** Whether Notion does what was asked before it fails to say so. */
+  carriedOut?: boolean;
+  /** How many matching requests pass first. */
+  after?: number;
+}
+
+/** Enough of the Notion API, over HTTP, to publish and import pages with the real client. */
+export async function notionApi(
+  pages: Record<string, Json>,
+  { pageSize = 100, schema = {} as Json } = {},
+) {
+  const failures: Failure[] = [];
   const requests: string[] = [];
   const uploads = new Map<string, { filename: string; body: string; data: Buffer }>();
   /** Served at `/files/<name>`, as Notion's file store would. */
@@ -40,7 +96,6 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url!, 'http://host');
     const data = await buffer(request);
-    const body = data.toString();
     requests.push(`${request.method} ${url.pathname}`);
     const send = (value: Json, status = 200, headers = {}) =>
       response
@@ -58,7 +113,69 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
         { 'retry-after': '0' },
       );
     }
+    const at = failures.findIndex(({ request: pattern }) =>
+      pattern.test(`${request.method} ${url.pathname}`),
+    );
+    const failure = failures[at];
+    if (failure && (failure.after ?? 0) > 0) failure.after!--;
+    else if (failure) {
+      failures.splice(at, 1);
+      const { status, code } = failure;
+      if (failure.carriedOut) respond(request, url, data, () => undefined);
+      return send({ object: 'error', status, code, message: code }, status);
+    }
+    return respond(request, url, data, send);
+  }
+
+  function respond(
+    request: IncomingMessage,
+    url: URL,
+    data: Buffer,
+    send: (value: Json, status?: number) => unknown,
+  ) {
+    const refuse = (message: string) =>
+      send({ object: 'error', status: 400, code: 'validation_error', message }, 400);
     const [, , kind, id, action] = url.pathname.split('/');
+    const isJson = request.headers['content-type']?.startsWith('application/json');
+    const json = isJson && data.length > 0 ? (JSON.parse(data.toString()) as Json) : {};
+    if (isJson && data.length > 500_000) return refuse('body too large');
+    if (json.children) {
+      try {
+        checkBlocks(json.children);
+      } catch (error) {
+        return refuse((error as Error).message);
+      }
+    }
+    if (kind === 'blocks' && action === 'children' && request.method === 'PATCH') {
+      const added = stored(json.children);
+      setBody(id!, [...(children.get(id!) ?? []), ...added]);
+      return send({ object: 'list', results: added, has_more: false, next_cursor: null });
+    }
+    if (kind === 'pages' && request.method === 'POST') {
+      const page = `page-${++count}`;
+      const properties = Object.entries(schema).map(([name, { type }]) => [
+        name,
+        { type, [type]: ['number', 'select', 'date'].includes(type) ? null : [] },
+      ]);
+      const made: Json = {
+        in_trash: false,
+        parent: { type: 'data_source_id', data_source_id: json.parent.data_source_id },
+        properties: Object.fromEntries(properties),
+      };
+      for (const [name, value] of Object.entries(json.properties as Json)) {
+        if (!schema[name]) return refuse(`${name} is not a property that exists`);
+        Object.assign(made.properties[name], value);
+      }
+      pages[page] = made;
+      setBody(page, stored(json.children ?? []));
+      return send({ object: 'page', id: page, url: '', ...made });
+    }
+    if (kind === 'data_sources' && !action)
+      return id === 'source'
+        ? send({ object: 'data_source', id, properties: schema })
+        : send({ object: 'error', status: 404, code: 'object_not_found', message: 'No' }, 404);
+    if (kind === 'databases')
+      return send({ object: 'database', id, data_sources: [{ id: 'source', name: 'Books' }] });
     if (kind === 'blocks' && action === 'children') {
       const start = Number(url.searchParams.get('start_cursor') ?? 0);
       const all = children.get(id!) ?? [];
@@ -73,12 +190,13 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
     if (kind === 'pages' && request.method === 'GET')
       return send({ object: 'page', id, ...pages[id!] });
     if (kind === 'pages') {
-      for (const [name, value] of Object.entries((JSON.parse(body) as Json).properties))
+      if (json.erase_content) setBody(id!, []);
+      for (const [name, value] of Object.entries((json.properties ?? {}) as Json))
         Object.assign(pages[id!]!.properties[name], value);
       return send({ object: 'page', id, ...pages[id!] });
     }
     if (kind === 'file_uploads' && !id) {
-      const { filename } = JSON.parse(body) as { filename: string };
+      const { filename } = json as { filename: string };
       const upload = `upload-${uploads.size + 1}`;
       uploads.set(upload, { filename, body: '', data: Buffer.alloc(0) });
       return send({ object: 'file_upload', id: upload });
@@ -92,7 +210,9 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
     if (kind === 'data_sources')
       return send({
         object: 'list',
-        results: Object.keys(pages).map((id) => ({ object: 'page', id })),
+        results: Object.entries(pages)
+          .filter(([, page]) => matches(page, json.filter))
+          .map(([id, page]) => ({ object: 'page', id, url: '', ...page })),
         has_more: false,
         next_cursor: null,
       });
@@ -107,6 +227,8 @@ export async function notionApi(pages: Record<string, Json>, { pageSize = 100 } 
     uploads,
     files,
     setBody,
+    childrenOf: (id: string) => children.get(id) ?? [],
+    fail: (failure: Failure) => failures.push(failure),
     throttle: (times: number) => (throttled = times),
     close: () => server.close(),
   };

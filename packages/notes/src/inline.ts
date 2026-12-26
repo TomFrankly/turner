@@ -1,6 +1,7 @@
-import type { Inline, InlineStyle } from '@turner/core';
-import { collapseInlines, plainText, typographicInlines } from '@turner/prose';
+import type { Block, Inline, InlineStyle } from '@turner/core';
+import { collapseInlines, plainText, sameStyles, typographicInlines } from '@turner/prose';
 import { dateInWords } from './date.ts';
+import { groupLines, readGroup } from './lines.ts';
 import type { NotionMention, NotionRichText } from './notion.ts';
 import { texToText } from './tex.ts';
 
@@ -125,7 +126,7 @@ function mentionText(mention: NotionMention, plain: string, language: string): s
 
 /** Rich text as runs, before `polish`. */
 export function rawInlines(items: readonly NotionRichText[], reading: Reading): Inline[] {
-  return items.flatMap((item): Inline[] => {
+  const runs = items.flatMap((item): Inline[] => {
     const plain = item.plain_text ?? item.text?.content ?? '';
     const styles = stylesOf(item);
     const isMention = item.type === 'mention' || Boolean(item.mention);
@@ -147,28 +148,30 @@ export function rawInlines(items: readonly NotionRichText[], reading: Reading): 
       ...(i < lines.length - 1 && { break: true }),
     }));
   });
+  // Long text comes in pieces, whose ends mean nothing.
+  const joined: Inline[] = [];
+  for (const run of runs) {
+    const last = joined.at(-1);
+    if (last && !last.break && isSameRun(last, run)) {
+      joined[joined.length - 1] = { ...run, text: last.text + run.text };
+    } else joined.push(run);
+  }
+  return joined;
 }
+
+const isSameRun = (a: Inline, b: Inline): boolean =>
+  sameStyles(a, b) && a.link === b.link && !a.equation && !b.equation;
 
 /** Rich text on one line, as in a heading or a table cell, unless its breaks are kept. */
 export function inlinesOf(items: readonly NotionRichText[], reading: Reading): Inline[] {
   return polish(rawInlines(items, reading), reading.language);
 }
 
-/** Rich text as paragraphs: a blank line within a block starts another. */
-export function paragraphsOf(items: readonly NotionRichText[], reading: Reading): Inline[][] {
-  const paragraphs: Inline[][] = [[]];
-  let blank = false;
-  for (const run of rawInlines(items, reading)) {
-    const isBlank = run.text.trim() === '';
-    const last = paragraphs.at(-1)!;
-    if (isBlank && run.break && (last.at(-1)?.break || last.length === 0)) blank = true;
-    else {
-      if (blank && !isBlank && last.length > 0) paragraphs.push([]);
-      if (!isBlank) blank = false;
-      paragraphs.at(-1)!.push(run);
-    }
-  }
-  return paragraphs.map((runs) => polish(runs, reading.language)).filter((runs) => runs.length > 0);
+/** Rich text as paragraphs, and what else its lines say it is: see `lines.ts`. */
+export function passagesOf(items: readonly NotionRichText[], reading: Reading): Block[] {
+  return groupLines(rawInlines(items, reading)).flatMap((group) =>
+    readGroup(group, (runs) => polish(runs, reading.language)),
+  );
 }
 
 export const withStyle = (inlines: readonly Inline[], style: InlineStyle): Inline[] =>

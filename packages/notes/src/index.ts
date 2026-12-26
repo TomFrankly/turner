@@ -3,10 +3,12 @@ import { Converter } from './convert.ts';
 import { oneLine } from './inline.ts';
 import { markdownDocument, type MarkdownOptions } from './markdown.ts';
 import type { NotionBlock, NotionPage } from './notion.ts';
+import { takeDivision } from './numbering.ts';
 import { ENGLISH, type NoteOptions } from './options.ts';
 import { metaFrom, readPage, type PropertyNames } from './properties.ts';
 import { leadingTitle, makeSections, sameTitle } from './sections.ts';
 
+export { bookToBlocks, type BlockRequest, type TextRequest } from './pack.ts';
 export { isOwnContent } from './convert.ts';
 export { estimateLength, type LengthEstimate } from './length.ts';
 export { markdownToBlocks, readFrontMatter, type MarkdownOptions } from './markdown.ts';
@@ -68,9 +70,17 @@ function makeBook(
     items = items.slice(1);
   }
   const { title, author, ...rest } = known;
+  const sections = makeSections(items, options.chapters ?? 'auto');
+  const division = takeDivision(sections);
   return {
-    meta: { ...rest, title: title ?? heading ?? labels.untitled, author: author ?? '', language },
-    sections: makeSections(items, options.chapters ?? 'auto'),
+    meta: {
+      ...(division && { division }),
+      ...rest,
+      title: title ?? heading ?? labels.untitled,
+      author: author ?? '',
+      language,
+    },
+    sections,
   };
 }
 

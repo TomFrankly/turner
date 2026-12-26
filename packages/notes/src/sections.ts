@@ -1,7 +1,9 @@
 import type { Block, Inline, Section, SectionKind } from '@turner/core';
+import { plainText } from '@turner/prose';
 import { clampLevel, type FlowItem } from './convert.ts';
 import { oneLine } from './inline.ts';
 import { weighItems } from './length.ts';
+import { isLabel, isPartLabel, nameKinds, readHeading } from './numbering.ts';
 
 type Heading = Extract<FlowItem, { kind: 'heading' }>;
 
@@ -9,6 +11,8 @@ type Heading = Extract<FlowItem, { kind: 'heading' }>;
 const CHAPTER_WORDS = 250;
 /** Chapters shorter than this are tolerated, as long as they are the minority. */
 const SHORT_CHAPTER = 120;
+/** So many numbered headings make chapters however short they are: the poems of a cycle, for instance. */
+const MANY_NUMBERS = 10;
 
 export const sameTitle = (a: string, b: string): boolean => {
   const bare = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -44,9 +48,17 @@ function divide(
   return groups[0]!.items.length === 0 ? groups.slice(1) : groups;
 }
 
+const firstLine = (heading: Heading): string => plainText(heading.inlines).split('\n')[0]!.trim();
+const isNumbered = ({ heading }: { heading?: Heading }): boolean =>
+  heading !== undefined && isLabel(firstLine(heading));
+
 /** Whether the groups are long enough to be chapters. */
 function deserveChapters(groups: { heading?: Heading; items: FlowItem[] }[]): boolean {
-  const lengths = groups.filter((g) => g.heading).map((g) => weighItems(g.items).prose);
+  const numbered = groups.filter(isNumbered);
+  if (numbered.length >= MANY_NUMBERS) return true;
+  // Front matter may well be short.
+  const measured = numbered.length > 1 ? numbered : groups.filter((g) => g.heading);
+  const lengths = measured.map((g) => weighItems(g.items).prose);
   if (lengths.length < 2) return false;
   const mean = lengths.reduce((sum, n) => sum + n, 0) / lengths.length;
   const short = lengths.filter((n) => n < SHORT_CHAPTER).length;
@@ -72,8 +84,10 @@ export function makeSections(
     const groups = divide(items, startsAt(top));
     const always = chapters === 'always';
     const titled = groups.filter((g) => g.heading).length;
-    // A lone main heading over several long ones is the title of a part.
-    if (titled === 1 && levels.has(1) && levels.has(2)) {
+    // A lone main heading over several long ones is the title of a part. So are all, if they say so.
+    const mains = groups.flatMap(({ heading }) => heading ?? []);
+    const areParts = titled === 1 || mains.every((h) => isPartLabel(firstLine(h)));
+    if (titled > 0 && areParts && levels.has(1) && levels.has(2)) {
       const either = divide(items, (h) => startsAt(1)(h) || startsAt(2)(h));
       const inner = either.filter((g) => g.heading?.level === 2);
       if (inner.length > 1 && (always || deserveChapters(inner))) return build(either, 2, true);
@@ -103,9 +117,14 @@ function build(
         .filter((n) => n > top),
     ),
   ].sort((a, b) => a - b);
-  const levelOf = (h: Heading): number => Math.max(1, ranks.indexOf(depthOf(h)) + 1);
+  const isBook =
+    groups.filter(isNumbered).length > 1 ||
+    (hasParts && groups.some((g) => g.heading && isPartLabel(firstLine(g.heading))));
+  // Notes may skip a level for its looks; a book means what it says.
+  const levelOf = (h: Heading): number =>
+    isBook ? depthOf(h) - top : Math.max(1, ranks.indexOf(depthOf(h)) + 1);
 
-  return groups.map(({ heading, items }, i): Section => {
+  const sections = groups.map(({ heading, items }, i): Section => {
     // Titles of toggles, and headings inside them, rank below the heading they follow.
     let current = 0;
     const blocks = items.map((item): Block => {
@@ -119,10 +138,11 @@ function build(
     return {
       id: `section-${i + 1}`,
       kind,
-      ...(heading && { title: oneLine(heading.inlines) }),
+      ...(heading && readHeading(plainText(heading.inlines))),
       blocks: trimRules(blocks),
     };
   });
+  return nameKinds(sections, isBook);
 }
 
 const singleLine = (inlines: readonly Inline[]): Inline[] =>

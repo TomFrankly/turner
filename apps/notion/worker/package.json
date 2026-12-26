@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc",
     "notes": "node scripts/bundle-notes.ts",
+    "import": "npm run --silent notes && node scripts/import.ts",
     "site": "vite build block",
     "dev": "npm run notes && TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
     "preview": "npm run notes && npm run site && custom-blocks-dev-shell --port 5323",
