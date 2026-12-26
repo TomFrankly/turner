@@ -4,6 +4,9 @@ import { booksHost } from '../../src/config.ts';
 import { RowFiles, type RowFile } from './row-files.ts';
 import { bookFiles, wordsIn } from './rows.ts';
 
+/** Texts kept, for a reader who goes back and forth; a long novel takes some 10 MB. */
+const KEPT = 3;
+
 /**
  * Finds the words of a book: those of its page, or, for a page without any, those of the Project Gutenberg book it names.
  * Project Gutenberg itself refuses requests from other sites, so its books come from the block or from `booksHost`.
@@ -35,7 +38,7 @@ export class Texts {
       text = file ? this.#page(book.id) : download(url!).then((response) => response.json());
       this.#cache.set(key, text);
       text.catch(() => this.#cache.delete(key));
-      if (this.#cache.size > 8) this.#cache.delete(this.#cache.keys().next().value!);
+      if (this.#cache.size > KEPT) this.#cache.delete(this.#cache.keys().next().value!);
     }
     const { meta, sections } = await text;
     if (!file) return { meta, sections };

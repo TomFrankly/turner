@@ -92,15 +92,15 @@ Pages written by hand may use the same conventions.
 
 ## The shelves
 
-| In the block        | Behaviour                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Size                | On a page, as wide as the block and 300 to 460 px high, or as dragged by an editor. As a full page, all of it |
-| Surroundings        | A bookcase against a bare wall on a page, a panelled room as a full page. **Shelves → Around** changes it     |
-| Theme               | Notion's dark theme is evening light, the light one afternoon light                                           |
-| Spines, sort, group | Under **Shelves**                                                                                             |
-| Open in Notion      | Shown while a book is in hand. Opens its page at the side                                                     |
-| Scrolling           | The wheel scrolls the page until the block is clicked, and again once the pointer has left it                 |
-| Changes to rows     | Appear at once, or when the book in hand has been put back                                                    |
+| In the block        | Behaviour                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Size                | On a page, as wide as the block and 300 to 460 px high, on a phone 1.6 times as high as wide, or as dragged by an editor. As a full page, all of it |
+| Surroundings        | A bookcase against a bare wall on a page, a panelled room as a full page. **Shelves → Around** changes it                                           |
+| Theme               | Notion's dark theme is evening light, the light one afternoon light                                                                                 |
+| Spines, sort, group | Under **Shelves**                                                                                                                                   |
+| Open in Notion      | Shown while a book is in hand. Opens its page at the side                                                                                           |
+| Scrolling           | The wheel scrolls the page until the block is clicked, and again once the pointer has left it                                                       |
+| Changes to rows     | Appear at once, or when the book in hand has been put back                                                                                          |
 
 Custom blocks have no settings of their own beyond their data sources, so these choices are made in the block and kept in
 the browser's `localStorage`. The shelves, their light and their surroundings are kept for each block. The size and

@@ -29,6 +29,13 @@ body {
   padding: 0;
 }
 
+/* On a phone two pages side by side cannot be read. In a frame this shape an open book shows one. */
+@media (max-width: 480px) {
+  #root[data-form='block'][data-view='shelves'][data-stocked] {
+    height: 160vw;
+  }
+}
+
 #root[data-view='shelves'][data-stocked] > main {
   position: fixed;
   inset: 0;
