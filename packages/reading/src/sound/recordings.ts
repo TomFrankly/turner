@@ -32,8 +32,14 @@ export function load(name: RecordingName): Promise<AudioBuffer> {
 async function fetchAndDecode(url: string, rate: number): Promise<AudioBuffer> {
   const response = await fetch(url, { priority: 'low' });
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  const data = url.endsWith('.json') ? unpacked(await response.json()) : response.arrayBuffer();
   // An offline context decodes without waiting for a gesture.
-  return new OfflineAudioContext(1, 1, rate).decodeAudioData(await response.arrayBuffer());
+  return new OfflineAudioContext(1, 1, rate).decodeAudioData(await data);
+}
+
+/** Some hosts refuse MP3 files, so a build may hold the recordings as text; see `packAssets`. */
+function unpacked({ base64 }: { base64: string }): ArrayBuffer {
+  return Uint8Array.from(atob(base64), (byte) => byte.charCodeAt(0)).buffer;
 }
 
 type Sheet = keyof typeof table;

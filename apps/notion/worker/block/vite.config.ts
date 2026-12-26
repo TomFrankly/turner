@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
-import { appConfig } from '../../../../scripts/vite-books.ts';
+import { appConfig, packAssets } from '../../../../scripts/vite-books.ts';
 
 const repository = resolve(import.meta.dirname, '../../../..');
 
@@ -14,7 +14,8 @@ export default defineConfig(async () => {
     define,
     resolve,
     worker,
-    plugins: [bundledBooks(), withoutDesk(), withoutUnusedAssets()],
+    // Notion refuses to deploy a block that holds MP3 files, though its dev shell serves them.
+    plugins: [packAssets('mp3'), bundledBooks(), withoutDesk(), withoutUnusedAssets()],
     build: {
       target: 'es2022',
       outDir: '../site',

@@ -35,23 +35,34 @@ export async function appConfig(root: string, port: number): Promise<UserConfig>
  * larger, for hosts that do not serve `.glb`. Leaves everything as it is otherwise.
  */
 export function packModels(packed = process.env.PACK_MODELS === '1'): Plugin {
+  return packAssets('glb', packed);
+}
+
+/**
+ * Makes a build hold the assets of one type as text, `{ "base64": … }`, in `.json` files, for hosts that refuse
+ * that type. The code that loads them has to understand both.
+ */
+export function packAssets(extension: 'glb' | 'mp3', packed = true): Plugin {
+  const suffix = `.${extension}`;
+  const reference = new RegExp(
+    String.raw`new URL\('([^']+\.${extension})', import\.meta\.url\)\.href`,
+    'g',
+  );
   return {
-    name: 'turner:pack-models',
+    name: `turner:pack-${extension}`,
     apply: 'build',
     enforce: 'pre',
     async transform(code, id) {
-      if (!packed || !code.includes('.glb')) return undefined;
+      if (!packed || !code.includes(suffix)) return undefined;
       let result = code;
-      for (const [whole, path] of code.matchAll(
-        /new URL\('([^']+\.glb)', import\.meta\.url\)\.href/g,
-      )) {
-        const model = await readFile(join(dirname(id), path!));
-        const reference = this.emitFile({
+      for (const [whole, path] of code.matchAll(reference)) {
+        const asset = await readFile(join(dirname(id), path!));
+        const file = this.emitFile({
           type: 'asset',
-          name: basename(path!).replace(/\.glb$/, '.json'),
-          source: JSON.stringify({ base64: model.toString('base64') }),
+          name: `${basename(path!, suffix)}.json`,
+          source: JSON.stringify({ base64: asset.toString('base64') }),
         });
-        result = result.replace(whole, `import.meta.ROLLUP_FILE_URL_${reference}`);
+        result = result.replace(whole, `import.meta.ROLLUP_FILE_URL_${file}`);
       }
       return { code: result, map: null };
     },
