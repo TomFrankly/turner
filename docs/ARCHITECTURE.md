@@ -178,6 +178,7 @@ const library = new LibraryExperience(element, {
   iconUrl: (id, failed) => freshAddress(id), // the same for an `icon`
   setting: 'plain', // or 'room'
   chooseSetting: true, // offers the reader both
+  comeBack: true, // begins with the book that was open when the page was last in use
   memoryPrefix: 'one-of-several', // keeps the choices about these shelves apart from those of others
   way: 'auto', // or 'full', 'light'; left out, it is 'light' and the reader is not offered the choice
 });

@@ -49,6 +49,8 @@ export interface VisitOptions {
   /** Something without which it cannot be shown was not to be had. */
   onFailure(error: unknown): void;
   startAt?: StartAt;
+  /** The book is open already, for a reader who comes back to it: it is read in the air, and nothing moves. */
+  open?: boolean;
   onLink?: ((href: string) => void) | undefined;
 }
 
@@ -132,8 +134,8 @@ export class Visit {
       },
       (error: unknown) => this.#leaving || options.onFailure(error),
     );
-    this.#taken = stage.browser.take(book.id);
-    options.hear('slide', 0.3);
+    this.#taken = stage.browser.take(book.id, { immediate: options.open === true });
+    if (!options.open) options.hear('slide', 0.3);
     void this.#taken.settled.then(() => (this.#held = true));
     Object.assign(this.#place.size, this.#taken.size);
     this.#taken.artwork().then(
@@ -191,6 +193,11 @@ export class Visit {
     if (this.#passage) this.#stepAtDesk(this.#passage);
     else this.#stepInAir(session);
     return presentable && !first;
+  }
+
+  /** Whether an open book is here to be read, and not merely on its way. */
+  get legible(): boolean {
+    return this.session?.legible === true;
   }
 
   /** Whether there is nothing new to draw. */
@@ -278,14 +285,19 @@ export class Visit {
 
   /** Where to begin reading, if now is the time. */
   #whereNow(): 'desk' | 'air' | undefined {
-    const { desk, rehearsed } = this.#options;
+    const { rehearsed } = this.#options;
+    const desk = this.#desk;
     if (!rehearsed() || this.#isDeskComing) return undefined;
     if (!desk?.study) return this.#isClear() ? 'air' : undefined;
     return this.#time >= TURN_AT ? 'desk' : undefined;
   }
 
+  get #desk(): DeskRoom | undefined {
+    return this.#options.open ? undefined : this.#options.desk;
+  }
+
   get #isDeskComing(): boolean {
-    const { desk } = this.#options;
+    const desk = this.#desk;
     return desk !== undefined && !desk.study && !desk.failed && this.#time < WAIT;
   }
 
@@ -313,7 +325,7 @@ export class Visit {
   /** Binds the book. Presenting it to the renderer and drawing it have a frame each to themselves. */
   #begin(where: 'desk' | 'air'): void {
     const { bench, studio, layouts } = this.#equipment!;
-    const { stage, desk, coverFor, text, type, startAt, onLink } = this.#options;
+    const { stage, desk, coverFor, text, type, startAt, open, onLink } = this.#options;
     const study = where === 'desk' ? desk!.study! : undefined;
     const session = new bench.ReadingSession({
       text,
@@ -333,6 +345,7 @@ export class Visit {
           : { camera: stage.camera, standIn: true, lightAway: () => LIGHT[stage.shelf.mood] }),
       },
       ...(startAt ? { startAt } : {}),
+      ...(open ? { open } : {}),
       ...(onLink ? { onLink } : {}),
     });
     this.#boards = undefined;
@@ -347,7 +360,7 @@ export class Visit {
   }
 
   #setOut({ session, study }: Bound): void {
-    const { stage, desk, onSession } = this.#options;
+    const { stage, desk, open, onSession } = this.#options;
     this.#bound = undefined;
     this.session = session;
     const passage =
@@ -366,7 +379,7 @@ export class Visit {
       });
       this.#follow();
       void session.arriveFrom(this.#there, { open: true, hand: true, after: passage.untilDesk });
-    } else {
+    } else if (!open) {
       this.#follow();
       void session.arriveFrom(this.#there, { open: true });
     }

@@ -14,6 +14,14 @@ export class Frontispiece {
     this.element.replaceChildren(...lines, this.#bar);
   }
 
+  /** Hides everything behind the page again, at once. */
+  cover(title?: string, author?: string): void {
+    this.setTitle(title, author);
+    this.progress(0);
+    this.element.setAttribute('role', 'status');
+    delete this.element.dataset.gone;
+  }
+
   /** `done` is a fraction, 0 to 1. */
   progress(done: number): void {
     this.#bar.style.setProperty('--done', String(done));

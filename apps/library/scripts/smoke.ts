@@ -1,6 +1,6 @@
 /**
  * Opens the built app in a real browser: finds a book by typing, takes it down, turns a page, puts it back,
- * and does so again, by the shelves and at the desk. Run `npm run build` first. Without a GPU this takes a few minutes.
+ * and does so again, by the shelves and at the desk; then loads the page anew with the book open. Run `npm run build` first. Without a GPU this takes a few minutes.
  */
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -103,6 +103,35 @@ try {
   await onShelf();
   if (await page.evaluate(() => window.__turner!.open('on-keeping-a-pond')))
     throw new Error('Took down a book that is no longer there');
+
+  // A page that is loaded again, or loses its graphics context, comes back to the open book.
+  const atPage = (wanted: number) =>
+    page.waitForFunction(
+      (number) => {
+        const { session } = window.__turner!;
+        const covered = !document.querySelector('.frontispiece')!.hasAttribute('data-gone');
+        return !covered && session?.legible && session.page === number;
+      },
+      wanted,
+      patience,
+    );
+  const back = `${server.resolvedUrls!.local[0]!}?debug&quality=low&come-back`;
+  await page.goto(back);
+  await page.waitForFunction(() => window.__turner, null, patience);
+  await page.evaluate(() => window.__turner!.open('age-of-innocence'));
+  await atPhase('open');
+  await page.evaluate(() => window.__turner!.session!.goToPage(100));
+  await atPage(100);
+  await page.goto(back);
+  await page.waitForFunction(() => window.__turner, null, patience);
+  await atPage(100);
+  await page.evaluate(() => {
+    const context = document.querySelector('canvas')!.getContext('webgl2')!;
+    context.getExtension('WEBGL_lose_context')!.loseContext();
+  });
+  await page.waitForFunction(() => !window.__turner!.book, null, patience);
+  await atPage(100);
+  await shot('back');
 
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
   console.log(

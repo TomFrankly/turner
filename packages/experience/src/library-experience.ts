@@ -21,6 +21,7 @@ import {
   type ShelfChoices,
   type ShelfOption,
 } from './arrangement.ts';
+import { Comeback } from './comeback.ts';
 import { DeskRoom } from './desk-room.ts';
 import { LibraryStage } from './library-stage.ts';
 import { chooseQuality } from './quality.ts';
@@ -40,9 +41,13 @@ const PATIENCE = 2500;
 /** Preparations for reading begin once the shelves have been in view for this long, ms. */
 const LEISURE = 400;
 /** The time that they may take in a frame while the shelves rest, and while a book is waiting for them, ms. */
-const SPARE = { resting: 4, waiting: 8 };
+const SPARE = { resting: 4, waiting: 8, unseen: 40 };
 /** The same as a share of the last frame, for machines that draw slowly and would otherwise never finish. */
-const SHARE = { resting: 0.2, waiting: 0.4 };
+const SHARE = { resting: 0.2, waiting: 0.4, unseen: 0.6 };
+/** How long a reader who comes back to a book waits for it at most before being shown how far it has got, ms. */
+const RETURN = 10_000;
+/** Pauses between attempts at a new graphics context, ms. A browser may refuse one for some time. */
+const RETRIES = [0, 300, 1000, 3000, 6000];
 /** Shelves that never rest do not hold them up longer than this, ms. */
 const RESTLESS = 2500;
 /** After this long without a sign of the reader the study is drawn less often, s: for its dust and its candle. */
@@ -105,6 +110,12 @@ export interface LibraryExperienceOptions {
    * By default all libraries at one origin share them. Places in books, type and sound go with the reader everywhere.
    */
   memoryPrefix?: string;
+  /**
+   * When the page has been loaded again with a book open, begins with that book at its page, without taking it from
+   * the shelf; and with a simpler picture on a phone that has had to end the page more than once in a short time.
+   * Kept under `memoryPrefix`. Off by default.
+   */
+  comeBack?: boolean;
   /** Whose keys are listened to while reading. By default those pressed inside `host`. */
   keys?: EventTarget;
   /** Written on the page seen while the shelves are being filled. */
@@ -156,6 +167,15 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #scene = new AbortController();
   /** The shelves are being built again in other surroundings. */
   #moving = false;
+  readonly #comeback: Comeback | undefined;
+  /** A book that was open before, until it turns up among `#books` or the reader does something else. */
+  #awaited: string | undefined;
+  /** To be called once the book that the reader comes back to can be read, or will not be. */
+  #unveil: (() => void) | undefined;
+  /** After this a book is shown as far as it has got, once there is one. */
+  #patientUntil = 0;
+  /** The graphics context is gone, and nothing can be drawn. */
+  #blind = false;
   #leisure: ReturnType<typeof setTimeout> | undefined;
   #shelves: ShelfInterface | undefined;
   #reading: ReadingInterface | undefined;
@@ -185,6 +205,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const { sort = 'author', group = 'none', display = 'spine' } = options.arrangement ?? {};
     this.#choices = readShelfChoices(this.#recall('shelves'), { sort, group, display });
     this.#mood = options.mood ?? (this.#recall('mood') === 'evening' ? 'evening' : 'afternoon');
+    if (options.comeBack)
+      this.#comeback = new Comeback({
+        recall: () => this.#recall('visit'),
+        keep: (value) => this.#keep('visit', value),
+      });
+    this.#awaited = this.#comeback?.book;
     this.#way = this.#recallWay();
     this.#setting = this.#recallSetting();
     this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
@@ -234,6 +260,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   setBooks(books: readonly ShelfBook[]): void {
     this.#books = books;
     this.#rearrange();
+    const stage = this.#stage;
+    const book = this.#bookAwaited;
+    if (stage && book && !this.#visit && !this.#blind)
+      void this.#returnTo(stage, book).then(
+        () => stage === this.#stage && this.#frontispiece.dismiss(),
+      );
   }
 
   setMood(mood: Mood): void {
@@ -256,7 +288,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const stage = this.#stage;
     // Not what stands on the shelf: that may be on its way out, or not there before the book in hand is back.
     const book = this.#books.find((each) => each.id === id);
-    if (!stage || !book) return false;
+    if (!stage || !book || this.#blind) return false;
     if (this.#visit) {
       if (this.#visit.book.id === id && !this.#visit.leaving) return true;
       this.#next = { id, ...(startAt && { startAt }) };
@@ -294,9 +326,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#drew = false;
     if (steady && stage.adapt(telling)) this.#resized();
     visit?.prepare(dt);
-    stage.shelf.hurried = visit !== undefined && !visit.leaving;
-    if (atShelf) stage.step(dt);
+    stage.shelf.hurried = visit !== undefined && !visit.leaving && !this.#unveil;
+    if (atShelf || this.#unveil) stage.step(dt);
     if (visit && !visit.step(dt)) return;
+    if (this.#unveil) {
+      const patient = performance.now() < this.#patientUntil;
+      if (!visit?.legible && (patient || !visit?.session)) return;
+      this.#unveil();
+    }
     if (visit) {
       if (!visit.still) {
         visit.draw(dt);
@@ -310,6 +347,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   dispose(): void {
     this.#pause();
+    if (this.#comeback) this.#comeback.left = true;
+    this.#unveil?.();
     this.#abort.abort();
     this.#scene.abort();
     clearTimeout(this.#waiting);
@@ -339,6 +378,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
             'Turning on hardware acceleration in the browser’s settings usually helps.',
         );
       }
+      const book = this.#bookAwaited;
+      if (book) frontispiece.setTitle(book.title, book.author);
       frontispiece.progress(0.2);
       const stage = this.#build();
       this.#furnish();
@@ -346,10 +387,15 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       this.#attend(stage);
       this.#resume();
       frontispiece.progress(0.6);
+      const returned = book && this.#returnTo(stage, book);
       if (!(await this.#show(stage))) return;
+      await returned;
+      if (stage !== this.#stage) return;
+      if (!book && this.#awaited) setTimeout(() => (this.#awaited = undefined), RETURN);
       frontispiece.dismiss();
       const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
-      if (this.#books.length) this.#hints.offer('take', `${press} a book to take it down`, 1800);
+      if (this.#books.length && !this.#visit)
+        this.#hints.offer('take', `${press} a book to take it down`, 1800);
     } catch (error) {
       console.error(error);
       frontispiece.explain(
@@ -362,14 +408,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   #build(): LibraryStage {
     const options = this.#options;
-    const { artwork, quality = chooseQuality() } = options;
+    const { artwork } = options;
     return (this.#stage = new LibraryStage({
       canvas: this.#canvas,
       books: this.#books,
       arrangement: this.#arrangement(),
       mood: this.#mood,
-      quality,
-      setting: this.#setting,
+      quality: this.#quality,
+      setting: this.#careful ? 'plain' : this.#setting,
       ...(artwork && { artwork }),
       ...(options.coverUrl && {
         renewCover: (id, failed) => options.coverUrl!(id, failed),
@@ -377,6 +423,37 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       ...(options.iconUrl && { renewIcon: (id, failed) => options.iconUrl!(id, failed) }),
       onSelect: (id) => this.open(id),
     }));
+  }
+
+  /** Whether to do with less, on a device that has run out of memory. Others have other reasons to begin anew. */
+  get #careful(): boolean {
+    return this.#comeback?.careful === true && matchMedia('(pointer: coarse)').matches;
+  }
+
+  get #quality(): Quality {
+    return this.#careful ? 'least' : (this.#options.quality ?? chooseQuality());
+  }
+
+  get #bookAwaited(): ShelfBook | undefined {
+    const book = this.#books.find(({ id }) => id === this.#awaited);
+    return book && this.#canRead(book) ? book : undefined;
+  }
+
+  /** Shows a book open at its page, as if it had been all along. Resolves when it can be read, or cannot be had. */
+  async #returnTo(stage: LibraryStage, book: ShelfBook): Promise<void> {
+    this.#awaited = undefined;
+    this.#frontispiece.cover(book.title, book.author);
+    this.#frontispiece.progress(0.6);
+    stage.browser.show(book.id, { immediate: true });
+    this.#patientUntil = performance.now() + RETURN;
+    const legible = new Promise<void>((resolve) => {
+      this.#unveil = () => {
+        this.#unveil = undefined;
+        resolve();
+      };
+    });
+    this.#take(stage, book, undefined, true);
+    await legible;
   }
 
   /** Has the first picture drawn, and begins what can wait until then. False if there is no more need. */
@@ -388,6 +465,73 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     stage.render(0);
     this.#leisure = setTimeout(() => this.#prepareReading(stage), LEISURE);
     return true;
+  }
+
+  /**
+   * Everything on the graphics card is gone. Browsers may take it away from a page in the background, or when memory
+   * runs short. All is built again behind the title page, and the book is opened where it was.
+   */
+  async #recover(): Promise<void> {
+    const visit = this.#visit;
+    const book = visit && !visit.leaving && !visit.session?.sealed ? visit.book : undefined;
+    this.#blind = true;
+    this.#pause();
+    if (!document.hidden) this.#comeback?.interrupted();
+    this.#frontispiece.cover(book?.title ?? this.#options.title, book?.author);
+    this.#next = undefined;
+    this.#endVisit();
+    clearTimeout(this.#leisure);
+    this.#scene.abort();
+    this.#putAway();
+    this.#shelves?.setCaption(null);
+    this.#anchor = undefined;
+    this.#stage?.dispose();
+    this.#stage = undefined;
+    const { signal } = this.#abort;
+    for (const [attempt, pause] of RETRIES.entries()) {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      await seen(signal);
+      if (signal.aborted) return;
+      const canvas = newCanvas();
+      this.#canvas.replaceWith(canvas);
+      this.#canvas = canvas;
+      this.#scene = new AbortController();
+      try {
+        const stage = this.#build();
+        this.#attend(stage);
+        this.#blind = false;
+        this.#resume();
+        const again = book && this.#books.find(({ id }) => id === book.id);
+        const returned = again && this.#returnTo(stage, again);
+        if (!(await this.#show(stage))) return;
+        await returned;
+        if (stage === this.#stage) this.#frontispiece.dismiss();
+        return;
+      } catch (error) {
+        if (attempt < RETRIES.length - 1) continue;
+        console.error(error);
+        this.#frontispiece.explain(
+          'One moment',
+          'The graphics hardware was called away. Your place in the book has been kept.',
+          { label: 'Open the library again', run: () => location.reload() },
+        );
+      }
+    }
+  }
+
+  /** Has the book in hand vanish. */
+  #endVisit(): void {
+    const visit = this.#visit;
+    this.#visit = undefined;
+    this.#cues = [];
+    clearTimeout(this.#waiting);
+    this.#unveil?.();
+    this.#hints.withdraw();
+    this.#note.hide();
+    this.#reading?.dispose();
+    this.#reading = undefined;
+    visit?.dispose();
+    if (this.#shelves) this.#shelves.hidden = false;
   }
 
   /** Builds the shelves in other surroundings. The last picture of the old ones stays up until they can be seen. */
@@ -469,6 +613,18 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         ...options,
       });
 
+    for (const deed of ['pointerdown', 'wheel', 'keydown'] as const)
+      this.#host.addEventListener(deed, () => (this.#awaited = undefined), {
+        capture: true,
+        passive: true,
+        ...options,
+      });
+    const away = () => this.#comeback && (this.#comeback.left = true);
+    const back = () => this.#comeback && (this.#comeback.left = document.hidden);
+    window.addEventListener('pagehide', away, options);
+    window.addEventListener('pageshow', back, options);
+    document.addEventListener('visibilitychange', back, options);
+
     for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const)
       this.#host.addEventListener(sign, () => (this.#idle = 0), {
         capture: true,
@@ -531,17 +687,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       },
       options,
     );
-    // Everything on the graphics card is gone, and what is on screen can be built again only from the start.
     canvas.addEventListener(
       'webglcontextlost',
       (event) => {
         event.preventDefault();
-        this.#pause();
-        this.#frontispiece.explain(
-          'One moment',
-          'The graphics hardware was called away. Your place in the book has been kept.',
-          { label: 'Open the library again', run: () => location.reload() },
-        );
+        void this.#recover();
       },
       options,
     );
@@ -575,7 +725,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     }
   }
 
-  #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt): void {
+  #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt, open = false): void {
     this.#returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // What has the focus is about to be put out of reach. Before anything on the page is changed, moving it costs no
@@ -594,17 +744,20 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       type: this.#type,
       coverFor: (size) => this.#coverFor(book, size),
       ...(startAt && { startAt }),
+      open,
       onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
       hear: (kind, after) => this.#cues.push({ kind, after }),
       onSession: (session) => this.#receive(visit, session),
       onFailure: (error) => {
         console.error(error);
         if (this.#visit !== visit) return;
+        this.#unveil?.();
         this.putBack();
         this.#hints.offer('failure', 'The book could not be opened. Try it once more.', 0, 8000);
       },
     });
     this.#visit = visit;
+    if (this.#comeback) this.#comeback.open = this.#canRead(book) ? book.id : undefined;
     stage.browser.enabled = false;
     this.#hints.learned('take');
     this.#shelves!.hidden = true;
@@ -643,7 +796,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       light: visit.atDesk ? () => this.#changeLight() : undefined,
       onType: (type) => (this.#type = type),
     });
-    session.addEventListener('phase', () => this.#note.say(''));
+    for (const news of ['phase', 'layout'] as const)
+      session.addEventListener(news, () => this.#note.say(''));
     clearTimeout(this.#waiting);
     this.#waiting = setTimeout(() => {
       if (session.summary === undefined) this.#note.say('Setting the type…');
@@ -651,6 +805,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     session.ready.catch((error: unknown) => {
       if (this.#visit !== visit || visit.leaving) return;
       console.error(error);
+      this.#unveil?.();
+      if (session.book.state.phase === 'open') session.close();
       session.seal();
       this.#reading?.dispose();
       this.#reading = undefined;
@@ -677,6 +833,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #leave(): void {
     const visit = this.#visit;
     if (!visit || visit.leaving) return;
+    if (this.#comeback) this.#comeback.open = undefined;
     clearTimeout(this.#waiting);
     this.#reading?.withdraw();
     this.#hints.withdraw();
@@ -769,7 +926,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const desk = (this.#desk = new DeskRoom({
       canvas: this.#canvas,
       renderer: stage.renderer,
-      quality: this.#options.quality ?? chooseQuality(),
+      quality: this.#quality,
       mood: this.#mood,
     }));
     this.#equip(stage)
@@ -825,7 +982,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       else if (visit.awaitsDesk) next = desk;
     } else if (stage.resting || now - this.#lastRest > RESTLESS)
       next = [book, pages, desk].find(({ finished }) => !finished);
-    const pressure = visit ? 'waiting' : 'resting';
+    const pressure = this.#unveil ? 'unseen' : visit ? 'waiting' : 'resting';
     const time = Math.max(SPARE[pressure], SHARE[pressure] * dt * 1000);
     return next?.step(time) ?? false;
   }
@@ -908,7 +1065,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #resume(): void {
-    if (this.#frame || document.hidden || !this.#stage) return;
+    if (this.#frame || document.hidden || !this.#stage || this.#blind) return;
     this.#lastFrame = performance.now();
     const tick = (now: number) => {
       this.#frame = requestAnimationFrame(tick);
@@ -923,4 +1080,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     cancelAnimationFrame(this.#frame);
     this.#frame = 0;
   }
+}
+
+/** Resolves when the page is, or comes, into view. */
+function seen(signal: AbortSignal): Promise<void> {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const settle = () => (signal.aborted || !document.hidden) && resolve();
+    document.addEventListener('visibilitychange', settle, { signal });
+    signal.addEventListener('abort', settle);
+  });
 }

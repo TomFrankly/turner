@@ -46,6 +46,7 @@ export const createShelfView: CreateLibraryView = (container, services) => {
       setting: form === 'page' ? 'room' : 'plain',
       chooseSetting: true,
       memoryPrefix: instance,
+      comeBack: true,
       mood: moodOf(theme),
       artwork: ownJackets,
       canRead: ({ id }) => (books.get(id) as PageBook | undefined)?.readable ?? false,

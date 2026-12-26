@@ -116,6 +116,18 @@ drawn for the front, spine and back at the size of the book, as long as neither 
 cover. Do not upload the finished front as a cover: covers are taken for pictures, and the title is printed over them. Set
 **Display** to `Cover` to have the book face the room.
 
+### Coming back
+
+Phones end pages that take much memory, and Notion may remove a block that is scrolled out of view and load it again.
+None of that is announced, so the open book is written to `localStorage` when it is taken and the place at each turn of
+a page, as a place in the text rather than a page number. When the block is loaded again, it opens that book at that
+place behind its title, without the movements from the shelf. A book that was put back stays on the shelf.
+
+If a page that was in view ends without notice twice within ten minutes, a touch device gets a simpler picture for a
+day: a bookcase against a bare wall, with smaller shadows. At the third time the book stays on the shelf, and opens at its
+place when it is taken. If the browser takes the graphics context away, the block builds everything again in the same way
+without being loaded again.
+
 ### What is fetched, and when
 
 Compressed sizes; Notion's own compression is unknown.
@@ -324,4 +336,8 @@ differ.
 - Notion returns at most 999 rows to a block, with no way to ask for more. The first 999 by title are shown, with a note.
 - Deploying is limited to 10 builds in 5 minutes and 100 a day.
 - The keys in `src/index.ts` tie a block to the settings people made for it. Renaming one loses them.
-- Reading progress is not saved. Doing so would need permission to update pages, and a property to hold it.
+- The place in a book is kept in the browser and not in Notion, so another device does not know it, and neither does a
+  browser that refuses storage or empties it when closed. Whether Notion's phone apps keep it between launches is
+  untested. A property would do: one for each reader, or a relation to a page for each reader and book, holding the
+  words at the top of the page (the `anchor` that `memory` in `@turner/reading` keeps). It takes permission to update
+  pages, which each viewer has to grant, and readers without edit access could not use it.

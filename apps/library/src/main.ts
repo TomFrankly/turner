@@ -24,6 +24,8 @@ const library = new LibraryExperience(host, {
   way: way ?? 'light',
   ...(quality && { quality }),
   ...(setting && { setting }),
+  // Here the address says which book is open; blocks in other pages have none.
+  comeBack: query.has('come-back'),
   artwork: manifestArtwork(),
   canRead: (book) => holderOf(book.id)?.canRead(book) ?? false,
   loadText: (book) => holderOf(book.id)!.textOf(book),
@@ -80,7 +82,10 @@ library.addEventListener('return', () => {
 });
 
 await library.ready;
-address.follow();
+if (library.book) {
+  chooser.hidden = true;
+  address.enter(library.book.id);
+} else address.follow();
 if (query.has('debug')) Object.assign(window, { __turner: library });
 
 function folioOf({ folios }: ReadingSession, page: number): string | undefined {

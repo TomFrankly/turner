@@ -95,6 +95,11 @@ export interface ReadingOptions {
    * keeps the reader's last place for when it is opened.
    */
   startAt?: (folios: Folios) => number | undefined;
+  /**
+   * The book has been open all along, for a reader who comes back to it: nothing moves to show it. Until it is
+   * `legible` its pages are blank or still those of a guess.
+   */
+  open?: boolean;
 }
 
 export interface ReadingEvents {
@@ -219,10 +224,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const layout = this.#openFirstLayout();
     const dimensions = bookDimensions(text);
     const page = memory.recallPlace(text.id, dimensions.leafCount * 2) ?? 0;
+    const open = this.#isOpenFromTheStart;
     [this.#volume, this.#interaction] = this.#put(
-      this.#bind(layout, dimensions, page, false, options.binding),
+      this.#bind(layout, dimensions, page, open, options.binding),
       page,
     );
+    if (open) this.stage.views?.setView(this.#view, { immediate: true, side: this.#side });
   }
 
   get book(): BookObject {
@@ -285,6 +292,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Whether the last picture is still right, so that neither it nor what is behind it need be drawn again. */
   get still(): boolean {
     return this.stage.still && !this.book.needsRender;
+  }
+
+  /** Whether the text has been set and the pages in view can be read. */
+  get legible(): boolean {
+    return this.#summary !== undefined && !this.#revised && this.book.legible;
   }
 
   /** Whether the book lies open and at rest, with its pages drawn and nobody's hand on it. */
@@ -543,7 +555,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       });
     }
 
-    if (this.#eager && this.#summary && !this.#revised && this.#canOpen && this.book.legible) {
+    if (this.#eager && this.#canOpen && this.legible) {
       this.#eager = false;
       if (this.#phase === 'closed') this.book.open();
     }
@@ -584,6 +596,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.#chosenView ?? (this.#aspect < SINGLE_PAGE_BELOW ? 'close' : 'reading');
   }
 
+  get #isOpenFromTheStart(): boolean {
+    return this.#options.open === true && !this.#sealed;
+  }
+
   /** Shut over its last page, a book lies on its front cover. */
   get #faceDown(): boolean {
     return this.book.state.cover === 'back';
@@ -606,7 +622,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const { layout } = this.#volume;
     // Binding a book takes a while, and so does drawing it for the first time.
     const revise = (dimensions: BookDimensions, page: number) =>
-      (this.#revised = { volume: this.#bind(layout, dimensions, page), page });
+      (this.#revised = {
+        volume: this.#bind(layout, dimensions, page, wasOpen && this.#isOpenFromTheStart),
+        page,
+      });
     const asked = this.#options.startAt?.(this.#folios);
     const recalled = memory.recallPlace(this.text.id, summary.pageCount, summary.starts);
     const wasOpen = this.book.state.phase !== 'closed';
@@ -614,7 +633,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const page = asked ?? recalled;
     // The closed book looks the same from outside wherever its marker lies.
     if (this.pageCount !== summary.pageCount) revise(dimensions, page ?? 0);
-    else if (!wasOpen && page !== undefined && page >> 1 !== this.page >> 1)
+    else if (
+      (!wasOpen || this.#isOpenFromTheStart) &&
+      page !== undefined &&
+      page >> 1 !== this.page >> 1
+    )
       revise(dimensions, page);
     if (!this.#revised) this.#present(asked);
     else this.#asked = asked;
@@ -626,7 +649,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#revised = undefined;
     const wasOpen = this.#phase !== 'closed';
     this.#replace(volume, page);
-    if (wasOpen) this.open();
+    if (this.#isOpenFromTheStart && this.#phase === 'open')
+      this.stage.views?.setView(this.#view, { immediate: true, side: this.#side });
+    else if (wasOpen) this.open();
     this.#present(this.#asked);
   }
 

@@ -1,4 +1,5 @@
-export type Quality = 'low' | 'medium' | 'high';
+/** `least` is for devices that have run out of memory with `low`. */
+export type Quality = 'least' | 'low' | 'medium' | 'high';
 
 export interface QualitySettings {
   /** Upper bound on device pixels per CSS pixel. */
@@ -13,6 +14,15 @@ export interface QualitySettings {
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
+  least: {
+    maxPixelRatio: 1.5,
+    samples: 0,
+    occlusion: 'off',
+    shadowMapHeight: 1024,
+    patternSize: 256,
+    motes: 300,
+    hazeSteps: 6,
+  },
   low: {
     maxPixelRatio: 1.5,
     samples: 2,

@@ -113,6 +113,8 @@ const EASE = 1.1;
 const UP = new Vector3(0, 1, 0);
 const turn = new Quaternion();
 const HOVER_RATE = 11;
+/** A movement that nobody is to see, s. */
+const BLINK = 0.001;
 const SETTLE_RATE = 6;
 /** Books that lean further than this lie flat, in a stack. */
 const LYING = 0.6;
@@ -371,8 +373,9 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
    *
    * @param to where to hold it, in world space and a standing book's axes (see `Pose`); by default in
    *   front of its shelf
+   * @param immediate it is there in the next frame
    */
-  take(bookId: string, options: { to?: Pose } = {}): TakenBook {
+  take(bookId: string, options: { to?: Pose; immediate?: boolean } = {}): TakenBook {
     const entry = this.entries.get(bookId);
     if (!entry) throw new Error(`No book "${bookId}" on the shelf`);
     if (entry.taken) return entry.taken;
@@ -388,8 +391,11 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     const upright = standsUpright(placement);
     const onShelf = entry.state === 'shelved' && !entry.motion;
     const motion =
-      this.reducedMotion || !onShelf
-        ? gliding(copyPose(volume.pose, pose()), held, 0.35, [volume.shelter, 0])
+      options.immediate || this.reducedMotion || !onShelf
+        ? gliding(copyPose(volume.pose, pose()), held, options.immediate ? BLINK : 0.35, [
+            volume.shelter,
+            0,
+          ])
         : taking({
             size,
             rest: restPose(placement, bookcase, pose(), entry.lean.value),

@@ -1,4 +1,4 @@
-import { pageOfAnchor } from '@turner/typeset/places';
+import { anchorOfPage, pageOfAnchor } from '@turner/typeset/places';
 import type { PageStarts, TextAnchor } from '@turner/core';
 
 export interface Place {
@@ -9,13 +9,23 @@ export interface Place {
   anchor?: TextAnchor | undefined;
 }
 
+/** What the browser has refused to keep, which lasts at least as long as the page. */
+const refused = new Map<string, string>();
+
 /** Small things kept between visits. Reading or writing never throws, whatever the browser allows. */
 export const memory = {
   recallPlace(bookId: string, pageCount: number, starts?: PageStarts): number | undefined {
     const place = read<Place>(`turner:place:${bookId}`);
     if (!place || !(place.pageCount > 0) || !(place.pageIndex >= 0)) return undefined;
-    if (place.anchor && starts) return pageOfAnchor(starts, place.anchor);
-    if (place.pageCount === pageCount) return place.pageIndex;
+    const { anchor, pageIndex } = place;
+    if (anchor && starts) {
+      // Blank pages have the words of the next, by which that one would be found.
+      const { section, offset } = anchorOfPage(starts, pageIndex);
+      const isSame = section === anchor.section && offset === anchor.offset;
+      if (isSame && place.pageCount === pageCount) return pageIndex;
+      return pageOfAnchor(starts, anchor);
+    }
+    if (place.pageCount === pageCount) return pageIndex;
     return Math.min(pageCount - 1, Math.round((place.pageIndex / place.pageCount) * pageCount));
   },
   keepPlace(bookId: string, place: Place): void {
@@ -31,16 +41,19 @@ export const memory = {
 
 function read<T>(key: string): T | undefined {
   try {
-    return (JSON.parse(localStorage.getItem(key) ?? 'null') as T | null) ?? undefined;
+    const value = refused.get(key) ?? localStorage.getItem(key);
+    return (JSON.parse(value ?? 'null') as T | null) ?? undefined;
   } catch {
     return undefined;
   }
 }
 
 function write(key: string, value: unknown): void {
+  const text = JSON.stringify(value);
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, text);
+    refused.delete(key);
   } catch {
-    // Forgetting is an acceptable outcome.
+    refused.set(key, text);
   }
 }

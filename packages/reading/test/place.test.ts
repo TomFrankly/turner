@@ -2,6 +2,7 @@ import type { JacketArt } from '@turner/book';
 import { Group, PerspectiveCamera, type WebGLRenderer } from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Layout, LayoutSummary } from '../src/index.ts';
+import { memory } from '../src/memory.ts';
 import { ReadingSession } from '../src/session.ts';
 
 const PAGES = 60;
@@ -77,5 +78,42 @@ it('says which page is showing when the frame has room for only one', async () =
     expect(session.page).toBe(page);
   }
   expect(places).toEqual([29, 30, 11, 12, 11]);
+  session.dispose();
+});
+
+it('finds a blank page again, and in another setting the words after it', () => {
+  const starts = { sections: ['a', 'b'], section: [0, 0, 1, 1], offset: [0, 90, 0, 0] };
+  memory.keepPlace('blank', { pageIndex: 2, pageCount: 4, anchor: { section: 'b', offset: 0 } });
+  expect(memory.recallPlace('blank', 4, starts)).toBe(2);
+  const larger = { sections: ['a', 'b'], section: [0, 0, 0, 1], offset: [0, 50, 90, 0] };
+  expect(memory.recallPlace('blank', 5, larger)).toBe(3);
+});
+
+it('is open at the page that was left, for a reader who comes back', async () => {
+  memory.keepPlace('left', { pageIndex: 41, pageCount: PAGES });
+  const session = new ReadingSession({
+    text: { id: 'left', title: 'Sample', author: '', book: {} } as never,
+    cover,
+    layout,
+    layouts: {} as never,
+    stage: 'desk',
+    open: true,
+    host: {
+      renderer: {} as WebGLRenderer,
+      camera: new PerspectiveCamera(),
+      element: phone(),
+      anchor: new Group(),
+    },
+  });
+  const phases: string[] = [];
+  session.addEventListener('phase', ({ phase }) => phases.push(phase));
+  expect(session.book.state.phase).toBe('open');
+  expect(session.legible).toBe(false);
+  await layout.ready;
+  await Promise.resolve();
+  session.step(1 / 60);
+  expect(session.book.state.phase).toBe('open');
+  expect(session.page).toBe(41);
+  expect(phases).toEqual([]);
   session.dispose();
 });

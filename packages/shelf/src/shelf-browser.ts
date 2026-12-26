@@ -200,8 +200,8 @@ export class ShelfBrowser extends EventDispatcher<BrowserEventMap> {
     return { position, quaternion };
   }
 
-  /** Takes a book from the shelf and holds it up. */
-  take(bookId: string): TakenBook {
+  /** Takes a book from the shelf and holds it up. With `immediate` it is there in the next frame. */
+  take(bookId: string, options: { immediate?: boolean } = {}): TakenBook {
     const placement = this.shelf.placement(bookId);
     if (placement) {
       // Far enough back for the book to come out in front of the reader.
@@ -210,10 +210,12 @@ export class ShelfBrowser extends EventDispatcher<BrowserEventMap> {
       const room = size.height / (0.62 * 2 * spread) + size.width + 12;
       this.extent.goal = Math.max(this.extent.goal, room * 2 * spread);
       this.clamp();
+      if (options.immediate)
+        for (const spring of [this.extent, this.along, this.height]) spring.snap();
     }
     this.drift.along = this.drift.height = 0;
     const to = this.presentation(placement?.size ?? { width: 14, height: 21, thickness: 3 });
-    const taken = this.shelf.take(bookId, { to });
+    const taken = this.shelf.take(bookId, { to, ...options });
     this.held = { id: bookId, taken };
     return taken;
   }
