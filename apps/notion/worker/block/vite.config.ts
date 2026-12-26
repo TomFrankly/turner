@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { appConfig, packAssets } from '../../../../scripts/vite-books.ts';
 
@@ -15,7 +15,14 @@ export default defineConfig(async () => {
     resolve,
     worker,
     // Notion refuses to deploy a block that holds MP3 files, though its dev shell serves them.
-    plugins: [packAssets('mp3'), bundledBooks(), withoutDesk(), withoutUnusedAssets()],
+    plugins: [
+      packAssets('mp3'),
+      bundledBooks(),
+      jackets(),
+      withoutDesk(),
+      withoutUnusedAssets(),
+      onlyAcceptedFiles(),
+    ],
     build: {
       target: 'es2022',
       outDir: '../site',
@@ -59,15 +66,48 @@ function withoutUnusedAssets(): Plugin {
   };
 }
 
+/** Types of files with which a deployment has been accepted. Notion does not say which others it refuses, as it does MP3. */
+const accepted = /\.(css|html|js|json|ttf|wasm|webp|woff2)$/;
+
+function onlyAcceptedFiles(): Plugin {
+  return {
+    name: 'turner:only-accepted-files',
+    generateBundle(_, bundle) {
+      const others = Object.keys(bundle).filter((fileName) => !accepted.test(fileName));
+      if (others.length > 0)
+        this.error(
+          `Notion may refuse to deploy these files: ${others.join(', ')}. See packAssets.`,
+        );
+    },
+  };
+}
+
 /**
- * Ships the texts of the reader's books with the block, and lists them in `virtual:bundled-books` as
- * `{ [Gutenberg ID]: path }`.
+ * With `BUNDLE_BOOKS=1` in the environment, ships the texts of the repository's books with the block, for rows that have
+ * a Gutenberg ID but no text of their own.
  */
 function bundledBooks(): Plugin {
-  const id = 'virtual:bundled-books';
-  const { files, index } = collectBooks();
+  const isWanted = process.env.BUNDLE_BOOKS === '1';
+  return shipped(
+    'virtual:bundled-books',
+    isWanted ? collectBooks() : { files: new Map(), index: {} },
+  );
+}
+
+/** Ships the jackets that were made for particular books. */
+const jackets = (): Plugin => shipped('virtual:jackets', collectJackets());
+
+interface Collection {
+  /** Files to serve, by served path. */
+  files: Map<string, string>;
+  /** Served paths, by Gutenberg ID. */
+  index: Record<string, string>;
+}
+
+/** Serves files beside the block, and gives it their index as the module `id`. */
+function shipped(id: string, { files, index }: Collection): Plugin {
   return {
-    name: 'turner:bundled-books',
+    name: `turner:${id}`,
     resolveId: (source) => (source === id ? `\0${id}` : undefined),
     load: (source) =>
       source === `\0${id}` ? `export default ${JSON.stringify(index)}` : undefined,
@@ -75,31 +115,60 @@ function bundledBooks(): Plugin {
       server.middlewares.use((request, response, next) => {
         const file = files.get(new URL(request.url ?? '/', 'http://host').pathname.slice(1));
         if (!file) return next();
-        response.setHeader('content-type', 'application/json');
+        response.setHeader(
+          'content-type',
+          file.endsWith('.json') ? 'application/json' : 'image/webp',
+        );
         response.end(readFileSync(file));
       });
     },
     generateBundle() {
       for (const [fileName, file] of files)
-        this.emitFile({ type: 'asset', fileName, source: readFileSync(file) });
+        this.emitFile({
+          type: 'asset',
+          fileName,
+          // As text, so that `withoutUnusedAssets` sees the names of the files that it refers to.
+          source: file.endsWith('.json') ? readFileSync(file, 'utf8') : readFileSync(file),
+        });
     },
   };
 }
 
-/** Files to serve, by served path. */
-function collectBooks(): { files: Map<string, string>; index: Record<string, string> } {
+function collectJackets(): Collection {
+  const library = join(repository, 'library');
+  const files = new Map<string, string>();
+  const index: Record<string, string> = {};
+  for (const name of readdirSync(library)) {
+    const manifest = read<{ book: string; cover?: string }>(join(library, name));
+    const id = gutenbergId(join(library, manifest.book));
+    if (!id || !manifest.cover) continue;
+    const cover = join(library, manifest.cover);
+    const painting = read<{ painting?: { src: string } }>(cover).painting?.src;
+    index[id] = `jackets/${id}/cover.json`;
+    files.set(index[id], cover);
+    if (painting) files.set(`jackets/${id}/${painting}`, join(dirname(cover), painting));
+  }
+  return { files, index };
+}
+
+function collectBooks(): Collection {
   const shelf = join(repository, 'books');
   const files = new Map<string, string>();
   const index: Record<string, string> = {};
   for (const name of readdirSync(shelf)) {
     const file = join(shelf, name, 'book.json');
     if (!existsSync(file)) continue;
-    const { source } = read<{ meta: { source?: { name: string; id?: string } } }>(file).meta;
-    if (source?.name !== 'gutenberg.org' || !source.id) continue;
-    index[source.id] = `books/${name}.json`;
-    files.set(index[source.id]!, file);
+    const id = gutenbergId(file);
+    if (!id) continue;
+    index[id] = `books/${name}.json`;
+    files.set(index[id], file);
   }
   return { files, index };
+}
+
+function gutenbergId(book: string): string | undefined {
+  const { source } = read<{ meta: { source?: { name: string; id?: string } } }>(book).meta;
+  return source?.name === 'gutenberg.org' ? source.id : undefined;
 }
 
 function read<T>(path: string): T {

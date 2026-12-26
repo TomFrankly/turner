@@ -28,7 +28,7 @@ export function missing(schema: Schema): string[] {
     .map(([name, type]) => `${name} (${type === 'rich_text' ? 'text' : type})`);
 }
 
-export function bookValues(book: Book, schema: Schema): Values {
+export function bookValues(book: Book, schema: Schema, covers?: readonly string[]): Values {
   const { title, author, year, source } = book.meta;
   const known: Record<string, string | number | undefined> = {
     Author: author,
@@ -41,6 +41,8 @@ export function bookValues(book: Book, schema: Schema): Values {
     if (value !== undefined && value !== '' && schema[name]?.type === type)
       values[name] = valueOf(type, value);
   }
+  if (covers && schema.Display?.type === 'select')
+    values.Display = { select: { name: covers.includes(source?.id ?? '') ? 'Cover' : 'Spine' } };
   return values;
 }
 

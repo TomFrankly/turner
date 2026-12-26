@@ -64,7 +64,8 @@ export function addPageBooks(worker: Worker): void {
       do {
         const rows = await notion.dataSources.query({
           data_source_id: dataSource,
-          page_size: 10,
+          // The time is looked at after each group, and a long novel takes several seconds.
+          page_size: 5,
           start_cursor: next ?? undefined,
         });
         for (const { id } of rows.results) {

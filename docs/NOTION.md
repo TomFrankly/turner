@@ -9,7 +9,8 @@ needs none of Notion's tools. The library is drawn by `LibraryExperience` of `@t
 shelf and opens in the air. Where WebGL 2 is missing or fails, a plain list takes its place. Both implement
 `LibraryView` (`block/src/view.ts`).
 
-**Nothing here has been deployed yet.** Commands marked † have not been run; they follow Notion's documentation.
+The Worker with its block has been deployed, and books have been imported. What is marked † has not been tried in Notion;
+it follows Notion's documentation.
 
 ## Try it locally
 
@@ -20,7 +21,7 @@ npm ci                       # in the root of the repository
 cd apps/notion/worker
 npm ci
 npm run dev                  # http://localhost:5323, built from source
-npm run preview              # the same with the files that are deployed
+npm run preview              # the same, built as for a deployment, with the texts of the books
 npm test
 npm run typecheck
 ```
@@ -49,26 +50,28 @@ must be these.
 `npm run import` writes books from this repository, or others made with `npm run ingest`, into pages of a data source.
 The properties **Book**, **Author**, **Year** and **Gutenberg ID** should exist first, with the types above; only
 **Gutenberg ID** is required. The connection whose token is used needs access to the data source, and the capabilities
-to read, insert and update content.†
+to read, insert and update content.
 
 ```sh
 cd apps/notion/worker
 npm run import -- --dry-run ../../../books/*/book.json   # sizes only; no account needed
 read -rs NOTION_API_TOKEN && export NOTION_API_TOKEN     # paste the token; it is not shown
-npm run import -- --data-source <id> --dry-run ../../../books/*/book.json   # † looks, and changes nothing
-npm run import -- --data-source <id> ../../../books/*/book.json             # †
+npm run import -- --data-source <id> --dry-run ../../../books/*/book.json   # looks, and changes nothing
+npm run import -- --data-source <id> ../../../books/*/book.json
 ```
 
 - A book goes into the row with its Gutenberg ID, or into a new one. Of a row's properties only empty ones are filled
   in, and no other rows are touched.
 - It can be run again at any time. Books that are there are skipped, and interrupted ones completed. A page with
   anything else on it is reported and left alone, unless `--replace` is given, which erases it first.
+- `--covers 541,11` also fills in **Display**: `Cover` for the books with these Gutenberg IDs, `Spine` for the others.
+- After a book.json has changed, its page counts as having other content. Import that file alone with `--replace`.
 - The text is attached to the **Book** property exactly as the Worker would do it, so imported books can be read before
   the Worker has a token or a webhook. Import before subscribing the webhook, to save it needless runs.
 - Requests run one at a time, and wait for as long as Notion asks.
 
 Paragraphs are packed into as few blocks as possible, separated by blank lines: a block holds 100 pieces of text of
-2,000 characters each. _Middlemarch_ is 196 blocks instead of 4,800, written in 5 requests. That matters on Notion's
+2,000 characters each. _Middlemarch_ is 210 blocks instead of 4,825, written in 5 requests. That matters on Notion's
 free plan, where the API stops at 1,000 blocks in a workspace with several members, or 5,000 in some with one. Deleted
 blocks count too. The import stops when Notion refuses more.
 
@@ -108,16 +111,21 @@ headers. Uploaded covers work. For others, list the site in `coverHosts` in `src
 permissions to be approved; `https://images.unsplash.com` allows it. **Covers and icons from Notion's own gallery do
 not**, and such a page gets a designed cover without a picture. Emoji always work.
 
+A jacket made for one book comes with the block, as for _The Age of Innocence_. A row gets it by its **Gutenberg ID**,
+drawn for the front, spine and back at the size of the book, as long as neither the **Cover** property nor the page has a
+cover. Do not upload the finished front as a cover: covers are taken for pictures, and the title is printed over them. Set
+**Display** to `Cover` to have the book face the room.
+
 ### What is fetched, and when
 
 Compressed sizes; Notion's own compression is unknown.
 
-| When                         | What                                                                                                                    | Size    |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------- |
-| At start                     | Code and styles 0.45 MB, cover typefaces 0.22 MB, wood 0.17 MB, the typeface of the interface and of most books 0.79 MB | 1.6 MB  |
-| As a full page               | The floor                                                                                                               | 0.1 MB  |
-| Once the shelves are at rest | What reading takes: its code 0.05 MB, the typesetter 0.22 MB, the sound of pages 0.17 MB                                | 0.45 MB |
-| Book taken                   | Its text and pictures, hyphenation for its language up to 0.1 MB, its typeface if it is another one                     | varies  |
+| When                         | What                                                                                                                    | Size   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------ |
+| At start                     | Code and styles 0.45 MB, cover typefaces 0.22 MB, wood 0.17 MB, the typeface of the interface and of most books 0.79 MB | 1.6 MB |
+| As a full page               | The floor                                                                                                               | 0.1 MB |
+| Once the shelves are at rest | What reading takes: its code 0.05 MB, the typesetter 0.22 MB, the sound of pages 0.23 MB                                | 0.5 MB |
+| Book taken                   | Its text and pictures, hyphenation for its language up to 0.1 MB, its typeface if it is another one                     | varies |
 
 The shelves are shown before the large typeface has arrived. A book taken before the third row has been fetched waits for
 it in the hand. If the code cannot be fetched, the book goes back with a note, and the next book taken tries again.
@@ -128,6 +136,9 @@ Workers are blocked, so text is set on the block's own thread, in slices of a fe
 Workers blocked and drawing switched off, the longest single task was 21 ms, or 66 ms with the processor slowed down four
 times. In the dev shell on a machine without a graphics card, pauses of 0.2 to 0.8 s come from drawing and from compiling
 shaders in software. A real graphics card has not been tried.
+
+_Bleak House_, with 350,000 words, takes about 100 MB of memory for scripts, and _The Age of Innocence_ 50 MB. Its
+contents appear after 1.7 times as long, measured with drawing in software.
 
 Nothing is drawn while the shelves are still, while an open book lies untouched, or while the block is out of view.
 
@@ -142,9 +153,19 @@ script stops if it finds a `.env`.
 
 ```sh
 npm install --global ntn
-ntn login                    # †
-npm run deploy -- --name turner   # † the name is for the first time only
+ntn login
+npm run deploy -- --name turner   # the first time
+npm run deploy                    # afterwards, when a name is refused
 ```
+
+On a machine without a browser, use `ntn login --no-browser`, open the address it prints elsewhere, and finish with
+`ntn login poll`. `ntn` keeps the ID of the Worker in `workers.json`, which Git ignores: keep it, since later deployments
+need it, and do not commit it.
+
+About 11 MB are uploaded. The texts of the books in this repository are left out, as imported pages have their own;
+`BUNDLE_BOOKS=1 npm run deploy` adds them for rows that have only a Gutenberg ID, at 0.2 to 2 MB a book. Notion refuses
+some types of files, MP3 among them, without listing them. The build stops if it holds a type that has not been accepted
+before, and carries sounds as text in JSON files.
 
 In Notion, type `/bookshelf` on a page, then choose the data source and match its properties under **Data access**.†
 
@@ -248,6 +269,8 @@ The alternatives are worse or larger:
   MiB in all, and 20 in number, or fewer if the property holds many other files: the Worker stays within 25. Of other
   images, linked ones included, the caption is kept. The same goes for an image that cannot be fetched, and the block
   puts the caption in the place of an image whose file has gone.
+- A run of `bindPages` starts new pages for 40 seconds, then returns a cursor. Reading a novel takes the Worker one or two
+  requests, and 0.1 to 2 seconds of computing.
 - To know whether an image has changed, the Worker downloads it on every run.
 - Transcripts of meetings are left out; summaries and notes are kept.
 - Every book is hyphenated as English.
@@ -257,39 +280,39 @@ The alternatives are worse or larger:
 | Source                                  | Verdict                                                                                                   |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | **The page itself**, through the Worker | **First choice.** Works for any page and keeps to its permissions. Needs a token and a webhook            |
-| **Public-domain books in the block**    | **Second choice.** Nothing to approve or host. Each book is a file of 0.8 MB, added by deploying          |
+| **Public-domain books in the block**    | **Second choice.** Nothing to approve or host, but each adds 0.2 to 2 MB to the deployment                |
 | Public-domain books on another host     | Set `booksHost` in `src/config.ts`. The host must send CORS headers, as GitHub Pages does; needs approval |
 | gutenberg.org                           | Impossible from a block: it sends no CORS headers                                                         |
 | A text property                         | Works without a Worker, but loses structure and is awkward to fill in                                     |
 
 Page text wins over a Gutenberg ID. To bundle another book, run `npm run ingest` as described in
-[ADDING_A_BOOK.md](ADDING_A_BOOK.md), then deploy again. Every `books/<name>/book.json` with a Gutenberg ID is included.
+[ADDING_A_BOOK.md](ADDING_A_BOOK.md), then deploy with `BUNDLE_BOOKS=1`. Every `books/<name>/book.json` with a Gutenberg ID is included.
 
 ## What a block can do
 
 _Tested_ means in Chromium, in the dev shell's sandboxed frame with its production-like headers. Notion itself may
 differ.
 
-| Need                                             | Result                                                                                                                           |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| WebGL 2                                          | Tested, with software rendering                                                                                                  |
-| WebAssembly                                      | Tested, HarfBuzz included. `eval` is blocked                                                                                     |
-| Workers                                          | **Blocked**, module and `blob:` alike. The constructor succeeds; an `error` event without a message follows                      |
-| Own `.glb` `.wasm` `.ttf` `.json` `.webp` `.mp3` | Tested, served with the right types                                                                                              |
-| Images                                           | `data:` tested. **`blob:` is blocked**, also for `fetch`. `createImageBitmap` on fetched data works                              |
-| Textures inside a `.glb`                         | **Lost without an error**: three's `GLTFLoader` reads them through `blob:`. Decoding them with `createImageBitmap` instead works |
-| Notion's images as textures                      | Tested with a stand-in. The real file store allows cross-origin reads                                                            |
-| Fonts from data, `OffscreenCanvas`               | Tested                                                                                                                           |
-| Sound                                            | Decoding tested. Playback waits for a click, as on any page                                                                      |
-| `localStorage`, IndexedDB, caches                | Tested. Notion warns that browsers may partition or refuse them. Shared by all instances of the block                            |
-| Full screen, pop-ups, downloads                  | Blocked                                                                                                                          |
-| Mouse wheel                                      | Scrolls the block, then the page around it. The page stops scrolling only if the block calls `preventDefault`                    |
-| Keyboard                                         | Reaches the block after a click in it                                                                                            |
-| `requestAnimationFrame`                          | Stops while the block is scrolled out of view                                                                                    |
-| Height                                           | Documented: follows the content between 100 and 10,000 px, or as dragged by an editor                                            |
-| Full page                                        | Documented: as a custom page or view. Tested in the dev shell                                                                    |
-| Size of the bundle or of one file                | **Unknown**: no limit is documented                                                                                              |
-| Memory, mobile apps, real GPU speed              | **Unknown** until deployed                                                                                                       |
+| Need                                | Result                                                                                                                                                                                                     |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WebGL 2                             | Tested, with software rendering                                                                                                                                                                            |
+| WebAssembly                         | Tested, HarfBuzz included. `eval` is blocked                                                                                                                                                               |
+| Workers                             | **Blocked**, module and `blob:` alike. The constructor succeeds; an `error` event without a message follows                                                                                                |
+| Own files                           | `.css` `.html` `.js` `.json` `.ttf` `.wasm` `.webp` `.woff2` accepted in a deployment. **`.mp3` is refused** ("disallowed extension"), though the dev shell serves it. `.glb` tested in the dev shell only |
+| Images                              | `data:` tested. **`blob:` is blocked**, also for `fetch`. `createImageBitmap` on fetched data works                                                                                                        |
+| Textures inside a `.glb`            | **Lost without an error**: three's `GLTFLoader` reads them through `blob:`. Decoding them with `createImageBitmap` instead works                                                                           |
+| Notion's images as textures         | Tested with a stand-in. The real file store allows cross-origin reads                                                                                                                                      |
+| Fonts from data, `OffscreenCanvas`  | Tested                                                                                                                                                                                                     |
+| Sound                               | Decoding tested. Playback waits for a click, as on any page                                                                                                                                                |
+| `localStorage`, IndexedDB, caches   | Tested. Notion warns that browsers may partition or refuse them. Shared by all instances of the block                                                                                                      |
+| Full screen, pop-ups, downloads     | Blocked                                                                                                                                                                                                    |
+| Mouse wheel                         | Scrolls the block, then the page around it. The page stops scrolling only if the block calls `preventDefault`                                                                                              |
+| Keyboard                            | Reaches the block after a click in it                                                                                                                                                                      |
+| `requestAnimationFrame`             | Stops while the block is scrolled out of view                                                                                                                                                              |
+| Height                              | Documented: follows the content between 100 and 10,000 px, or as dragged by an editor                                                                                                                      |
+| Full page                           | Documented: as a custom page or view. Tested in the dev shell                                                                                                                                              |
+| Size of the bundle or of one file   | **Unknown**: no limit is documented                                                                                                                                                                        |
+| Memory, mobile apps, real GPU speed | **Unknown** until deployed                                                                                                                                                                                 |
 
 ## Limits
 

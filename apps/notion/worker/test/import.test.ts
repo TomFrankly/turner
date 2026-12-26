@@ -111,6 +111,18 @@ it('fills in only what a row leaves empty', async () => {
   expect(api.requests.filter((request) => request.includes('other'))).toEqual([]);
 });
 
+it('says which books show their covers', async () => {
+  api.close();
+  api = await notionApi(pages, {
+    schema: { ...schema, Display: { name: 'Display', type: 'select' } },
+  });
+  await run({ covers: ['8'] }, [sample('7'), sample('8')]);
+  expect(Object.values(pages).map(({ properties }) => properties.Display.select.name)).toEqual([
+    'Spine',
+    'Cover',
+  ]);
+});
+
 it('completes a book that was interrupted', async () => {
   api.fail({ request: /PATCH .*children/, status: 401, code: 'unauthorized', after: 1 });
   expect(await run({}, [sample('7'), sample('8')])).toBe(2);

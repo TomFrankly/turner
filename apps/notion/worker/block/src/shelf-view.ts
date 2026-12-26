@@ -2,6 +2,7 @@ import '@turner/experience/style.css';
 import './shelf-view.css';
 import type { ShelfBook } from '@turner/core';
 import { LibraryExperience } from '@turner/experience';
+import { ownJackets } from './jackets.ts';
 import { canFetch, sameOrNew } from './same-book.ts';
 import type { CreateLibraryView, PageBook } from './view.ts';
 
@@ -46,6 +47,7 @@ export const createShelfView: CreateLibraryView = (container, services) => {
       chooseSetting: true,
       memoryPrefix: instance,
       mood: moodOf(theme),
+      artwork: ownJackets,
       canRead: ({ id }) => (books.get(id) as PageBook | undefined)?.readable ?? false,
       loadText: ({ id }) => services.loadBook(id),
       loadImage: ({ id }, src) => services.loadImage(id, src),

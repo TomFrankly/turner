@@ -31,6 +31,8 @@ export interface Options {
   dryRun?: boolean;
   /** Empties a page that has other content, which is otherwise left alone. */
   replace?: boolean;
+  /** Gutenberg IDs of the books to show with their covers; the others show their spines. Left out, nothing is said. */
+  covers?: readonly string[];
   /** Milliseconds before trying again after a failure. */
   patience?: number;
 }
@@ -47,7 +49,7 @@ export async function importBook(target: Target, book: Book, options: Options): 
   const blocks = checked(book);
   const size = `${countBlocks(blocks)} blocks in ${plural(batches(blocks).length, 'request')}`;
   const row = await findRow(target, book);
-  const values = bookValues(book, schema);
+  const values = bookValues(book, schema, options.covers);
   const [first = [], ...rest] = batches(blocks);
 
   if (!row) {

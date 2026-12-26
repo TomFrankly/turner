@@ -13,8 +13,8 @@
     "notes": "node scripts/bundle-notes.ts",
     "import": "npm run --silent notes && node scripts/import.ts",
     "site": "vite build block",
-    "dev": "npm run notes && TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
-    "preview": "npm run notes && npm run site && custom-blocks-dev-shell --port 5323",
+    "dev": "npm run notes && BUNDLE_BOOKS=1 TURNER_BLOCK=source custom-blocks-dev-shell --port 5323",
+    "preview": "npm run notes && BUNDLE_BOOKS=1 npm run site && custom-blocks-dev-shell --port 5323",
     "typecheck": "npm run notes && tsc --noEmit && tsc -p block",
     "test": "npm run notes && vitest run",
     "deploy": "test ! -e .env && npm run notes && npm run site && ntn workers deploy --no-git"
