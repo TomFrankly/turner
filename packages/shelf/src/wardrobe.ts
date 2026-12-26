@@ -38,10 +38,18 @@ export const LEAF_ALPHA = 0.5;
 /** Pictures being fetched at once, and decoded ones kept. */
 const CONCURRENCY = 6;
 const KEPT = 48;
-/** Tall enough for the largest cover on the shelf; the book in the hand loads its own. */
-const PICTURE_SIZE = 1100;
 /** Pictures that take longer than this are done without, ms. */
 const PATIENCE = 20_000;
+
+export interface WardrobeOptions {
+  /** These find other addresses for pictures that could not be fetched. */
+  cover?: RenewPicture;
+  icon?: RenewPicture;
+  /** Longer side of the pictures kept, for covers on the shelf; the book in the hand loads its own. */
+  pictureSize?: number;
+  /** Of the book in the hand. */
+  pixelsPerCm?: number;
+}
 
 /** Decides how each book looks, and draws it. */
 export class Wardrobe {
@@ -55,10 +63,9 @@ export class Wardrobe {
   private readonly waiting: (() => void)[] = [];
   private active = 0;
 
-  /** @param renewals find other addresses for pictures that could not be fetched */
   constructor(
     private readonly source?: ArtworkSource,
-    private readonly renewals: { cover?: RenewPicture; icon?: RenewPicture } = {},
+    private readonly options: WardrobeOptions = {},
   ) {
     // Without the typefaces the books are still legible, set in whatever serif there is.
     this.ready = loadFonts().catch(() => undefined);
@@ -112,29 +119,30 @@ export class Wardrobe {
     const panel = this.recall(book)?.given?.[name];
     const width = name === 'spine' ? size.thickness : size.width;
     if (panel) drawPanel(ctx, panel, area, width / size.height);
-    else yield* paintSteps(name, ctx, area, this.look(book, size), size, this.options(book));
+    else yield* paintSteps(name, ctx, area, this.look(book, size), size, this.pictured(book));
   }
 
   /** The whole cover at reading resolution. */
   async compose(book: ShelfBook, size: BookSize): Promise<CoverArt> {
+    const { pixelsPerCm } = this.options;
     const given = await this.source?.artwork(book, size).catch(() => undefined);
     if (given?.front && given.spine && given.back && given.clothColor && given.endpaperColor)
       return given as CoverArt;
-    if (!given) return composeCover(book, { size, ...this.renewing(book) });
+    if (!given) return composeCover(book, { size, pixelsPerCm, ...this.renewing(book) });
     // The panels that are missing, as they are on the shelf.
     await this.load(book, size);
-    return { ...(await composeJacket(this.looks.get(book.id)!)), ...given };
+    return { ...(await composeJacket({ ...this.looks.get(book.id)!, pixelsPerCm })), ...given };
   }
 
   private renewing({ id }: ShelfBook) {
-    const { cover, icon } = this.renewals;
+    const { cover, icon } = this.options;
     return {
       ...(cover && { renew: (failed: string) => cover(id, failed) }),
       ...(icon && { renewIcon: (failed: string) => icon(id, failed) }),
     };
   }
 
-  private options(book: ShelfBook): PaintOptions {
+  private pictured(book: ShelfBook): PaintOptions {
     const pictures = this.recall(book);
     return { art: pictures?.art, icon: pictures?.icon, leafAlpha: LEAF_ALPHA };
   }
@@ -157,7 +165,7 @@ export class Wardrobe {
       const images = finished
         ? {}
         : await loadBookImages(book, {
-            maxSize: PICTURE_SIZE,
+            maxSize: this.options.pictureSize ?? 1100,
             ...this.renewing(book),
             signal: AbortSignal.timeout(PATIENCE),
           });

@@ -59,7 +59,7 @@ export class AirStage implements ReadingStage {
   #drawnFov = 0;
 
   /** @param scene one that is there already; it is not disposed of */
-  constructor(host: ReadingHost, scene?: AirScene) {
+  constructor(host: ReadingHost, scene?: AirScene, samples?: number) {
     this.#host = host;
     this.#rig = new CameraRig(this.camera, frameInAir);
     this.#controls = new StudyControls(this.#rig, host.element);
@@ -85,7 +85,7 @@ export class AirStage implements ReadingStage {
     if (!scene) for (const _ of this.#scene.prepare(host.renderer));
     this.#shadow.position.y = -7;
     this.#scene.add(this.anchor, this.#shadow);
-    this.#compositor = new Compositor(host.renderer);
+    this.#compositor = new Compositor(host.renderer, { samples });
     this.resize();
     rig.setView('desk', true);
   }
@@ -187,6 +187,8 @@ export class AirStage implements ReadingStage {
   }
 
   dispose(): void {
+    // The renderer remembers what it drew last, and with it the book, its covers and its pages.
+    this.#host.renderer.renderLists.dispose();
     this.#controls.dispose();
     this.#compositor.dispose();
     this.#scene.remove(this.anchor, this.#shadow);

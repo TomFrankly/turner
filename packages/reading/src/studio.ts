@@ -17,13 +17,22 @@ import { ContactShadow } from './stage.ts';
 /** Milliseconds of simulation in one piece of work. */
 const PRACTICE = 4;
 
+export interface StudioOptions {
+  /** Pixels each way for shadows in the air. */
+  shadowMap?: number | undefined;
+  /** For the edges of a book in the air. */
+  samples?: number | undefined;
+}
+
 /**
  * What one book after another is read with on a renderer: the light in the air, and a blank book that nobody
  * sees, for whose sake programs and textures stay on the graphics card. Drawing a book for the first time without
  * them can take a second. A session works without a studio too, or with one that is not yet ready.
  */
 export class ReadingStudio {
+  readonly samples: number | undefined;
   readonly #renderer: WebGLRenderer;
+  readonly #shadowMap: number | undefined;
   #air: AirScene | undefined;
   #dummy: BookObject | undefined;
   #shadow: ContactShadow | undefined;
@@ -31,17 +40,22 @@ export class ReadingStudio {
   /** Stands for the targets that books are drawn to. */
   readonly #trial = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
 
-  constructor(renderer: WebGLRenderer) {
+  constructor(renderer: WebGLRenderer, options: StudioOptions = {}) {
     this.#renderer = renderer;
+    this.#shadowMap = options.shadowMap;
+    this.samples = options.samples;
   }
 
   get air(): AirScene {
-    return (this.#air ??= new AirScene());
+    return (this.#air ??= new AirScene(this.#shadowMap));
   }
 
   /** What a book needs to be read in the air. The last piece spoils what is on the canvas. */
   *prepare(): Preparation {
-    this.#compositor = new Compositor(this.#renderer, new Vector2(16, 16));
+    this.#compositor = new Compositor(this.#renderer, {
+      size: new Vector2(16, 16),
+      samples: this.samples,
+    });
     const compiled = this.#compositor.compile();
     yield;
     yield* prepareMaterials();

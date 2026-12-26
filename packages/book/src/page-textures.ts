@@ -16,7 +16,7 @@ export interface PageTexturesOptions {
   draftWidth: number;
   /** Pixel width of pages being read. */
   fineWidth: number;
-  /** Fine pages kept; each takes about 24 MB of video memory at 1792 px. */
+  /** Fine pages kept; each takes about 25 MB of video memory at 1792 px. */
   fineCapacity: number;
   draftCapacity: number;
 }
@@ -100,6 +100,8 @@ export class PageTextures {
       const until = performance.now() + BUDGET;
       while (!this.upload.next().done) if (performance.now() > until) return;
       this.upload = undefined;
+      // The graphics card has it now, and in main memory it takes nearly as much again.
+      close(next.texture.image);
     }
     this.uploads.shift();
     (next.key % 2 === 1 ? this.fine : this.draft).set(next.key, next.texture);

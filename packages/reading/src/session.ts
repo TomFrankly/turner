@@ -207,7 +207,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#type = options.type ?? {};
     this.#cover = options.cover;
     this.stage =
-      options.stage === 'air' ? new AirStage(host, options.studio?.air) : new DeskStage(host);
+      options.stage === 'air'
+        ? new AirStage(host, options.studio?.air, options.studio?.samples)
+        : new DeskStage(host);
     this.#ownsLayouts = !options.layouts;
     this.#layouts = options.layouts ?? new LayoutService();
     this.#gestures = new PageGestures(host.element, {

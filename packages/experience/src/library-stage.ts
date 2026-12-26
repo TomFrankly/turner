@@ -1,4 +1,10 @@
-import { AdaptiveResolution, Pipeline, QUALITY, type Quality } from '@turner/scene';
+import {
+  AdaptiveResolution,
+  Pipeline,
+  QUALITY,
+  type Quality,
+  type QualitySettings,
+} from '@turner/scene';
 import {
   ShelfBrowser,
   type ShelfBrowserOptions,
@@ -33,15 +39,16 @@ export class LibraryStage {
   readonly shelf: ShelfScene;
   readonly browser: ShelfBrowser;
   readonly canvas: HTMLCanvasElement;
+  readonly quality: QualitySettings;
   readonly #pipeline: Pipeline;
   readonly #resolution: AdaptiveResolution;
-  readonly #fullPixelRatio: number;
   #lastFrame = 0;
   #stale = true;
   #resting = false;
+  #relaxed = false;
 
   constructor(options: LibraryStageOptions) {
-    const quality = QUALITY[options.quality];
+    const quality = (this.quality = QUALITY[options.quality]);
     this.canvas = options.canvas;
     this.renderer = new WebGLRenderer({
       canvas: options.canvas,
@@ -62,8 +69,8 @@ export class LibraryStage {
       onSelect: options.onSelect,
     });
     this.#pipeline = new Pipeline(this.renderer, this.scene, this.camera, quality);
-    this.#fullPixelRatio = Math.min(window.devicePixelRatio, quality.maxPixelRatio);
-    this.#resolution = new AdaptiveResolution(1, Math.min(1, 0.9 / this.#fullPixelRatio), 1);
+    const coarsest = 0.9 / Math.min(window.devicePixelRatio, quality.maxPixelRatio);
+    this.#resolution = new AdaptiveResolution(1, Math.min(1, coarsest), 1);
     this.resize();
   }
 
@@ -71,7 +78,10 @@ export class LibraryStage {
   resize(): void {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
-    this.renderer.setPixelRatio(this.#fullPixelRatio * this.#resolution.ratio);
+    const { maxPixelRatio, finerBelow = 0 } = this.quality;
+    const affordable = Math.max(maxPixelRatio, Math.sqrt(finerBelow / (width * height)));
+    const full = Math.min(window.devicePixelRatio, affordable);
+    this.renderer.setPixelRatio(full * this.#resolution.ratio);
     this.renderer.setSize(width, height, false);
     this.#pipeline.setSize(width, height);
     this.browser.resize();
@@ -123,10 +133,17 @@ export class LibraryStage {
   /** Draws the shelves if they have changed, or in any case with `anew`. True if it did. */
   render(dt: number, anew = false): boolean {
     if (!this.#stale && !anew) return false;
-    this.#stale = false;
+    this.#stale = this.#relaxed = false;
     this.#pipeline.vignette = this.shelf.mood === 'evening' ? 0.5 : 0.3;
     this.#pipeline.render(dt);
     return true;
+  }
+
+  /** Nobody will see the shelves for a while: gives back what drawing them takes. The next `render` has it again. */
+  relax(): void {
+    if (this.#relaxed) return;
+    this.#relaxed = true;
+    this.#pipeline.relax();
   }
 
   /** The canvas shows something else now. */

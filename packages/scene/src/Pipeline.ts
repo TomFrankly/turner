@@ -106,6 +106,12 @@ export class Pipeline {
     this.composer.render(dt);
   }
 
+  /** Gives back the memory of the largest buffers, until the next `render`. */
+  relax(): void {
+    this.composer.inputBuffer.dispose();
+    this.composer.outputBuffer.dispose();
+  }
+
   dispose(): void {
     this.composer.dispose();
   }

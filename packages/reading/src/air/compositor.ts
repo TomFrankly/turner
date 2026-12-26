@@ -110,13 +110,19 @@ export class Compositor {
   #sharp: FramebufferTexture | undefined;
   #kept = false;
 
-  /** @param size in pixels, for a trial; by default that of the canvas */
-  constructor(renderer: WebGLRenderer, size?: Vector2) {
+  /**
+   * @param options.size in pixels, for a trial; by default that of the canvas
+   * @param options.samples against jagged edges of the book
+   */
+  constructor(
+    renderer: WebGLRenderer,
+    { size, samples = 4 }: { size?: Vector2; samples?: number },
+  ) {
     this.#renderer = renderer;
     this.#fixedSize = size;
     this.#front = new WebGLRenderTarget(1, 1, {
       type: HalfFloatType,
-      samples: Math.min(4, renderer.capabilities.maxSamples),
+      samples: Math.min(samples, renderer.capabilities.maxSamples),
     });
     this.#small = [0, 1, 2].map(() => new WebGLRenderTarget(1, 1, { depthBuffer: false }));
     this.#quad.frustumCulled = false;

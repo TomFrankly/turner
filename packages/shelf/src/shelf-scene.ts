@@ -209,6 +209,8 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
     this.wardrobe = new Wardrobe(options.artwork, {
       ...(options.renewCover && { cover: options.renewCover }),
       ...(options.renewIcon && { icon: options.renewIcon }),
+      pictureSize: this.quality.pictureSize,
+      pixelsPerCm: this.quality.coverPixelsPerCm,
     });
     this.volumes = this.createVolumes(books.length);
     this.walnut = new Walnut(arrangement.spec);
@@ -571,9 +573,10 @@ export class ShelfScene extends EventDispatcher<ShelfEventMap> {
   private createVolumes(books: number): Volumes {
     // Room to grow by a tenth before everything has to be rebuilt.
     const capacity = Math.max(64, Math.ceil(books * 1.1));
+    const { nearSpines, nearCovers } = this.quality;
     return new Volumes(this.wardrobe, capacity, countFacing(this.current), {
-      spines: Math.min(this.plain ? 64 : 128, capacity),
-      covers: this.plain ? 12 : 24,
+      spines: Math.min(this.plain ? 64 : 128, nearSpines, capacity),
+      covers: Math.min(this.plain ? 12 : 24, nearCovers),
     });
   }
 

@@ -952,7 +952,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   async #fetchEquipment(stage: LibraryStage): Promise<Equipment> {
     const bench = await import('./bench.ts');
     if (stage !== this.#stage) throw new Error('These shelves are no longer there');
-    const studio = new bench.ReadingStudio(stage.renderer);
+    const { bookShadowMap, samples } = stage.quality;
+    const studio = new bench.ReadingStudio(stage.renderer, { shadowMap: bookShadowMap, samples });
     this.#layouts ??= new bench.LayoutService();
     this.#equipment = { bench, studio, layouts: this.#layouts };
     this.#sounds.prepare();

@@ -35,7 +35,10 @@ export class Room {
     private readonly context: BaseAudioContext,
     output: AudioNode,
     mood: Mood,
-    private readonly load: (name: RecordingName) => Promise<AudioBuffer>,
+    private readonly recordings: {
+      load(name: RecordingName): Promise<AudioBuffer>;
+      forget(name: RecordingName): void;
+    },
   ) {
     this.#mood = mood;
     this.#output = new GainNode(context, { gain: 0 });
@@ -54,7 +57,7 @@ export class Room {
   async open(): Promise<void> {
     this.#timer = setInterval(() => this.arrange(this.context.currentTime + AHEAD), 1000);
     await Promise.all([
-      this.load('clock').then(
+      this.recordings.load('clock').then(
         (buffer) => (this.#clock = new Clock(this.context, this.#output, buffer)),
         () => {},
       ),
@@ -66,6 +69,7 @@ export class Room {
   close(): void {
     clearInterval(this.#timer);
     this.#output.gain.setTargetAtTime(0, this.context.currentTime, 0.25);
+    this.#clear(this.#mood);
     setTimeout(() => {
       this.#output.disconnect();
       this.#air.stop();
@@ -74,6 +78,7 @@ export class Room {
 
   setMood(mood: Mood): void {
     if (mood === this.#mood) return;
+    this.#clear(this.#mood);
     this.#mood = mood;
     const now = this.context.currentTime;
     for (const [hour, { gain }] of Object.entries(this.#hours))
@@ -88,18 +93,25 @@ export class Room {
     for (const layer of this.#hours[this.#mood].layers ?? []) layer.arrange(until);
   }
 
+  /** Gives back the memory of an hour's recordings, when what has been arranged of them is over. */
+  #clear(mood: Mood): void {
+    this.#hours[mood].layers = undefined;
+    for (const name of HOURS[mood]) this.recordings.forget(name);
+  }
+
   async #furnish(mood: Mood): Promise<void> {
     const hour = this.#hours[mood];
     if (hour.layers) return;
-    hour.layers = [];
+    const layers: Layer[] = (hour.layers = []);
     const { context } = this;
     await Promise.all(
       HOURS[mood].map(async (name) => {
-        const buffer = await this.load(name).catch(() => undefined);
-        if (!buffer) return;
+        const buffer = await this.recordings.load(name).catch(() => undefined);
+        // It may have been let go of in the meantime.
+        if (!buffer || hour.layers !== layers) return;
         const to = new GainNode(context, { gain: LEVEL[name] });
         to.connect(hour.gain);
-        hour.layers!.push(
+        layers.push(
           name === 'carriage' ? new Passing(context, to, buffer) : new Bed(context, to, buffer),
         );
       }),

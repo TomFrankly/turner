@@ -25,14 +25,14 @@ export class ReadingLight extends Group {
   #environment: WebGLRenderTarget | undefined;
   readonly #key = new DirectionalLight(DAYLIGHT, 1);
 
-  constructor() {
+  constructor(shadowMap: number) {
     super();
     const key = this.#key;
     key.position.set(-34, 52, -26);
     key.castShadow = true;
     const { shadow } = key;
-    shadow.mapSize.set(2048, 2048);
-    shadow.radius = 5;
+    shadow.mapSize.set(shadowMap, shadowMap);
+    shadow.radius = (5 * shadowMap) / 2048;
     shadow.bias = -0.0009;
     shadow.normalBias = 0.01;
     Object.assign(shadow.camera, {
@@ -98,10 +98,11 @@ function* bake(
 
 /** The scene of a book in the air. One can serve many books after each other. */
 export class AirScene extends Scene {
-  readonly light = new ReadingLight();
+  readonly light: ReadingLight;
 
-  constructor() {
+  constructor(shadowMap = 2048) {
     super();
+    this.light = new ReadingLight(shadowMap);
     this.add(this.light);
   }
 

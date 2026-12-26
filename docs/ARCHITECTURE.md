@@ -157,7 +157,12 @@ With `standIn` set on the host, the two dissolve into each other over the first 
 
 Among other content, set `study.controls.wheelAtDesk = false`, so that the wheel scrolls past a closed book.
 
-Text is set in a worker, or on the page's own thread in slices of a few milliseconds where workers are blocked.
+Text is set in a worker, or on the page's own thread in slices of a few milliseconds where workers are blocked. The slices are longer while a reader has the book in the hand and nothing to do but wait.
+
+Phones end a page that takes too much memory. `QUALITY` in `@turner/scene` says how much each quality may spend on pages,
+covers, shadows and the picture itself; `low`, for devices with a coarse pointer, needs about half as much as `medium`
+would there. Whatever has been sent to the graphics card is let go of in main memory, and while a book is read in the
+air the buffers for drawing the shelves are given back.
 WebAssembly is needed either way: `requireWebAssembly()` explains itself if it is blocked. Pass `text.loadImage` if
 the pictures in a text are not at plain URLs.
 

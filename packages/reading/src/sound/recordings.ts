@@ -29,6 +29,11 @@ export function load(name: RecordingName): Promise<AudioBuffer> {
   return buffer;
 }
 
+/** Lets go of a recording, a minute of which takes some 10 MB. It plays to its end where it is playing. */
+export function forget(name: RecordingName): void {
+  loaded.delete(name);
+}
+
 async function fetchAndDecode(url: string, rate: number): Promise<AudioBuffer> {
   const response = await fetch(url, { priority: 'low' });
   if (!response.ok) throw new Error(`${url}: ${response.status}`);

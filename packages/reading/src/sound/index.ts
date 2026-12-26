@@ -4,7 +4,7 @@ import type { ReadingSession } from '../session.ts';
 import type { SoundMode } from './mode.ts';
 import type { Leap } from './jump.ts';
 import { PaperSounds, type Movement } from './paper.ts';
-import { Clips, load } from './recordings.ts';
+import { Clips, forget, load } from './recordings.ts';
 import { Room } from './room.ts';
 
 export { nextSoundMode, readSoundMode, type SoundMode } from './mode.ts';
@@ -155,7 +155,7 @@ export class Sounds {
 
   #furnish(): void {
     if (this.#mode === 'room' && this.#live && !this.#room) {
-      this.#room = new Room(this.#live.context, this.#live.master, this.#mood, load);
+      this.#room = new Room(this.#live.context, this.#live.master, this.#mood, { load, forget });
       void this.#room.open();
     } else if (this.#mode !== 'room' && this.#room) {
       this.#room.close();

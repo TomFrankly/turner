@@ -8,7 +8,7 @@ export {
   type PageSide,
   type StudyView,
 } from './framing.ts';
-export type { Quality } from './quality.ts';
+export type { Quality, QualitySettings } from './quality.ts';
 // For other rooms in the same light.
 export { AdaptiveResolution } from './AdaptiveResolution.ts';
 export { NOISE } from './glsl.ts';

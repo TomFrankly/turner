@@ -190,9 +190,15 @@ export class Visit {
     this.#follow();
     if (!session) return true;
     const presentable = session.step(dt);
+    this.#equipment!.layouts.urgent = this.#isWaiting(session);
     if (this.#passage) this.#stepAtDesk(this.#passage);
     else this.#stepInAir(session);
     return presentable && !first;
+  }
+
+  /** The book is in the hand, and there is nothing to be done with it until its text has been set. */
+  #isWaiting({ summary, sealed, travelling }: ReadingSession): boolean {
+    return !summary && !sealed && !travelling && !this.#leaving;
   }
 
   /** Whether an open book is here to be read, and not merely on its way. */
@@ -216,6 +222,7 @@ export class Visit {
     const { session } = this;
     if (session && this.#passage) this.#passage.draw(dt, session, this.#place);
     else if (this.needsShelf) stage.render(dt, session !== undefined);
+    else stage.relax();
     session?.render();
     if (session) stage.invalidate();
   }
@@ -327,6 +334,7 @@ export class Visit {
     const { bench, studio, layouts } = this.#equipment!;
     const { stage, desk, coverFor, text, type, startAt, open, onLink } = this.#options;
     const study = where === 'desk' ? desk!.study! : undefined;
+    const { pageWidth, pagesKept, glimpsesKept } = stage.quality;
     const session = new bench.ReadingSession({
       text,
       type,
@@ -336,6 +344,11 @@ export class Visit {
       layouts,
       studio,
       layout: this.#layout!,
+      textures: {
+        fineWidth: pageWidth,
+        fineCapacity: pagesKept,
+        draftCapacity: glimpsesKept,
+      },
       stage: where,
       host: {
         renderer: stage.renderer,
@@ -396,6 +409,7 @@ export class Visit {
   }
 
   #end(): void {
+    if (this.#equipment) this.#equipment.layouts.urgent = false;
     this.session?.dispose();
     this.#dropCover();
     this.session = undefined;
