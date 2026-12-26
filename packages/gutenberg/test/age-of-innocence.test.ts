@@ -6,7 +6,7 @@ import { blockText, sectionText, wordsOf } from './helpers.ts';
 
 const directory = new URL('../../../books/age-of-innocence/', import.meta.url);
 const html = readFileSync(new URL('source.html', directory), 'utf8');
-const { meta } = JSON.parse(readFileSync(new URL('overrides.json', directory), 'utf8'));
+const { meta } = JSON.parse(readFileSync(new URL('../overrides/541.json', directory), 'utf8'));
 const book = parseGutenbergHtml(html, meta);
 
 it('finds the metadata', () => {

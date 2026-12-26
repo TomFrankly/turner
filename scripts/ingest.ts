@@ -4,7 +4,8 @@
  *   npx tsx scripts/ingest.ts <ebook number | file> [--out books/<slug>] [--verbose]
  *
  * A book fetched by number is kept as `source.html` (or `source.txt`) in the output directory and
- * never fetched again. `overrides.json` in that directory may supply or correct metadata.
+ * never fetched again. `books/overrides/<ebook number>.json` may correct what the parser makes of it,
+ * and is found by the number wherever the book is written.
  */
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -47,7 +48,8 @@ const out = resolve(
 );
 await mkdir(out, { recursive: true });
 
-const overridesPath = join(out, 'overrides.json');
+const number = preliminary.meta.source?.id ?? (/^\d+$/.test(input) ? input : undefined);
+const overridesPath = join(ROOT, 'books/overrides', `${number}.json`);
 const { meta, ...options }: BookOverrides = existsSync(overridesPath)
   ? JSON.parse(await readFile(overridesPath, 'utf8'))
   : {};
@@ -126,8 +128,14 @@ function countWords(block: Block): number {
   if (block.type === 'break') return 0;
   if (block.type === 'quote')
     return block.blocks.reduce((sum, inner) => sum + countWords(inner), 0);
-  if (block.type !== 'verse' && !('inlines' in block)) return 0;
-  const runs = block.type === 'verse' ? block.lines.map((line) => line.inlines) : [block.inlines];
+  const runs =
+    block.type === 'verse'
+      ? block.lines.map((line) => line.inlines)
+      : block.type === 'table'
+        ? block.rows.flat()
+        : 'inlines' in block
+          ? [block.inlines]
+          : [];
   return runs.reduce(
     (sum, inlines) =>
       sum +

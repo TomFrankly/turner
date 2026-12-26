@@ -53,7 +53,10 @@ it('expects something of every book', () => {
 describe.each(slugs)('%s', (slug) => {
   const read = (name: string): string => readFileSync(new URL(`${slug}/${name}`, books), 'utf8');
   const html = read('source.html');
-  const { meta, ...options }: BookOverrides = JSON.parse(read('overrides.json'));
+  const written = JSON.parse(read('book.json')) as Book;
+  const { meta, ...options }: BookOverrides = JSON.parse(
+    readFileSync(new URL(`overrides/${written.meta.source!.id}.json`, books), 'utf8'),
+  );
   const dropped: string[] = [];
   const book = parseGutenbergHtml(html, meta, {
     ...options,
@@ -62,7 +65,7 @@ describe.each(slugs)('%s', (slug) => {
   const kept = book.sections.map(sectionText).join('\n');
 
   it('is what the parser makes of its source', () => {
-    expect(JSON.parse(read('book.json')) as Book).toEqual(JSON.parse(JSON.stringify(book)));
+    expect(written).toEqual(JSON.parse(JSON.stringify(book)));
   });
 
   it('has the chapters it should', () => {

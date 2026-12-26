@@ -13,8 +13,9 @@ npm run ingest -- 105 --out books/persuasion --verbose
 Choose an edition whose every part is in the public domain in the United States: beware of modern introductions, notes,
 translations and illustrations, and of the few texts there that are marked as copyrighted.
 
-**2. Correct what needs it** in `books/persuasion/overrides.json`, then run the command again on
-`books/persuasion/source.html`. The year of first publication is seldom in the source.
+**2. Correct what needs it** in `books/overrides/105.json`, then run the command again on `books/persuasion/source.html`.
+Corrections are found by the book's number at Project Gutenberg, so they apply wherever the book is written, and there are
+some for books that are not in this repository. The year of first publication is seldom in the source.
 
 ```json
 {
@@ -23,12 +24,17 @@ translations and illustrations, and of the few texts there that are marked as co
 }
 ```
 
-`sectionKinds` says what a section is where the parser guesses wrong; see `BookOverrides` in `packages/gutenberg`. If
-other books could have the same fault, mend the parser instead, with a test.
+`sectionKinds` says what a section is where the parser guesses wrong. `capitalsForItalics` is for old transcriptions that
+have "I DO mind" for "I _do_ mind": it turns capitals into italics, but for the phrases in `keep`, such as the wording of a
+sign, and restores the capitals of `names` that occur nowhere else. See `BookOverrides` in `packages/gutenberg`. If other
+books could have the same fault, mend the parser instead, with a test.
 
 **3. Read it.** Check the printed outline against the book's own contents, then look at the openings, verse, letters,
 notes and last pages. `npx tsx packages/typeset/scripts/report.ts books/persuasion/book.json` prints the number of pages
 and statistics on the setting: loose lines, hyphenation, widows and orphans.
+
+To use a book elsewhere, for example in a [Notion database](NOTION.md), stop here: any directory will do for `--out`, and
+`book.json` is all that is needed.
 
 **4. Add a manifest**, `library/persuasion.json`:
 
