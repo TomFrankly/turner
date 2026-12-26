@@ -67,7 +67,7 @@ describe('excerpts of real books', () => {
       'dedication',
       'preface',
       'chapter | I | Jonathan Harker’s Journal',
-      'chapter | V',
+      'chapter | V | Letters—Lucy and Mina',
     ]);
     expect(sectionText(book.sections[1]!)).toMatch(/^How these papers have been placed/);
     const chapter = book.sections[3]!;

@@ -59,8 +59,12 @@ export class Stylesheet {
   hintsFor(element: Element): StyleHints {
     const tag = element.tagName;
     // Element-wide rules only matter for alignment; `p { font-style: … }` would be the body face.
-    const { align } = this.rules.get(tag) ?? {};
-    const hints: StyleHints = align && align !== 'left' ? { align } : {};
+    // Elsewhere they say what a tag for emphasis looks like in this book.
+    const { align, ...style } = this.rules.get(tag) ?? {};
+    const hints: StyleHints = {
+      ...(align && align !== 'left' && { align }),
+      ...(/^(b|strong|i|em|cite)$/.test(tag) && style),
+    };
     for (const name of classesOf(element)) {
       Object.assign(hints, this.rules.get(`.${name}`), this.rules.get(`${tag}.${name}`));
     }

@@ -15,6 +15,7 @@ import {
 } from './dom.ts';
 import type { DropListener, Flow, Source } from './flow.ts';
 import { looksLikeHeading } from './headings.ts';
+import { ledgerFromLines } from './ledger.ts';
 import type { Stylesheet } from './stylesheet.ts';
 import { attributionOf, isOrnament, ORNAMENT, versesFromLines } from './blocks.ts';
 
@@ -220,6 +221,13 @@ class HtmlReader {
   /** Styled runs with their original whitespace. */
   private inlines(nodes: readonly Node[], styles: InlineStyle[], inHeading = false): Inline[] {
     const out: Inline[] = [];
+    // A heading in small capitals has several; a paragraph that leads in with capitals has one.
+    const isPhrase =
+      nodes
+        .flatMap((node) => (isElement(node) ? [node, ...descendants(node)] : []))
+        .filter(
+          (inner) => inner.tagName === 'small' && /^\P{Ll}*\p{Lu}\P{Ll}*$/u.test(textOf(inner)),
+        ).length > 1;
     const visit = (node: Node, inherited: InlineStyle[]): void => {
       if (isText(node)) {
         out.push(makeInline(node.value, inherited));
@@ -248,8 +256,7 @@ class HtmlReader {
         const before = out.map((run) => run.text).join('');
         const text = textOf(node);
         if (isFauxSmallCaps(before, text)) {
-          if (/^\s*\p{Lu}$/u.test(before) || /^\s*\p{Lu}\s$/u.test(before))
-            out.push({ text: LEAD_IN + text });
+          if (!isPhrase && /^\s*\p{Lu}\s?$/u.test(before)) out.push({ text: LEAD_IN + text });
           else out.push(makeInline(text.toLowerCase(), add(own, 'smallcaps', true)));
           return;
         }
@@ -357,6 +364,11 @@ class HtmlReader {
         this.push(block);
       return;
     }
+    const parts = paragraphsOf(lines);
+    if (parts.length > 1) {
+      for (const part of parts) this.push({ type: 'paragraph', inlines: part });
+      return;
+    }
     const attribution = attributionOf(inlines, this.previousBlock());
     this.push(
       attribution ?? {
@@ -446,6 +458,8 @@ class HtmlReader {
       if (run.break) lines.push([]);
     }
     if (lines.every((line) => plainText(line).trim() === '')) return;
+    const ledger = ledgerFromLines(lines.map(plainText));
+    if (ledger) return this.push(ledger);
     for (const block of versesFromLines(lines.map((line) => this.verseLine(line, 0, true))))
       this.push(block);
   }
@@ -492,6 +506,14 @@ class HtmlReader {
       flush(inheritedIndent);
     };
     visit(element, context.styles, 0);
+    const credit = creditOf(element);
+    const last = lines.findLast((line) => line.inlines.length > 0);
+    if (credit && last && squash(plainText(last.inlines)) === credit) {
+      lines.splice(lines.indexOf(last));
+      for (const block of versesFromLines(lines)) this.push(block);
+      this.push({ type: 'attribution', inlines: [{ text: credit }] });
+      return;
+    }
     for (const block of versesFromLines(lines)) this.push(block);
   }
 
@@ -507,24 +529,29 @@ class HtmlReader {
       (row) => cellsOf(row).filter((cell) => textOf(cell).trim() !== '').length < 2,
     );
     const isProse = rows.some((row) => cellsOf(row).some((cell) => textOf(cell).length > 240));
+    if (isLayout && rows.length === 1) {
+      // A table of a single cell centres a couplet as a block.
+      const lines = splitLines(this.inlines([element], context.styles));
+      const filled = lines.filter((line) => plainText(line).trim() !== '');
+      if (filled.length > 1 && filled.every((line) => squash(plainText(line)).length < 72)) {
+        for (const block of versesFromLines(lines.map((line) => this.verseLine(line, 0, false))))
+          this.push(block);
+        return;
+      }
+    }
     if (isLayout || isProse) {
       for (const row of rows) for (const cell of cellsOf(row)) this.container(cell, context);
       return;
     }
-    // The book model has no tables; a line for each row keeps them legible.
-    const lines = rows.map((row): VerseLine => {
-      const inlines: Inline[] = [];
-      for (const cell of cellsOf(row)) {
-        const content = collapseInlines(this.inlines([cell], context.styles)).map(
-          ({ break: b, ...run }) => (b ? { ...run, text: `${run.text} ` } : run),
-        );
-        if (content.length === 0) continue;
-        if (inlines.length > 0) inlines.push({ text: '\u2003' });
-        inlines.push(...content);
-      }
-      return { indent: 0, inlines };
+    const cells = rows.map((row) =>
+      cellsOf(row).map((cell) => collapseInlines(this.inlines([cell], context.styles))),
+    );
+    const isHeader = (row: Element) => cellsOf(row).every((cell) => cell.tagName === 'th');
+    this.push({
+      type: 'table',
+      rows: cells.filter((row) => row.some((cell) => cell.length > 0)),
+      ...(isHeader(rows[0]!) && { headerRow: true }),
     });
-    for (const block of versesFromLines(lines)) this.push(block);
   }
 
   private isContents(element: Element): boolean {
@@ -559,6 +586,30 @@ class HtmlReader {
     const target = decodeURIComponent(attribute(link, 'href').slice(1));
     if (!this.contentsTitles.has(target)) this.contentsTitles.set(target, title);
   }
+}
+
+/** Prose on a new line with an indent of hard spaces. */
+const isIndentedProse = (line: string) => /^\s*(\u00a0\s*){2,}\S.{100,}/s.test(line);
+
+/** Two line breaks in a row begin a paragraph, whatever the markup, as does one before an indent. */
+function paragraphsOf(lines: Inline[][]): Inline[][] {
+  const parts: Inline[][] = [[]];
+  for (const line of lines) {
+    if (isIndentedProse(plainText(line)) && parts.at(-1)!.length > 0) parts.push([]);
+    const part = parts.at(-1)!;
+    if (plainText(line).trim() !== '') {
+      if (part.length > 0) part.push({ text: '', break: true });
+      part.push(...line);
+    } else if (part.length > 0) parts.push([]);
+  }
+  return parts.map(collapseInlines).filter((part) => part.length > 0);
+}
+
+/** The author named in a `<cite>` that ends a poem. */
+function creditOf(element: Element): string | undefined {
+  const cite = [...descendants(element)].filter((inner) => inner.tagName === 'cite').at(-1);
+  const credit = cite && squash(textOf(cite));
+  return credit && squash(textOf(element)).endsWith(credit) ? credit : undefined;
 }
 
 /** Links within the document, other than footnote references such as "[3]" or "*". */

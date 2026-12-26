@@ -1,5 +1,6 @@
 import { parse } from 'parse5';
 import type { Book, BookMeta, SectionKind } from '@turner/core';
+import type { CapitalsForItalics } from './capitals.ts';
 import { descendants, textOf } from './dom.ts';
 import type { DropListener } from './flow.ts';
 import { readHtml } from './html.ts';
@@ -16,11 +17,13 @@ export interface ParseOptions {
   dropSections?: string[];
   /** Section kinds by heading, for books whose headings mislead the parser. */
   sectionKinds?: Record<string, SectionKind>;
+  /** Turns words in capitals into italics, for sources that use the one for the other. */
+  capitalsForItalics?: CapitalsForItalics;
   /** Receives every piece of source text that does not appear in the book, with the reason. */
   onDrop?: DropListener;
 }
 
-/** Contents of an optional `overrides.json` beside a book. */
+/** Corrections kept with a book, as in `books/overrides/`. */
 export interface BookOverrides extends Omit<ParseOptions, 'onDrop'> {
   meta?: Partial<BookMeta>;
 }
@@ -35,13 +38,22 @@ export function parseGutenbergHtml(
     .filter((element) => element.tagName === 'style')
     .map(rawText)
     .join('\n');
-  const meta = completeMeta(metaFromHtml(document), overrides);
+  const found = metaFromHtml(document);
+  const meta = completeMeta(found, overrides);
   const onDrop = options.onDrop ?? (() => {});
   const source = readHtml(document, new Stylesheet(css), onDrop);
   if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
   if (meta.subtitle && !overrides?.subtitle)
     meta.subtitle = titleAsPrinted(meta.subtitle, source.flows);
-  return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
+  return {
+    meta,
+    sections: buildSections(source, {
+      ...options,
+      ...meta,
+      ...catalogued(found, overrides),
+      onDrop,
+    }),
+  };
 }
 
 export function parseGutenbergText(
@@ -52,15 +64,28 @@ export function parseGutenbergText(
   const { header, body, footer } = splitBoilerplate(
     text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n'),
   );
-  const meta = completeMeta(metaFromHeader(header), overrides);
+  const found = metaFromHeader(header);
+  const meta = completeMeta(found, overrides);
   const onDrop = options.onDrop ?? (() => {});
   for (const part of [header, footer]) if (part.trim()) onDrop('boilerplate', part);
   const source = readText(body, onDrop);
   if (!overrides?.title) meta.title = titleAsPrinted(meta.title, source.flows);
   if (meta.subtitle && !overrides?.subtitle)
     meta.subtitle = titleAsPrinted(meta.subtitle, source.flows);
-  return { meta, sections: buildSections(source, { ...options, ...meta, onDrop }) };
+  return {
+    meta,
+    sections: buildSections(source, {
+      ...options,
+      ...meta,
+      ...catalogued(found, overrides),
+      onDrop,
+    }),
+  };
 }
+
+/** What the title page says, if the book is to have another title. */
+const catalogued = ({ title, subtitle }: Partial<BookMeta>, overrides?: Partial<BookMeta>) =>
+  overrides?.title && title ? { catalogued: [title, subtitle].filter(Boolean).join(' ') } : {};
 
 /** `textOf` skips style sheets; here they are what is wanted. */
 function rawText(element: Parameters<typeof textOf>[0]): string {

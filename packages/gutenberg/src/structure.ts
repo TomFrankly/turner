@@ -1,6 +1,7 @@
 import type { Block, Inline, Section, SectionKind } from '@turner/core';
 import { plainText, typographicInlines, typographicLines, typographicText } from '@turner/prose';
-import { attributionOf } from './blocks.ts';
+import { attributionOf, epigraphOf } from './blocks.ts';
+import { italicsFromCapitals, type CapitalsForItalics } from './capitals.ts';
 import { setPlay } from './drama.ts';
 import type { DropListener, DropReason, Flow, Source } from './flow.ts';
 import {
@@ -13,10 +14,13 @@ import {
 
 export interface StructureOptions {
   title: string;
+  /** Full title in the catalogue, by which a title page is known even if the book is to be called something else. */
+  catalogued?: string;
   author: string;
   onDrop: DropListener;
   /** Headings (as printed, any case) of sections to leave out. */
   dropSections?: string[];
+  capitalsForItalics?: CapitalsForItalics;
   /** Section kinds by heading, where the heuristics guess wrong. */
   sectionKinds?: Record<string, SectionKind>;
 }
@@ -42,6 +46,8 @@ export function blockText(block: Block): string {
     case 'heading':
     case 'attribution':
       return plainText(block.inlines);
+    case 'table':
+      return block.rows.map((row) => row.map(plainText).join(' ')).join('\n');
     default:
       // Lists, code and the like come from other sources; this parser never makes them.
       return '';
@@ -73,7 +79,9 @@ export function buildSections(source: Source, options: StructureOptions): Sectio
   const sections = assemble(kept, ranks, options, drop);
   promoteParts(sections);
   numberSections(sections);
-  return setPlay(sections.map(finishSection));
+  const finished = setPlay(sections.map(finishSection));
+  const { capitalsForItalics } = options;
+  return capitalsForItalics ? italicsFromCapitals(finished, capitalsForItalics) : finished;
 }
 
 /** Older files mark the start and end of the licence with "***" lines instead of markup. */
@@ -85,7 +93,12 @@ function withoutBoilerplate(
     new RegExp(`\\*\\*\\*\\s*${word} OF (THE|THIS) PROJECT GUTENBERG`, 'i');
   const start = flows.findIndex((flow) => marker('START').test(flowText(flow)));
   const end = flows.findIndex((flow, i) => i > start && marker('END').test(flowText(flow)));
-  const body = flows.slice(start + 1, end < 0 ? undefined : end);
+  const body = flows.slice(start + 1, end < 0 ? undefined : end).flatMap((flow) =>
+    // Only the note itself, where it is one of several in a quotation.
+    flow.type === 'block' && flow.block.type === 'quote' && flow.block.blocks.length > 1
+      ? withoutNotes(flow.block, drop)
+      : [flow],
+  );
   drop('boilerplate', flows.slice(0, start + 1));
   if (end >= 0) drop('boilerplate', flows.slice(end));
   return body.filter((flow) => {
@@ -100,6 +113,14 @@ function withoutBoilerplate(
   });
 }
 
+function withoutNotes(quote: Quote, drop: (reason: DropReason, flows: Flow[]) => void): Flow[] {
+  const isNote = (block: Block) => /project gutenberg/i.test(blockText(block));
+  for (const block of quote.blocks)
+    if (isNote(block)) drop('boilerplate', [{ type: 'block', block }]);
+  const blocks = quote.blocks.filter((block) => !isNote(block));
+  return blocks.length > 0 ? [{ type: 'block', block: { ...quote, blocks } }] : [];
+}
+
 interface Group {
   heading?: Heading;
   body: Flow[];
@@ -110,12 +131,13 @@ const hasProse = (group: Group) =>
 
 function groupByHeading(flows: Flow[], contentsTitles: Map<string, string>): Group[] {
   const groups: Group[] = [{ body: [] }];
-  for (const flow of flows) {
+  for (const [index, flow] of flows.entries()) {
     if (flow.type !== 'heading') {
       groups.at(-1)!.body.push(flow);
       continue;
     }
-    const text = headingText(flow, contentsTitles);
+    const next = flows.slice(index + 1, index + 4).find(({ type }) => type !== 'gap');
+    const text = headingText(flow, contentsTitles, next?.type !== 'heading');
     groups.push({ heading: { ...flow, text, meaning: interpretHeading(text) }, body: [] });
   }
   return groups;
@@ -133,8 +155,18 @@ export function titleAsPrinted(title: string, flows: Flow[]): string {
 }
 
 /** Prefers the wording of the contents list where the heading itself is set in capitals. */
-function headingText(flow: HeadingFlow, contentsTitles: Map<string, string>): string {
-  const text = plainText(flow.inlines).replace(/\s+/g, ' ').trim();
+function headingText(
+  flow: HeadingFlow,
+  contentsTitles: Map<string, string>,
+  standsAlone: boolean,
+): string {
+  const printed = plainText(flow.inlines)
+    // A numeral on a line of its own: "VII", then "I Go to Bristol".
+    .replace(/^\s*([IVXLC]+|\d{1,3})\s*\n(?=\s*\S)/, '$1. ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Otherwise the next heading may be its title.
+  const text = standsAlone ? withListedTitle(printed, flow, contentsTitles) : printed;
   if (!isDisplayCaps(text)) {
     // "EXTRACTS. (Supplied by a Sub-Sub-Librarian)"
     return (
@@ -155,6 +187,23 @@ function headingText(flow: HeadingFlow, contentsTitles: Map<string, string>): st
       return text.replace(title, () => listedTitle);
   }
   return title && isDisplayCaps(title) ? text.replace(title, () => titleCase(title)) : text;
+}
+
+/** Gives a chapter which has only its number the title that the contents list has for it. */
+function withListedTitle(
+  text: string,
+  { anchors }: HeadingFlow,
+  contentsTitles: Map<string, string>,
+): string {
+  const { type, label, title } = interpretHeading(text);
+  if (type !== 'chapter' || title) return text;
+  for (const anchor of anchors) {
+    const listed = interpretHeading(contentsTitles.get(anchor) ?? '');
+    // Page numbers and full points are no title.
+    if (listed.label === label && /\p{L}{2}/u.test(listed.title ?? ''))
+      return `${text.replace(/[\s.]+$/, '')}. ${listed.title}`;
+  }
+  return text;
 }
 
 /**
@@ -226,7 +275,8 @@ function selectGroups(
     } else if (type === 'contents') {
       // Whatever reads as prose under an itemised list is no longer the list.
       const isEntry = (flow: Flow) =>
-        listed.length === 0 || flowText(flow).split(/\s+/).length < 25;
+        listed.length === 0 ||
+        (flowText(flow).split(/\s+/).length < 25 && !isOwnMatter(flow, options));
       drop('contents', [heading, ...group.body.filter(isEntry)]);
       front.body.push(...group.body.filter((flow) => !isEntry(flow)));
     } else if (type === 'ending') {
@@ -236,10 +286,17 @@ function selectGroups(
       dropGroup('contents', group); // "Book I" as a heading within the contents list.
     } else if (
       (!started && isTitleHeading(heading, options, index)) ||
+      (index < firstLabelled && isSubtitle(groups, index, options)) ||
       (index < firstLabelled && isRepeatedTitle(heading, options))
     ) {
       drop('title page', [heading]);
       front.body.push(...group.body);
+    } else if (index < firstLabelled && !hasProse(group) && DEDICATION.test(heading.text)) {
+      const paragraph: Block = { type: 'paragraph', inlines: heading.inlines };
+      front.body.push({
+        type: 'block',
+        block: { type: 'quote', variant: 'inscription', blocks: [paragraph] },
+      });
     } else {
       started = true;
       kept.push(group);
@@ -247,6 +304,19 @@ function selectGroups(
   }
   return [...frontMatter(front.body, options, kept.length === 0, drop), ...kept];
 }
+
+/** A dedication or the author of an epigraph, which may be as short as an entry in a list. */
+function isOwnMatter(flow: Flow, options: StructureOptions): boolean {
+  if (flow.type !== 'block' || isNameOrTitle(flowText(flow), options)) return false;
+  return (
+    flow.block.type === 'attribution' ||
+    flow.block.type === 'verse' ||
+    DEDICATION.test(flowText(flow).trim())
+  );
+}
+
+const DEDICATION =
+  /^(to|(this (book|volume|work|story) is )?(affectionately |respectfully )?(dedicated|inscribed) to)\b|^(once )?again\s+to\s/i;
 
 /** A few links among other text, under a heading that is not "Contents", are part of that text. */
 function isListOfScenes(group: Group, { meaning }: Heading): boolean {
@@ -261,17 +331,33 @@ function isListOfScenes(group: Group, { meaning }: Heading): boolean {
   );
 }
 
-/** The half-title that some books print again after their preliminary matter. */
-function isRepeatedTitle(heading: Heading, { title, author }: StructureOptions): boolean {
-  const found = key(heading.text.replace(/^by\b/i, ''));
-  return found === key(author) || (found.length > 3 && key(title).endsWith(found));
+const printedTitle = ({ title, catalogued }: StructureOptions) => catalogued ?? title;
+
+/** A line of the title page between the title and "By A. Author". */
+function isSubtitle(groups: Group[], index: number, options: StructureOptions): boolean {
+  const next = groups[index + 1]?.heading;
+  return (
+    groups[index]!.body.length === 0 &&
+    next !== undefined &&
+    /^by\b/i.test(next.text) &&
+    isRepeatedTitle(next, options)
+  );
 }
 
-function isTitleHeading(
-  heading: Heading,
-  { title, author }: StructureOptions,
-  index: number,
-): boolean {
+/** The half-title that some books print again after their preliminary matter. */
+function isRepeatedTitle(heading: Heading, options: StructureOptions): boolean {
+  const { author } = options;
+  const title = printedTitle(options);
+  const found = key(heading.text.replace(/^by\b/i, ''));
+  const surname = key(author.split(/\s+/).at(-1) ?? '');
+  // "By A. Conan Doyle" for Arthur Conan Doyle.
+  const isByline = /^by\b/i.test(heading.text) && surname !== '' && found.endsWith(surname);
+  return isByline || found === key(author) || (found.length > 3 && key(title).endsWith(found));
+}
+
+function isTitleHeading(heading: Heading, options: StructureOptions, index: number): boolean {
+  const { author } = options;
+  const title = printedTitle(options);
   const { text } = heading;
   if (heading.meaning.type !== 'named') return false;
   const found = key(text);
@@ -339,13 +425,14 @@ function frontMatter(
     const text = blockText(flow.block).trim();
     const words = text.split(/\s+/).length;
     const isShort = words < 60;
-    if (/^(to|dedicated to|inscribed to)\b/i.test(text) && isShort && flow.block.type !== 'verse') {
+    const last = groups.at(-1)?.heading?.meaning.kind;
+    const isInscribed = DEDICATION.test(text) || isLetterTo(flow.block);
+    if (isInscribed && isShort && flow.block.type !== 'verse') {
       dedicating = true;
       append('dedication', flow);
-    } else if (
-      groups.at(-1)?.heading?.meaning.kind === 'epigraph' &&
-      key(text) === key(options.author)
-    ) {
+    } else if (flow.block.type === 'attribution' && last === 'epigraph' && isShort) {
+      append('epigraph', flow);
+    } else if (last === 'epigraph' && key(text) === key(options.author)) {
       append('epigraph', {
         type: 'block',
         block: { type: 'attribution', inlines: [{ text }] },
@@ -353,20 +440,28 @@ function frontMatter(
     } else if (isShort && (IMPRINT.test(text) || isNameOrTitle(text, options))) {
       dedicating = false;
       drop('title page', [flow]);
-    } else if (dedicating && words < 25) append('dedication', flow);
+    } else if (dedicating && words < 25 && flow.block.type !== 'verse') append('dedication', flow);
     else if (
       flow.block.type === 'verse' ||
       flow.block.type === 'attribution' ||
       (flow.block.type === 'quote' && flow.block.variant !== 'inscription')
     ) {
       append('epigraph', flow);
-    } else if (words >= 25) append('preface', flow);
+    } else if (words >= 25) append(/^[“"].*[”"]$/s.test(text) ? 'epigraph' : 'preface', flow);
     else drop('title page', [flow]);
   }
   return groups;
 }
 
-function isNameOrTitle(text: string, { title, author }: StructureOptions): boolean {
+/** Before a book begins, a letter "My dear Robinson" dedicates it to him. */
+const isLetterTo = (block: Block) =>
+  block.type === 'quote' &&
+  block.variant === 'letter' &&
+  /^["“]?(my )?dear\b/i.test(blockText(block).trim());
+
+function isNameOrTitle(text: string, options: StructureOptions): boolean {
+  const { author } = options;
+  const title = printedTitle(options);
   const found = key(text.replace(/^by\b/i, ''));
   return found === '' || key(author).includes(found) || key(title).includes(found);
 }
@@ -419,7 +514,9 @@ function rankHeadings(groups: Group[]): Rank[] {
       !hasProse(groups[i - 1]!) &&
       previous.meaning.title === undefined &&
       (ranks[i - 1] === 'part' || ranks[i - 1] === 'chapter') &&
-      heading.level >= previous.level;
+      (heading.level >= previous.level ||
+        // "CHAPTER I" set smaller than "In Chancery" beneath it.
+        (ranks[i - 1] === 'chapter' && isPlain(heading)));
 
     const rank = (): Rank => {
       const { type, kind } = heading.meaning;
@@ -505,10 +602,23 @@ function assemble(
     drafts.at(-1)!.flows.push(...group.body);
   });
 
-  const sections = drafts.map(({ flows, ...section }) => ({
-    ...section,
-    blocks: joinBlocks(flows),
-  }));
+  const sections = drafts.map(({ flows, ...section }) => {
+    const blocks = joinBlocks(flows);
+    const [first] = blocks;
+    if (
+      first?.type === 'quote' &&
+      first.variant === 'inscription' &&
+      section.title &&
+      key(blockText(first)) === key(section.title)
+    ) {
+      options.onDrop('title page', blockText(first));
+      blocks.shift();
+    }
+    openQuotation(blocks[0]);
+    const epigraph = section.kind === 'chapter' && blocks.length > 1 && epigraphOf(blocks[0]);
+    if (epigraph) blocks.splice(0, 1, ...epigraph);
+    return { ...section, blocks: signPreface(section.kind, blocks, options) };
+  });
   const begun = sections.findIndex(({ blocks, label }) => blocks.length > 0 || label);
   return sections.filter(({ blocks, label, title }, i) => {
     if (i < begun && title) {
@@ -518,6 +628,24 @@ function assemble(
     }
     return blocks.length > 0 || label || title;
   });
+}
+
+/** An ornamental initial often takes the opening quotation mark with it. */
+function openQuotation(block: Block | undefined): void {
+  if (block?.type !== 'paragraph') return;
+  if (/^[^“”"]*[^\s“”"]”/.test(plainText(block.inlines)))
+    block.inlines = [{ text: '“' }, ...block.inlines];
+}
+
+/** "L. Frank Baum, Chicago, April, 1900." at the end of a preface is a signature, whatever its class. */
+function signPreface(kind: SectionKind, blocks: Block[], { author }: StructureOptions): Block[] {
+  const last = blocks.at(-1);
+  if (kind !== 'preface' || last?.type !== 'quote' || last.blocks.length !== 1) return blocks;
+  const [only] = last.blocks;
+  const text = blockText(last);
+  if (only?.type !== 'paragraph' || text.split(/\s+/).length > 12) return blocks;
+  if (!key(text).startsWith(key(author))) return blocks;
+  return [...blocks.slice(0, -1), { type: 'attribution', inlines: only.inlines }];
 }
 
 /** Where no part has chapters, as in a play of three acts, the parts are what a reader calls chapters. */
@@ -547,6 +675,20 @@ function subheading(inlines: Inline[], text: string): Inline[] {
   );
   return plainText(own).trim() === text ? own : [{ text }];
 }
+
+type Quote = Extract<Block, { type: 'quote' }>;
+
+/** "Hindhead, Haslemere." under a signature. */
+const isAddress = (block: Block): block is Quote =>
+  block.type === 'quote' &&
+  block.variant === 'letter' &&
+  block.blocks.length === 1 &&
+  blockText(block).split(/\s+/).length < 6;
+
+const isSigned = (block: Block | undefined): block is Quote =>
+  block?.type === 'quote' &&
+  block.variant === 'letter' &&
+  block.blocks.at(-1)?.type === 'attribution';
 
 /** Turns gaps into scene breaks where they part two paragraphs, and discards the rest. */
 function joinBlocks(flows: Flow[]): Block[] {
@@ -583,6 +725,8 @@ function joinBlocks(flows: Flow[]): Block[] {
       previous === blocks.at(-1)
     ) {
       previous.blocks.push(block);
+    } else if (isAddress(block) && isSigned(previous)) {
+      previous.blocks.push(...block.blocks);
     } else blocks.push(block);
   }
   while (blocks.at(-1)?.type === 'break') blocks.pop();
@@ -627,12 +771,21 @@ function finishBlock(block: Block): Block {
       return { ...block, blocks: block.blocks.map(finishBlock) };
     case 'verse': {
       const lines = typographicLines(block.lines.map((line) => line.inlines));
-      return { ...block, lines: block.lines.map((line, i) => ({ ...line, inlines: lines[i]! })) };
+      return {
+        ...block,
+        lines: block.lines.map((line, i) => ({
+          ...line,
+          // A row of points for lines left out is not a series of ellipses.
+          inlines: /^[\s.]*$/.test(plainText(line.inlines)) ? line.inlines : lines[i]!,
+        })),
+      };
     }
     case 'paragraph':
     case 'heading':
     case 'attribution':
       return { ...block, inlines: typographicInlines(block.inlines) };
+    case 'table':
+      return { ...block, rows: block.rows.map((row) => row.map(typographicInlines)) };
     default:
       return block;
   }

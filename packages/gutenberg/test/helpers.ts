@@ -16,6 +16,10 @@ export function blockText(block: Block): string {
     case 'heading':
     case 'attribution':
       return block.inlines.map((run) => run.text + (run.break ? '\n' : '')).join('');
+    case 'table':
+      return block.rows
+        .map((row) => row.map((cell) => cell.map((run) => run.text).join('')).join(' '))
+        .join('\n');
     default:
       throw new Error(`A Gutenberg text has no ${block.type} blocks`);
   }
