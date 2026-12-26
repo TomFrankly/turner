@@ -1,5 +1,6 @@
 import type { Book, LinkItem, PageRasterizer } from '@turner/core';
 import type { ImageLoader } from '@turner/typeset';
+import type { LayoutEngine } from './engine.ts';
 import type { LayoutSummary } from './folios.ts';
 import {
   LISTENING,
@@ -34,6 +35,8 @@ export interface Layout {
 
 /** Length of a slice of work on the page's own thread, ms: a third of a frame. */
 const SLICE = 5;
+/** While a reader waits, and what moves is slow enough for half as many frames. */
+const LONG_SLICE = 14;
 /** A worker that has said nothing for this long is not coming, ms. */
 const PATIENCE = 20_000;
 
@@ -46,6 +49,9 @@ export class LayoutService {
   #lastLayout = 0;
   readonly #loaders = new Map<number, ImageLoader>();
   #thread: Exclude<LayoutThread, 'auto'> | undefined;
+
+  #engine: LayoutEngine | undefined;
+  #urgent = false;
 
   constructor({ thread = 'auto' }: { thread?: LayoutThread } = {}) {
     const loadPicture = async (layout: number, src: string) => {
@@ -64,7 +70,8 @@ export class LayoutService {
         requireWebAssembly();
         this.#thread = 'main';
         const { LayoutEngine } = await import('./engine.ts');
-        return new LayoutEngine(SLICE, loadPicture);
+        this.#engine = new LayoutEngine(this.#urgent ? LONG_SLICE : SLICE, loadPicture);
+        return this.#engine;
       },
     );
     this.#calls.catch(() => {}); // Reported by whichever call is made first.
@@ -73,6 +80,13 @@ export class LayoutService {
   /** Where the work is done, once that is known. */
   get thread(): Exclude<LayoutThread, 'auto'> | undefined {
     return this.#thread;
+  }
+
+  /** Set while there is nothing to do but wait for a text: it may then take more of the page's own thread. */
+  set urgent(urgent: boolean) {
+    if (urgent === this.#urgent) return;
+    this.#urgent = urgent;
+    if (this.#engine) this.#engine.budget = urgent ? LONG_SLICE : SLICE;
   }
 
   /** `loadImage` fetches pictures where their `src` is not simply a URL that can be read from here. */

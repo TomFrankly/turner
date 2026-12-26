@@ -137,7 +137,7 @@ describe('pagination', () => {
         }),
         20_000,
       ).steps;
-    expect(steps(40)).toBeLessThan(5 * steps(10));
+    expect(steps(80)).toBeLessThan(2.2 * steps(40));
   });
 });
 
@@ -172,9 +172,13 @@ describe('text that fills many pages without a break', async () => {
     return stepsOf(typesetter.layoutSteps(book), limit);
   };
 
-  it.each(Object.keys(kinds))('sets a %s in steps that grow with its length', (kind) => {
-    const short = set(kinds[kind]!(5000));
-    const long = set(kinds[kind]!(20_000), short.steps * 8);
-    expect(long.value.pages.length).toBeGreaterThanOrEqual(10);
-  }, 60_000);
+  it.each(Object.keys(kinds))(
+    'sets a %s in steps that grow with its length',
+    (kind) => {
+      const short = set(kinds[kind]!(5000));
+      const long = set(kinds[kind]!(20_000), short.steps * 8);
+      expect(long.value.pages.length).toBeGreaterThanOrEqual(10);
+    },
+    60_000,
+  );
 });

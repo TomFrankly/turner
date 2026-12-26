@@ -41,6 +41,8 @@ function replace(
   edit: (match: RegExpExecArray) => string | null,
 ): void {
   const source = cells.text.join('');
+  // Most patterns are in few paragraphs, and a paragraph may be a megabyte long.
+  if (source.search(pattern) < 0) return;
   const text: string[] = [];
   const run: number[] = [];
   let from = 0;

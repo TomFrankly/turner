@@ -49,6 +49,11 @@ export class LayoutEngine implements LayoutCalls {
     this.#slicer = new Slicer(budget);
   }
 
+  /** Length of a slice, ms. */
+  set budget(budget: number) {
+    this.#slicer.budget = budget;
+  }
+
   async open(layout: number, request: OpenRequest): Promise<LayoutSummary> {
     const abort = new AbortController();
     const loadImage: ImageLoader = request.picturesFromPage

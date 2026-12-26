@@ -119,10 +119,22 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
   const depths = DEPTH_COST.map(([delta, cost]) => [full + delta, cost] as const);
 
   let states = new Map<number, State>();
+  const placeOf = (used: number, depth: number, verso: boolean): number =>
+    (used * 8 + (depth - full + 2) * 2 + (verso ? 1 : 0)) | 0;
+  /** Whether nothing as cheap has got to this place. Asked before a state is made, as few are ever kept. */
+  const isBetter = (
+    into: Map<number, State>,
+    used: number,
+    depth: number,
+    verso: boolean,
+    cost: number,
+  ): boolean => {
+    const rival = into.get(placeOf(used, depth, verso));
+    return !rival || cost < rival.cost;
+  };
   const keep = (into: Map<number, State>, s: State): void => {
-    const key = (s.used * 8 + (s.depth - full + 2) * 2 + (s.verso ? 1 : 0)) | 0;
-    const rival = into.get(key);
-    if (!rival || s.cost < rival.cost) into.set(key, s);
+    if (isBetter(into, s.used, s.depth, s.verso, s.cost))
+      into.set(placeOf(s.used, s.depth, s.verso), s);
   };
   for (const [depth, cost] of depths) {
     // An opening carries its folio at the foot and has no room for an extra line.
@@ -152,7 +164,9 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
           const used = origin.used === 0 ? 0 : Math.min(origin.depth, origin.used + lines);
           const lost = block.visibleSpace && (used === 0 || used === origin.depth);
           const cost = origin.cost + (lost ? LOST_SPACE_COST : 0);
-          keep(next, { ...origin, used, cost, previous: origin, option, cuts: null });
+          const { verso, depth } = origin;
+          if (isBetter(next, used, depth, verso, cost))
+            keep(next, { used, verso, depth, cost, previous: origin, option, cuts: null });
         }
       }
       states = next;
@@ -165,13 +179,10 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
       const rest = block.options[option]!.lines - placed;
       const room = depth - used;
       const found: Break[] = [];
-      const fits = block.whole
-        ? [0]
-        : placed === 0
-          ? [room, room - 1, room - 2, 0]
-          : [room, room - 1, room - 2];
-      for (const [i, fit] of fits.entries()) {
-        if (fit < 0 || fit >= rest || fits.indexOf(fit) < i) continue;
+      // Fill the page, leave a line or two of it blank, or move the block to the next.
+      for (let i = block.whole || rest <= room - 2 ? 3 : 0; i < 4; i++) {
+        const fit = i === 3 ? 0 : room - i;
+        if (fit < 0 || fit >= rest || (i === 3 && !block.whole && room <= 2)) continue;
         if (fit === 0 && (used === 0 || placed > 0)) continue;
         const blank = fit === 0 ? (block.moveCost ?? SHORT_PAGE_COST) : SHORT_PAGE_COST;
         let penalty = (room - fit) * blank;
@@ -186,6 +197,13 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
           }
         }
         const turn = (depth: number, extra: number): void => {
+          // Moved on as a whole, the block ends there if it fits: known now, if another way has been cheaper.
+          if (
+            after === 0 &&
+            rest <= depth &&
+            !isBetter(next, rest, depth, !verso, cost + penalty + extra)
+          )
+            return;
           found.push({
             placed: after,
             used: 0,
@@ -250,8 +268,8 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
 
     const reached = new Map<number, number>();
     let visits = 0;
+    yield;
     for (const origin of states.values()) {
-      yield;
       for (const [option, choice] of block.options.entries()) {
         const { lines } = choice;
         const pending = [start(origin, choice)];
@@ -268,7 +286,8 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
           if (fitsHere(at, option)) {
             const { verso, depth, cost, cuts } = at;
             const used = Math.min(depth, at.used + lines - at.placed);
-            keep(next, { used, verso, depth, cost, previous: origin, option, cuts });
+            if (isBetter(next, used, depth, verso, cost))
+              keep(next, { used, verso, depth, cost, previous: origin, option, cuts });
           }
           if (!isSettled(at, option)) pending.push(...breaksAfter(at, option).reverse());
         }

@@ -15,14 +15,14 @@ interface Job {
  * and among jobs wanted now the newest goes first, being for the page in view.
  */
 export class Slicer {
-  readonly #budget: number;
+  /** Length of a slice, ms. */
+  budget: number;
   readonly #now: Job[] = [];
   readonly #soon: Job[] = [];
   #running = false;
 
-  /** `budget` is the length of a slice, ms. */
   constructor(budget: number) {
-    this.#budget = budget;
+    this.budget = budget;
   }
 
   run<T>(steps: Steps<T>, urgency: Urgency, signal?: AbortSignal): Promise<T> {
@@ -42,7 +42,7 @@ export class Slicer {
       // A job may have been waiting behind a frame that took far longer than its share.
       const waited = performance.now() - left;
       const job = this.#next()!;
-      const until = performance.now() + sliceAfter(waited, this.#budget);
+      const until = performance.now() + sliceAfter(waited, this.budget);
       try {
         job.signal?.throwIfAborted();
         let step;
