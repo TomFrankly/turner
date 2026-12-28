@@ -1,5 +1,5 @@
 import { Worker } from '@notionhq/workers';
-import { booksHost, booksKey, coverHosts, filesHost } from './config.ts';
+import { booksHost, booksKey, coverHosts, filesHost, notesKey, tagsKey } from './config.ts';
 import { addPageBooks } from './pages/index.ts';
 
 const worker = new Worker();
@@ -9,12 +9,18 @@ addPageBooks(worker);
 
 /**
  * Notion builds Workers from this directory alone, where the packages of the repository are out of reach.
- * So the block is built beforehand, by `npm run site`; only local development builds it from source.
+ * So the block is built beforehand, by `npm run site`; only local development builds it from source. Both blocks are the
+ * same build, which `block/src/main.ts` tells apart by their data sources.
  */
 const source =
   process.env.TURNER_BLOCK === 'source'
     ? { type: 'project' as const, path: './block' }
     : { type: 'static' as const, path: './site' };
+
+const grants = (dataSources: string[], hosts: string[]) => [
+  ...dataSources.map((key) => ({ action: 'page.read', resource: `data_source:${key}` })),
+  ...hosts.filter((host) => host !== '').map((resource) => ({ action: 'network.fetch', resource })),
+];
 
 worker.customBlock('library', {
   ...source,
@@ -64,10 +70,53 @@ worker.customBlock('library', {
       },
     },
   },
-  grants: [
-    { action: 'page.read', resource: `data_source:${booksKey}` },
-    ...[filesHost, booksHost, ...coverHosts]
-      .filter((host) => host !== '')
-      .map((resource) => ({ action: 'network.fetch', resource })),
-  ],
+  grants: grants([booksKey], [filesHost, booksHost, ...coverHosts]),
+});
+
+worker.customBlock('cabinet', {
+  ...source,
+  name: 'Filing cabinet',
+  description: 'Shows each page of a data source as a notebook, in a drawer for each of its tags.',
+  icon: { type: 'emoji', emoji: '🗄️' },
+  slashCommand: 'filing-cabinet',
+  version: 1,
+  dataSources: {
+    [notesKey]: {
+      name: 'Notes',
+      description: 'One page per note.',
+      properties: {
+        title: { name: 'Title', type: 'title' },
+        tags: {
+          name: 'Tags',
+          type: 'relation',
+          description: 'To the pages of Tags. A note is in the drawer of each of its tags.',
+        },
+        date: { name: 'Date', type: 'date', description: 'Shown on the front of the notebook.' },
+        colour: {
+          name: 'Colour',
+          type: 'rich_text',
+          description: 'Of the notebook, as in CSS: #2f5a6b.',
+        },
+        cover: {
+          name: 'Cover',
+          type: 'files',
+          description: "An uploaded image. Without one, the page's cover is used, if any.",
+        },
+        book: {
+          name: 'Book',
+          type: 'files',
+          description: 'Leave it to the Worker, which keeps the text of the page here.',
+        },
+      },
+    },
+    [tagsKey]: {
+      name: 'Tags',
+      description: 'One page per drawer. Its icon is on the label.',
+      properties: {
+        title: { name: 'Title', type: 'title' },
+        colour: { name: 'Colour', type: 'rich_text', description: 'As in CSS: #5b7f4a.' },
+      },
+    },
+  },
+  grants: grants([notesKey, tagsKey], [filesHost, ...coverHosts]),
 });

@@ -70,6 +70,14 @@ export function plainValue(property: NotionPagePropertyValue | null): string | n
   }
 }
 
+/** The IDs of the pages that a relation leads to, as far as Notion says: it leaves some out if there are very many. */
+export function relatedPages(data: NotionPageData | undefined, key: string): string[] {
+  const property = data?.getPropertyByKey(key);
+  return property?.type === 'relation' && !property.restricted
+    ? property.relation.map(({ id }) => id)
+    : [];
+}
+
 /** The usable files of the Cover property and then the page's own cover. The first is the one to show. */
 export function coverFiles(data: NotionPageData): RowFile[] {
   return [...files(data, 'cover'), data.cover].flatMap(

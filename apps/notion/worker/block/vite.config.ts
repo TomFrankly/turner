@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
+import { sampleTexts } from '../scripts/sample-notes.ts';
 import { appConfig, packAssets } from '../../../../scripts/vite-books.ts';
 
 const repository = resolve(import.meta.dirname, '../../../..');
@@ -19,6 +20,7 @@ export default defineConfig(async () => {
       packAssets('mp3'),
       bundledBooks(),
       jackets(),
+      sampleNotes(),
       withoutDesk(),
       withoutUnusedAssets(),
       onlyAcceptedFiles(),
@@ -94,12 +96,19 @@ function bundledBooks(): Plugin {
   );
 }
 
+/** With `SAMPLE_NOTES=1`, has the texts for the rows that `npm run sample` makes. Not for a deployment. */
+const sampleNotes = (): Plugin =>
+  shipped('virtual:sample-notes', {
+    files: process.env.SAMPLE_NOTES === '1' ? sampleTexts() : new Map(),
+    index: {},
+  });
+
 /** Ships the jackets that were made for particular books. */
 const jackets = (): Plugin => shipped('virtual:jackets', collectJackets());
 
 interface Collection {
-  /** Files to serve, by served path. */
-  files: Map<string, string>;
+  /** Contents of the files to serve, by served path. */
+  files: Map<string, () => string | Buffer>;
   /** Served paths, by Gutenberg ID. */
   index: Record<string, string>;
 }
@@ -113,22 +122,22 @@ function shipped(id: string, { files, index }: Collection): Plugin {
       source === `\0${id}` ? `export default ${JSON.stringify(index)}` : undefined,
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
-        const file = files.get(new URL(request.url ?? '/', 'http://host').pathname.slice(1));
-        if (!file) return next();
+        const path = new URL(request.url ?? '/', 'http://host').pathname.slice(1);
+        const contents = files.get(decodeURI(path));
+        if (!contents) return next();
         response.setHeader(
           'content-type',
-          file.endsWith('.json') ? 'application/json' : 'image/webp',
+          path.endsWith('.json') ? 'application/json' : 'image/webp',
         );
-        response.end(readFileSync(file));
+        response.end(contents());
       });
     },
     generateBundle() {
-      for (const [fileName, file] of files)
+      for (const [fileName, contents] of files)
         this.emitFile({
           type: 'asset',
           fileName,
-          // As text, so that `withoutUnusedAssets` sees the names of the files that it refers to.
-          source: file.endsWith('.json') ? readFileSync(file, 'utf8') : readFileSync(file),
+          source: contents(),
         });
     },
   };
@@ -136,7 +145,7 @@ function shipped(id: string, { files, index }: Collection): Plugin {
 
 function collectJackets(): Collection {
   const library = join(repository, 'library');
-  const files = new Map<string, string>();
+  const files: Collection['files'] = new Map();
   const index: Record<string, string> = {};
   for (const name of readdirSync(library)) {
     const manifest = read<{ book: string; cover?: string }>(join(library, name));
@@ -145,15 +154,18 @@ function collectJackets(): Collection {
     const cover = join(library, manifest.cover);
     const painting = read<{ painting?: { src: string } }>(cover).painting?.src;
     index[id] = `jackets/${id}/cover.json`;
-    files.set(index[id], cover);
-    if (painting) files.set(`jackets/${id}/${painting}`, join(dirname(cover), painting));
+    files.set(index[id], textOf(cover));
+    if (painting) {
+      const image = join(dirname(cover), painting);
+      files.set(`jackets/${id}/${painting}`, () => readFileSync(image));
+    }
   }
   return { files, index };
 }
 
 function collectBooks(): Collection {
   const shelf = join(repository, 'books');
-  const files = new Map<string, string>();
+  const files: Collection['files'] = new Map();
   const index: Record<string, string> = {};
   for (const name of readdirSync(shelf)) {
     const file = join(shelf, name, 'book.json');
@@ -161,7 +173,7 @@ function collectBooks(): Collection {
     const id = gutenbergId(file);
     if (!id) continue;
     index[id] = `books/${name}.json`;
-    files.set(index[id], file);
+    files.set(index[id], textOf(file));
   }
   return { files, index };
 }
@@ -170,6 +182,9 @@ function gutenbergId(book: string): string | undefined {
   const { source } = read<{ meta: { source?: { name: string; id?: string } } }>(book).meta;
   return source?.name === 'gutenberg.org' ? source.id : undefined;
 }
+
+/** As text, so that `withoutUnusedAssets` sees the names of the files that it refers to. */
+const textOf = (path: string) => () => readFileSync(path, 'utf8');
 
 function read<T>(path: string): T {
   return JSON.parse(readFileSync(path, 'utf8')) as T;

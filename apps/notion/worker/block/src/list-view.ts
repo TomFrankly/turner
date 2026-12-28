@@ -2,13 +2,40 @@ import type { CreateLibraryView, LibraryServices, PageBook } from './view.ts';
 
 /** The library as a printed catalogue: the view for when nothing three-dimensional is wanted. */
 export const createListView: CreateLibraryView = (host, services) => {
-  const list = document.createElement('ol');
-  list.className = 'catalogue';
-  host.replaceChildren(list);
+  const catalogue = document.createElement('div');
+  host.replaceChildren(catalogue);
+  const listOf = (books: PageBook[]) => {
+    const list = document.createElement('ol');
+    list.className = 'catalogue';
+    list.append(...books.map((book) => entry(book, services)));
+    return list;
+  };
   return {
-    setBooks: (books) => list.replaceChildren(...books.map((book) => entry(book, services))),
+    setBooks(books, filing) {
+      if (!filing) return catalogue.replaceChildren(listOf(books));
+      const byId = new Map(books.map((book) => [book.id, book]));
+      const open = new Set(
+        [...catalogue.querySelectorAll<HTMLElement>('details[open]')].map((d) => d.dataset.id),
+      );
+      catalogue.replaceChildren(
+        ...filing.drawers.map((drawer) => {
+          const notes = drawer.folders.flatMap(({ bookIds }) =>
+            bookIds.flatMap((id) => byId.get(id) ?? []),
+          );
+          const element = document.createElement('details');
+          element.className = 'drawer';
+          element.dataset.id = drawer.id;
+          element.open = open.has(drawer.id);
+          const summary = document.createElement('summary');
+          const icon = drawer.icon && 'emoji' in drawer.icon ? `${drawer.icon.emoji} ` : '';
+          summary.textContent = `${icon}${drawer.title} (${drawer.count})`;
+          element.append(summary, listOf(notes));
+          return element;
+        }),
+      );
+    },
     setTheme() {},
-    dispose: () => list.remove(),
+    dispose: () => catalogue.remove(),
   };
 };
 

@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Client } from '@notionhq/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { importNotes, type Settings } from '../scripts/import-notes.ts';
 import { noteBlocks } from '../scripts/import/note-blocks.ts';
-import { readNote } from '../scripts/import/note-files.ts';
+import { readNote, readNotes } from '../scripts/import/note-files.ts';
 import { block, notionApi, richText } from './notion-api.ts';
 
 const sources = {
@@ -276,3 +276,15 @@ it('keeps a rule that opens the text', () => {
   expect(note.title).toBe('1984');
   expect(note.blocks.map(({ type }) => type)).toEqual(['divider', 'paragraph']);
 });
+
+it('imports the sample notes whole', async () => {
+  const samples = resolve(import.meta.dirname, '../../../../packages/notes/fixtures/cabinet');
+  const { notes, tags } = readNotes(samples);
+  const notion = new Client({ auth: 'not-a-token', baseUrl: api.url });
+  const settings = { notes: 'notes', tags: 'tags', log: (line: string) => lines.push(line) };
+  expect(await importNotes(notion, samples, settings)).toBe(0);
+  expect(Object.keys(pages)).toHaveLength(notes.length + tags.length);
+  const before = writes().length;
+  expect(await importNotes(notion, samples, settings)).toBe(0);
+  expect(writes()).toHaveLength(before);
+}, 30_000);

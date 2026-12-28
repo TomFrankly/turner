@@ -3,3 +3,5 @@ site/
 workers.json
 workers.*.json
 src/generated/
+data/worker_notes.json
+data/worker_tags.json

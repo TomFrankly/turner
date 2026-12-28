@@ -1,13 +1,16 @@
 import '@notionhq/custom-blocks/nds.css';
 import '@notionhq/custom-blocks/scrollbars.css';
 import './style.css';
-import { getInstance, initCustomBlock } from '@notionhq/custom-blocks';
+import { getInstance, getManifest, initCustomBlock } from '@notionhq/custom-blocks';
 import { NotionDataSource } from '@notionhq/custom-blocks/data-sources';
 import { openExternalUrl, openPage } from '@notionhq/custom-blocks/navigation';
 import { subscribeToTheme } from '@notionhq/custom-blocks/preferences';
-import { booksKey } from '../../src/config.ts';
-import { NotionLibrary, rowLimit, type LibraryState } from './library-source.ts';
+import { booksKey, notesKey, tagsKey } from '../../src/config.ts';
+import { NotionCabinet } from './cabinet-source.ts';
+import { NotionLibrary, type LibrarySource } from './library-source.ts';
 import { createListView } from './list-view.ts';
+import { bookMessages, messageFor, noteMessages } from './messages.ts';
+import type { Filing } from '@turner/library';
 import type { CreateLibraryView, LibraryServices, LibraryView, PageBook } from './view.ts';
 
 const root = document.getElementById('root')!;
@@ -33,7 +36,13 @@ function start(): void {
   const instance = getInstance();
   const form = instance.type === 'block' ? 'block' : 'page';
   root.dataset.form = form;
-  const library = new NotionLibrary(NotionDataSource.fromKey(booksKey));
+  // Both blocks of the Worker are this one build, and are told apart by what they were declared with.
+  const isCabinet = notesKey in (getManifest().dataSources ?? {});
+  document.title = isCabinet ? 'Filing cabinet' : 'Bookshelf';
+  const messages = isCabinet ? noteMessages : bookMessages;
+  const library: LibrarySource = isCabinet
+    ? new NotionCabinet(NotionDataSource.fromKey(notesKey), NotionDataSource.fromKey(tagsKey))
+    : new NotionLibrary(NotionDataSource.fromKey(booksKey));
   const services: LibraryServices = {
     form,
     instance: instance.type === 'view' ? instance.viewId : instance.blockId,
@@ -45,19 +54,20 @@ function start(): void {
     openPage: (id) => void open(id),
   };
   let books: PageBook[] = [];
+  let filing: Filing | undefined;
   let theme: 'light' | 'dark' = 'light';
   let view: LibraryView | undefined;
   let choosing = false;
 
   library.subscribe((state) => {
-    if (state.kind === 'ready') books = state.books;
+    if (state.kind === 'ready') ({ books, filing } = state);
     const stocked = state.kind === 'ready' && books.length > 0;
-    notice.textContent = message(state);
+    notice.textContent = messageFor(state, messages);
     shelf.hidden = !stocked;
     // The shelves say themselves that they are on their way.
     root.toggleAttribute('data-stocked', stocked);
     if (!stocked) return;
-    if (view) view.setBooks(books);
+    if (view) view.setBooks(books, filing);
     else if (!choosing) void choose();
   });
   // The tokens in the style sheet follow the theme by themselves; a scene drawn on a canvas has to be told.
@@ -83,7 +93,7 @@ function start(): void {
   function show(create: CreateLibraryView): Promise<void> | undefined {
     view = create(shelf, services);
     view.setTheme(theme);
-    view.setBooks(books);
+    view.setBooks(books, filing);
     return view.ready;
   }
 
@@ -92,25 +102,6 @@ function start(): void {
     if (!page) return;
     const result = await openPage(page, { mode: 'side_peek' });
     if (result.status === 'error') notice.textContent = result.error.message;
-  }
-}
-
-function message(state: LibraryState): string {
-  switch (state.kind) {
-    case 'loading':
-      return 'Fetching the books…';
-    case 'unbound':
-      return 'Choose a data source for Books under Data access in this block’s settings.';
-    case 'forbidden':
-      return 'You don’t have access to these books. Ask the owner of the page to share the data source with you.';
-    case 'failed':
-      return `The books could not be loaded. ${state.message}`;
-    case 'ready':
-      if (state.books.length === 0)
-        return 'The shelves are empty. Each page you add becomes a book.';
-      return state.truncated
-        ? `Showing the first ${rowLimit} books by title; Notion does not return more.`
-        : '';
   }
 }
 

@@ -77,6 +77,16 @@ body {
   display: none;
 }
 
+.drawer + .drawer {
+  border-top: 1px solid var(--border-primary);
+}
+
+.drawer summary {
+  padding: 10px 4px;
+  font-size: 17px;
+  cursor: pointer;
+}
+
 .catalogue {
   margin: 0;
   padding: 0;

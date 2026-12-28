@@ -1,7 +1,9 @@
 /** Read by both the Worker's declaration and the block, which must agree. */
 
-/** Keys of the data source and its properties. Renaming one breaks the mappings people have made in Notion. */
+/** Keys of the data sources. Renaming one breaks the mappings people have made in Notion. */
 export const booksKey = 'books';
+export const notesKey = 'notes';
+export const tagsKey = 'tags';
 
 /**
  * Where Notion keeps uploaded files, which is where the text of a page is fetched from. This is the store for workspaces

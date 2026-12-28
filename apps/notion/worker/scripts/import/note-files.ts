@@ -14,6 +14,8 @@ export interface TagFile {
 }
 
 export interface NoteFile {
+  /** Of the file. */
+  name: string;
   title: string;
   tags: string[];
   /** `YYYY-MM-DD` */
@@ -55,7 +57,7 @@ export function readNotes(directory: string): { tags: TagFile[]; notes: NoteFile
   );
   const notes = names.sort().flatMap((name) =>
     attempt(name, () => {
-      const note = readNote(readFileSync(join(directory, name), 'utf8'));
+      const note = { name, ...readNote(readFileSync(join(directory, name), 'utf8')) };
       const strange = note.tags.filter((tag) => !titles.has(tag));
       if (strange.length > 0) throw new Refusal(`not in tags.json: ${strange.join(', ')}`);
       const key = `${note.title}\n${note.date ?? ''}`;
@@ -79,7 +81,7 @@ function readTags(path: string): TagFile[] {
   });
 }
 
-export function readNote(source: string): NoteFile {
+export function readNote(source: string): Omit<NoteFile, 'name'> {
   const text = source.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const m = /^---\n(.*?)^---[ \t]*(?:\n|$)/ms.exec(text);
   if (m?.index !== 0) throw new Refusal('it does not begin with front matter');

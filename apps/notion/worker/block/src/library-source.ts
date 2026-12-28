@@ -1,19 +1,17 @@
 import type { Book } from '@turner/core';
-import { fromRows } from '@turner/library';
+import { fromRows, type Filing } from '@turner/library';
 import type {
   DataSourceQueryItem,
   DataSourceQuerySnapshot,
   DataSourceState,
   NotionDataSource,
 } from '@notionhq/custom-blocks/data-sources';
-import type { NotionPage } from '@notionhq/custom-blocks/pages';
+import type { NotionPage, NotionPageData } from '@notionhq/custom-blocks/pages';
+import { followRows } from './follow-rows.ts';
 import { RowFiles } from './row-files.ts';
 import { columns, coverFiles, iconFiles, rowValues } from './rows.ts';
 import { Texts } from './texts.ts';
 import type { PageBook } from './view.ts';
-
-/** The most rows that Notion returns for one query. There is no way to ask for the next ones. */
-export const rowLimit = 999;
 
 export type LibraryState =
   | { kind: 'loading' }
@@ -23,24 +21,48 @@ export type LibraryState =
   | { kind: 'forbidden' }
   | { kind: 'failed'; message: string }
   /** `truncated`: the data source has more books than Notion returns. */
-  | { kind: 'ready'; books: PageBook[]; truncated: boolean };
+  | {
+      kind: 'ready';
+      books: PageBook[];
+      truncated: boolean;
+      /** Of a cabinet: where the notes are. */
+      filing?: Filing;
+      /** Why no note has a tag, if the reason is not that nobody gave it one. `elsewhere`: other pages than these tags. */
+      untagged?: 'unbound' | 'forbidden' | 'failed' | 'elsewhere';
+    };
+
+/** Where the books come from, and what they are made of. */
+export interface LibrarySource {
+  subscribe(listener: (state: LibraryState) => void): () => void;
+  /** The row that a book came from. */
+  page(bookId: string): NotionPage | undefined;
+  loadBook(bookId: string): Promise<Book>;
+  loadImage(bookId: string, src: string): Promise<Blob>;
+  coverUrl(bookId: string, failed?: string): Promise<string | undefined>;
+  iconUrl(bookId: string, failed?: string): Promise<string | undefined>;
+}
 
 /** The pages of a Notion data source, kept up to date, as books. */
-export class NotionLibrary {
+export class NotionLibrary implements LibrarySource {
   readonly #source: NotionDataSource;
+  readonly #reach: { fromBothEnds?: boolean };
   readonly #covers = new RowFiles(coverFiles);
   readonly #icons = new RowFiles(iconFiles);
   readonly #texts = new Texts();
   #books = new Map<string, PageBook>();
-  #pages = new Map<string, NotionPage>();
+  #rows = new Map<string, DataSourceQueryItem>();
 
-  constructor(source: NotionDataSource) {
+  constructor(source: NotionDataSource, reach: { fromBothEnds?: boolean } = {}) {
     this.#source = source;
+    this.#reach = reach;
   }
 
-  /** The row that a book came from. */
   page(bookId: string): NotionPage | undefined {
-    return this.#pages.get(bookId);
+    return this.#rows.get(bookId)?.page;
+  }
+
+  row(bookId: string): NotionPageData | undefined {
+    return this.#rows.get(bookId)?.data;
   }
 
   async loadBook(bookId: string): Promise<Book> {
@@ -74,16 +96,14 @@ export class NotionLibrary {
       binding = state;
       update();
     });
-    // Sorted so that when there are too many books, the same ones are always shown.
-    const stopQuery = this.#source
-      .createQuery({ sorts: [{ key: 'title', direction: 'ascending' }] })
-      .subscribe({
-        limit: rowLimit,
-        onSnapshot(next) {
-          snapshot = next;
-          update();
-        },
-      });
+    const stopQuery = followRows(
+      this.#source,
+      (next) => {
+        snapshot = next;
+        update();
+      },
+      this.#reach,
+    );
     return () => {
       stopBinding();
       stopQuery();
@@ -94,7 +114,7 @@ export class NotionLibrary {
     this.#covers.update(items);
     this.#icons.update(items);
     this.#texts.pages.update(items);
-    this.#pages = new Map(items.map(({ page }) => [page.target.pageId, page]));
+    this.#rows = new Map(items.map((item) => [item.page.target.pageId, item]));
     const books = fromRows(
       items.map((item) => {
         const id = item.page.target.pageId;
