@@ -9,7 +9,8 @@
     "steady": "tsx scripts/steady.ts"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./parts": "./src/parts.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0",

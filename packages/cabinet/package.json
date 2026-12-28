@@ -1,0 +1,19 @@
+{
+  "name": "@turner/cabinet",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@turner/core": "0.1.0",
+    "@turner/cover": "0.1.0",
+    "@turner/library": "0.1.0",
+    "@turner/scene": "0.1.0",
+    "@turner/shelf": "0.1.0",
+    "three": "^0.187.0"
+  }
+}
