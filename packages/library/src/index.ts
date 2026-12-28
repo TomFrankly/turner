@@ -8,6 +8,16 @@ export {
   type ShelfLabel,
   type SortKey,
 } from './arrange.ts';
+export {
+  file,
+  UNFILED_DRAWER,
+  type DrawerPlan,
+  type FiledNote,
+  type Filing,
+  type FilingOptions,
+  type FilingTag,
+  type FolderPlan,
+} from './file.ts';
 export { bindingOf, deriveSize, estimatePageCount, isPamphlet } from './size.ts';
 export { CLOTHS, deriveColor, parseColor } from './color.ts';
 export { authorSurname, compareTitles, sortTitle } from './names.ts';
