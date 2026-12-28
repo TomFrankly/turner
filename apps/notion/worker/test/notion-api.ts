@@ -24,8 +24,9 @@ export function block(type: string, body: string | Json, children: Json[] = []):
 }
 
 /** Throws where Notion would refuse blocks: its documented limits, counting UTF-16 units to be on the safe side. */
-function checkBlocks(blocks: Json[], isTopLevel = true): number {
+function checkBlocks(blocks: Json[], depth = 0): number {
   if (!Array.isArray(blocks) || blocks.length > 100) throw new Error('more than 100 children');
+  if (blocks.length > 0 && depth > 2) throw new Error('more than two levels of nesting');
   let count = 0;
   for (const child of blocks) {
     const body = child[child.type] as Json | undefined;
@@ -33,14 +34,16 @@ function checkBlocks(blocks: Json[], isTopLevel = true): number {
     for (const texts of [body.rich_text ?? [], ...(body.cells ?? [])] as Json[][]) {
       if (texts.length > 100) throw new Error('more than 100 rich text objects');
       for (const { text } of texts) {
+        if (!text) continue;
         if (text.content.length > 2000) throw new Error('more than 2000 characters');
         if (!text.content.isWellFormed()) throw new Error('half a character');
         if ((text.link?.url.length ?? 0) > 2000) throw new Error('more than 2000 in a URL');
       }
     }
-    count += 1 + checkBlocks(body.children ?? [], false);
+    count += 1 + checkBlocks(body.children ?? [], depth + 1);
+    if (child.type === 'table' && !body.children?.length) throw new Error('a table without rows');
   }
-  if (isTopLevel && count > 1000) throw new Error('more than 1000 blocks');
+  if (depth === 0 && count > 1000) throw new Error('more than 1000 blocks');
   return count;
 }
 
@@ -50,9 +53,13 @@ const stored = (blocks: Json[]): Json[] =>
     const { children = [], ...body } = written[written.type] as Json;
     const read = (texts: Json[]) =>
       texts
-        .filter(({ text }) => text.content !== '')
-        .map((item) => ({ ...item, plain_text: item.text.content, href: item.text.link?.url }));
-    if (body.rich_text) body.rich_text = read(body.rich_text);
+        .filter(({ text }) => text?.content !== '')
+        .map((item) => ({
+          ...item,
+          plain_text: item.text?.content ?? item.equation.expression,
+          href: item.text?.link?.url,
+        }));
+    for (const name of ['rich_text', 'caption']) if (body[name]) body[name] = read(body[name]);
     if (body.cells) body.cells = body.cells.map(read);
     return block(written.type, body, stored(children));
   });
@@ -61,7 +68,10 @@ function matches(page: Json, filter?: Json): boolean {
   if (!filter) return true;
   const property = page.properties[filter.property];
   if (filter.number) return property?.number === filter.number.equals;
-  return property?.title.map((item: Json) => item.text.content).join('') === filter.title.equals;
+  return (
+    property?.title.map((item: Json) => item.plain_text ?? item.text.content).join('') ===
+    filter.title.equals
+  );
 }
 
 interface Failure {
@@ -78,7 +88,12 @@ interface Failure {
 /** Enough of the Notion API, over HTTP, to publish and import pages with the real client. */
 export async function notionApi(
   pages: Record<string, Json>,
-  { pageSize = 100, schema = {} as Json } = {},
+  {
+    pageSize = 100,
+    schema = {} as Json,
+    /** Schemas by the IDs of data sources, where there is more than one. */
+    sources = { source: schema } as Record<string, Json>,
+  } = {},
 ) {
   const failures: Failure[] = [];
   const requests: string[] = [];
@@ -87,9 +102,15 @@ export async function notionApi(
   const files = new Map<string, Buffer>();
   let throttled = 0;
   const children = new Map<string, Json[]>();
+  const known = new Map<string, Json>();
   const register = (parent: string, blocks: Json[]) => {
     children.set(parent, blocks);
-    for (const child of blocks) register(child.id, child.children);
+    const own = known.get(parent);
+    if (own) Object.assign(own, { children: blocks, has_children: blocks.length > 0 });
+    for (const child of blocks) {
+      known.set(child.id, child);
+      register(child.id, child.children);
+    }
   };
   const setBody = (id: string, blocks: Json[]) => register(id, blocks);
 
@@ -153,12 +174,14 @@ export async function notionApi(
     }
     if (kind === 'pages' && request.method === 'POST') {
       const page = `page-${++count}`;
+      const schema = sources[json.parent.data_source_id]!;
       const properties = Object.entries(schema).map(([name, { type }]) => [
         name,
         { type, [type]: ['number', 'select', 'date'].includes(type) ? null : [] },
       ]);
       const made: Json = {
         in_trash: false,
+        icon: json.icon ?? null,
         parent: { type: 'data_source_id', data_source_id: json.parent.data_source_id },
         properties: Object.fromEntries(properties),
       };
@@ -171,8 +194,8 @@ export async function notionApi(
       return send({ object: 'page', id: page, url: '', ...made });
     }
     if (kind === 'data_sources' && !action)
-      return id === 'source'
-        ? send({ object: 'data_source', id, properties: schema })
+      return sources[id!]
+        ? send({ object: 'data_source', id, properties: sources[id!] })
         : send({ object: 'error', status: 404, code: 'object_not_found', message: 'No' }, 404);
     if (kind === 'databases')
       return send({ object: 'database', id, data_sources: [{ id: 'source', name: 'Books' }] });
@@ -191,6 +214,7 @@ export async function notionApi(
       return send({ object: 'page', id, ...pages[id!] });
     if (kind === 'pages') {
       if (json.erase_content) setBody(id!, []);
+      if (json.icon) pages[id!]!.icon = json.icon;
       for (const [name, value] of Object.entries((json.properties ?? {}) as Json))
         Object.assign(pages[id!]!.properties[name], value);
       return send({ object: 'page', id, ...pages[id!] });
@@ -211,7 +235,7 @@ export async function notionApi(
       return send({
         object: 'list',
         results: Object.entries(pages)
-          .filter(([, page]) => matches(page, json.filter))
+          .filter(([, page]) => page.parent.data_source_id === id && matches(page, json.filter))
           .map(([id, page]) => ({ object: 'page', id, url: '', ...page })),
         has_more: false,
         next_cursor: null,

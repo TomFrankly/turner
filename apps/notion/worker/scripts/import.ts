@@ -1,11 +1,12 @@
 /** Imports books into a Notion data source as pages. See `docs/NOTION.md`. */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { APIResponseError, Client } from '@notionhq/client';
+import type { Client } from '@notionhq/client';
 import type { Book } from '@turner/core';
+import { connect, endsAll, messageOf, openSource, Refusal } from './import/connection.ts';
 import { batches, countBlocks, plural } from './import/content.ts';
-import { checked, importBook, Refusal, type Options, type Target } from './import/import-book.ts';
-import { identifier, missing, type Schema } from './import/properties.ts';
+import { checked, importBook, type Options, type Target } from './import/import-book.ts';
+import { identifier, missing } from './import/properties.ts';
 
 const usage = `Usage: npm run import -- --data-source <id> [options] <book.json> ...
 
@@ -39,7 +40,7 @@ export async function importBooks(
       log(`${name}: ${target ? await importBook(target, book, options) : sizeOf(book)}`);
     } catch (error) {
       failed++;
-      log(`${name}: FAILED, ${error instanceof Error ? error.message : error}`);
+      log(`${name}: FAILED, ${messageOf(error)}`);
       if (endsAll(error)) {
         log('Stopped, since the other books would fail for the same reason.');
         return failed + books.length - i - 1;
@@ -59,32 +60,14 @@ async function openTarget(
   id: string,
   { log, covers }: { log: (line: string) => void } & Options,
 ): Promise<Target> {
-  let source;
-  try {
-    source = await notion.dataSources.retrieve({ data_source_id: id });
-  } catch (error) {
-    if (!(error instanceof APIResponseError) || error.code !== 'object_not_found') throw error;
-    const database = await notion.databases.retrieve({ database_id: id });
-    const sources = 'data_sources' in database ? database.data_sources : [];
-    if (sources.length !== 1)
-      throw new Refusal(
-        `This database has ${sources.length} data sources: ${sources.map((s) => `${s.name} ${s.id}`).join(', ')}`,
-      );
-    source = await notion.dataSources.retrieve({ data_source_id: sources[0]!.id });
-  }
-  const schema = source.properties as Schema;
+  const { id: dataSource, schema } = await openSource(notion, id);
   const lacking = missing(schema);
   if (lacking.some((property) => property.startsWith(identifier)))
     throw new Refusal(`The data source needs a property “${identifier}” of the type Number`);
   if (covers && schema.Display?.type !== 'select') lacking.push('Display (select)');
   if (lacking.length > 0) log(`Not in the data source, and left out: ${lacking.join(', ')}`);
-  return { notion, dataSource: source.id, schema };
+  return { notion, dataSource, schema };
 }
-
-/** Whether a failure concerns the connection or the workspace, and not one book. */
-const endsAll = (error: unknown): boolean =>
-  error instanceof APIResponseError &&
-  ['unauthorized', 'restricted_resource', 'rate_limited', 'service_overload'].includes(error.code);
 
 if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   const { values, positionals } = parseArgs({
@@ -107,9 +90,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
     console.error('NOTION_API_TOKEN is not set.');
     process.exit(2);
   }
-  // Notion may ask for a longer pause than the client would wait by itself.
-  const retry = { maxRetries: 8, maxRetryDelayMs: 10 * 60_000 };
-  const notion = auth ? new Client({ auth, retry, timeoutMs: 120_000 }) : undefined;
+  const notion = auth ? connect(auth) : undefined;
   try {
     const failed = await importBooks(notion, positionals, {
       dataSource: values['data-source'],
@@ -119,7 +100,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
     });
     if (failed > 0) process.exitCode = 1;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    console.error(messageOf(error));
     process.exitCode = 1;
   }
 }

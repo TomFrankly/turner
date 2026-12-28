@@ -51,6 +51,9 @@ const STYLES = ['bold', 'italic', 'underline', 'strikethrough', 'code'];
  */
 function signature(type: string, body: Record<string, unknown>, children: string[]): string {
   const runs: [string, string][] = [];
+  // Pictures and equations by themselves have no text.
+  const expression = (body.expression as string | undefined)?.replace(/\s+/g, '');
+  const other = expression ?? (body.external as { url?: string } | undefined)?.url;
   const cells = Array.isArray(body.cells) ? (body.cells as Text[][]) : [];
   for (const item of [...((body.rich_text as Text[] | undefined) ?? []), ...cells.flat()]) {
     const words = item.equation?.expression ?? item.text?.content ?? item.plain_text ?? '';
@@ -61,7 +64,7 @@ function signature(type: string, body: Record<string, unknown>, children: string
     if (last?.[0] === style) last[1] += text;
     else runs.push([style, text]);
   }
-  return JSON.stringify([type, runs, children]);
+  return JSON.stringify([type, runs, children, other]);
 }
 
 const wantedSignature = (block: BlockRequest): string =>
@@ -105,3 +108,57 @@ export const asRead = (blocks: readonly BlockRequest[]): BlockTree[] =>
     ...block,
     children: asRead(childrenOf(block)),
   })) as unknown as BlockTree[];
+
+/** Blocks to be added at the end of a page, or of a block on it. */
+export interface Gap {
+  parent: string;
+  blocks: BlockRequest[];
+}
+
+const ownSignature = (block: { type: string }): string =>
+  signature(
+    block.type,
+    (block as unknown as Record<string, Record<string, unknown>>)[block.type] ?? {},
+    [],
+  );
+
+/** What is missing, at any depth, or null if there is something that is not wanted. */
+export function gaps(
+  parent: string,
+  wanted: readonly BlockRequest[],
+  found: readonly BlockTree[],
+): Gap[] | null {
+  const present = found.filter(
+    (block) => block.children.length > 0 || foundSignature(block) !== EMPTY,
+  );
+  if (present.length > wanted.length) return null;
+  const out: Gap[] = [];
+  for (const [i, block] of present.entries()) {
+    if (ownSignature(block) !== ownSignature(wanted[i]!)) return null;
+    const inside = gaps(block.id, childrenOf(wanted[i]!), block.children);
+    if (!inside) return null;
+    out.push(...inside);
+  }
+  if (present.length < wanted.length) out.push({ parent, blocks: wanted.slice(present.length) });
+  return out;
+}
+
+/** Notion takes blocks within blocks within blocks, but nothing further inside. */
+const NESTED = 2;
+
+/** As much of the blocks as Notion takes at once: what is left out comes after what is there, so it can be added. */
+export function shallow(blocks: readonly BlockRequest[], levels = NESTED): BlockRequest[] {
+  const out: BlockRequest[] = [];
+  for (const block of blocks) {
+    const children = childrenOf(block);
+    // A table cannot be made without its rows.
+    if (levels === 0 && block.type === 'table') break;
+    const { children: _, ...body } = block[block.type]!;
+    const kept = levels > 0 ? shallow(children.slice(0, LIST), levels - 1) : [];
+    out.push({
+      type: block.type,
+      [block.type]: { ...body, ...(kept.length > 0 && { children: kept }) },
+    });
+  }
+  return out;
+}

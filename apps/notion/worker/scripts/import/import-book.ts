@@ -10,6 +10,7 @@ import { bookToBlocks, type BlockRequest } from '@turner/notes';
 import { publishPage } from '../../src/pages/publish.ts';
 import { readBlocks, type BlockTree } from '../../src/pages/read-blocks.ts';
 import { toBook } from '../../src/pages/to-book.ts';
+import { Refusal } from './connection.ts';
 import { asRead, batches, compare, countBlocks, plural, type PageState } from './content.ts';
 import {
   bookValues,
@@ -37,11 +38,8 @@ export interface Options {
   patience?: number;
 }
 
-/** Something that a person has to decide or set right. */
-export class Refusal extends Error {}
-
 /** After this many failures in a row, writing a book is given up. */
-const attempts = 5;
+export const attempts = 5;
 
 /** Writes one book into its row, making the row if there is none. Returns what was done, for the log. */
 export async function importBook(target: Target, book: Book, options: Options): Promise<string> {
@@ -92,7 +90,7 @@ export async function importBook(target: Target, book: Book, options: Options): 
   return done + (await finish(notion, row.id, blocks));
 }
 
-type Update = Parameters<Client['pages']['update']>[0];
+export type Update = Parameters<Client['pages']['update']>[0];
 
 function plan(state: PageState, blocks: BlockRequest[], empty: string[], size: string): string {
   const filled = empty.length > 0 ? `, and fill in ${empty.join(', ')}` : '';
@@ -180,7 +178,7 @@ async function write(
 }
 
 /** Whether a failure says nothing about the request itself. */
-function isPassing(error: unknown): boolean {
+export function isPassing(error: unknown): boolean {
   if (!isNotionClientError(error)) return error instanceof TypeError; // `fetch` failed.
   const status = 'status' in error ? Number(error.status) : 0;
   return error.code === 'notionhq_client_request_timeout' || status === 409 || status >= 500;
