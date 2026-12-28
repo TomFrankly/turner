@@ -189,10 +189,11 @@ From the types and documentation of `@notionhq/custom-blocks` 0.10.3, and seen i
 
 - A relation arrives as the IDs of the pages it leads to, without their titles or icons. Those come from the second data
   source.
-- Changes to either data source arrive while the block is open, and the notes are filed again.
 
 From the types and documentation only:
 
+- Changes to either data source arrive while the block is open, and the notes are filed again. The dev shell loads the
+  block anew instead, so this is tested with a stand-in for the SDK only.
 - `hasMore` marks a relation that was cut short. At which length is not documented, nor how to get the rest, so a note
   with very many tags may be missing from some drawers.
 - A property that the viewer may not see is `restricted` and has no value.
