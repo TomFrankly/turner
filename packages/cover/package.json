@@ -6,7 +6,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./notebook-size": "./src/notebook-size.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0"

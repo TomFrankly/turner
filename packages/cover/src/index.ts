@@ -34,3 +34,22 @@ export type {
   JacketSpec,
   Point,
 } from './spec.ts';
+export {
+  designNotebook,
+  NOTEBOOK_FONTS,
+  paintNotebook,
+  type NotebookDesign,
+  type PaintNotebookOptions,
+} from './notebook.ts';
+export {
+  coilOf,
+  holeAt,
+  isNotebook,
+  NOTEBOOK_PAGE,
+  notebookBox,
+  notebookDimensions,
+  notebookThickness,
+  type Coil,
+  type NotebookBox,
+  type NotebookDimensions,
+} from './notebook-size.ts';

@@ -51,13 +51,31 @@ function cached(key: string, cut: () => OffscreenCanvas | null): OffscreenCanvas
   return die;
 }
 
+const coloured = new Map<string, OffscreenCanvas | null>();
+
+/** An emoji as the system draws it, or null if it has none. */
+export function colourEmoji(emoji: string): OffscreenCanvas | null {
+  let canvas = coloured.get(emoji);
+  if (canvas !== undefined) return canvas;
+  const drawn = known(emoji);
+  canvas = drawn && new OffscreenCanvas(DIE, DIE);
+  if (drawn) canvas!.getContext('2d')!.putImageData(drawn, 0, 0);
+  if (coloured.size >= KEPT) coloured.delete(coloured.keys().next().value!);
+  coloured.set(emoji, canvas);
+  return canvas;
+}
+
 function cutEmoji(emoji: string): OffscreenCanvas | null {
+  const drawn = known(emoji);
+  return drawn && cut(drawn);
+}
+
+function known(emoji: string): ImageData | null {
   const drawn = drawGlyph(emoji);
   if (!drawn) return null;
   // Without an emoji font every emoji is the same box; a private character shows what it looks like.
   const missing = drawGlyph('\u{10FFFD}');
-  if (missing && same(drawn, missing)) return null;
-  return cut(drawn);
+  return missing && same(drawn, missing) ? null : drawn;
 }
 
 function drawGlyph(text: string): ImageData | null {
