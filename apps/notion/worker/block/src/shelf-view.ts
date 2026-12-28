@@ -1,12 +1,13 @@
 import '@turner/experience/style.css';
 import './shelf-view.css';
 import type { ShelfBook } from '@turner/core';
+import type { Filing } from '@turner/library';
 import { LibraryExperience } from '@turner/experience';
 import { ownJackets } from './jackets.ts';
 import { canFetch, sameOrNew } from './same-book.ts';
 import type { CreateLibraryView, PageBook } from './view.ts';
 
-/** The library as bookcases, whose books can be taken out and read. */
+/** The library as bookcases, or as a filing cabinet, whose books can be taken out and read. */
 export const createShelfView: CreateLibraryView = (container, services) => {
   const { form, instance } = services;
   const host = document.createElement('div');
@@ -15,19 +16,24 @@ export const createShelfView: CreateLibraryView = (container, services) => {
   const abort = new AbortController();
   let theme: 'light' | 'dark' = 'light';
   let books = new Map<string, ShelfBook>();
+  let filing: Filing | undefined;
   let experience: LibraryExperience | undefined;
   if (form === 'block') leaveTheWheelToThePage(host, abort.signal);
 
   return {
-    setBooks(pages) {
+    setBooks(pages, nextFiling) {
       const next = new Map(pages.map((page) => [page.id, sameOrNew(books.get(page.id), page)]));
       const order = [...books.values()];
+      const refiled = JSON.stringify(nextFiling) !== JSON.stringify(filing);
+      if (refiled) filing = nextFiling;
       const changed =
-        next.size !== books.size || [...next.values()].some((book, i) => book !== order[i]);
+        refiled ||
+        next.size !== books.size ||
+        [...next.values()].some((book, i) => book !== order[i]);
       books = next;
       experience ??= open();
       this.ready ??= experience.ready;
-      if (changed) experience.setBooks([...books.values()]);
+      if (changed) experience.setBooks([...books.values()], filing);
     },
     setTheme(next) {
       theme = next;
@@ -43,9 +49,10 @@ export const createShelfView: CreateLibraryView = (container, services) => {
   function open(): LibraryExperience {
     return new LibraryExperience(host, {
       books: [...books.values()],
+      ...(filing && { furnishing: 'cabinet', filing }),
       setting: form === 'page' ? 'room' : 'plain',
       chooseSetting: true,
-      memoryPrefix: instance,
+      memoryPrefix: filing ? `cabinet:${instance}` : instance,
       comeBack: true,
       mood: moodOf(theme),
       artwork: ownJackets,

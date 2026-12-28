@@ -9,12 +9,17 @@ needs none of Notion's tools. The library is drawn by `LibraryExperience` of `@t
 shelf and opens in the air. Where WebGL 2 is missing or fails, a plain list takes its place. Both implement
 `LibraryView` (`block/src/view.ts`).
 
+The Worker has a second block, the [filing cabinet](#the-filing-cabinet), for notes with tags. Everything below holds for
+both unless it says otherwise.
+
 The Worker with its block has been deployed, and books have been imported. What is marked † has not been tried in Notion;
 it follows Notion's documentation.
 
 ## Try it locally
 
-You need Node 22.23.4 or newer. No Notion account is involved: the rows come from `data/worker_books.json`.
+You need Node 22.23.4 or newer. No Notion account is involved: the rows come from `data/worker_books.json`, and
+those of the cabinet are made from the notes in `packages/notes/fixtures/cabinet`. **Switch block**, at the top, goes from
+one block to the other.
 
 ```sh
 npm ci                       # in the root of the repository
@@ -154,6 +159,99 @@ contents appear after 1.7 times as long, measured with drawing in software.
 
 Nothing is drawn while the shelves are still, while an open book lies untouched, or while the block is out of view.
 
+## The filing cabinet
+
+A drawer for each tag, folders for ranges of the alphabet, and a spiral-bound notebook for each note. A note with several
+tags is in several drawers, and one without is in the last, "Unfiled". `file()` of `@turner/library` decides this.
+
+| Data source | Property | Type                 | Use                                                          |
+| ----------- | -------- | -------------------- | ------------------------------------------------------------ |
+| Notes       | Title    | Title                |                                                              |
+| Notes       | Tags     | Relation to **Tags** | The drawers that a note is in                                |
+| Notes       | Book     | Files                | As for books: written by the Worker, and needed to read them |
+| Notes       | Date     | Date                 | Shown on the front                                           |
+| Notes       | Colour   | Text                 | Of the notebook: `#2f5a6b`                                   |
+| Notes       | Cover    | Files                | An uploaded image                                            |
+| Tags        | Title    | Title                | On the label of the drawer, with the icon of the page        |
+| Tags        | Colour   | Text                 | `#5b7f4a`                                                    |
+
+Type `/filing-cabinet` on a page, choose both data sources under **Data access**, and match the properties.† The block asks
+for permission to read both.
+
+The Worker serves notes as it serves books, with no change: give its connection access to the data source of notes, name
+the property **Book**, and run `bindPages` for that data source too. The Worker itself does not read the tags.
+
+Without WebGL 2, or if the cabinet cannot be drawn, the drawers are a list that can be unfolded.
+
+### Relations
+
+From the types and documentation of `@notionhq/custom-blocks` 0.10.3, and seen in the dev shell:
+
+- A relation arrives as the IDs of the pages it leads to, without their titles or icons. Those come from the second data
+  source.
+- Changes to either data source arrive while the block is open, and the notes are filed again.
+
+From the types and documentation only:
+
+- `hasMore` marks a relation that was cut short. At which length is not documented, nor how to get the rest, so a note
+  with very many tags may be missing from some drawers.
+- A property that the viewer may not see is `restricted` and has no value.
+
+Assumed:
+
+- That the IDs in relations are those of the rows of **Tags**. Hyphens and capitals are ignored in the comparison.
+- That a relation to a page which the viewer may not open is left out or is an ID like any other. Either way the note
+  stays in its other drawers, or goes to "Unfiled".
+
+If the tags cannot be had at all, or the relation leads to another data source, all notes are in "Unfiled", with a line
+that says why.
+
+A query returns at most 999 rows. If there are more notes, the block asks for the last 999 by title as well, so 1,998 can be
+shown, with a note if some are missing. Of tags the first 999 are used.
+
+### Import notes
+
+`npm run import-notes` makes pages of a directory of Markdown files, and of the tags they have. Make both data sources
+first, with the properties above; the importer goes by their names. **Tags** is required, and the others are left out if
+they are missing. The connection needs access to both data sources, and the capabilities to read, insert and update
+content.
+
+```sh
+cd apps/notion/worker
+npm run import-notes -- --dry-run <directory>            # reads the files; no account needed
+read -rs NOTION_API_TOKEN && export NOTION_API_TOKEN     # paste the token; it is not shown
+npm run import-notes -- --notes <id> --tags <id> --dry-run <directory>   # looks, and changes nothing
+npm run import-notes -- --notes <id> --tags <id> <directory>
+```
+
+The directory holds `tags.json` and any number of `.md` files, as `packages/notes/fixtures/cabinet` does:
+
+```json
+[{ "title": "Garden", "icon": "🌿", "color": "#7fa36b" }]
+```
+
+```md
+---
+title: 'Bean Trial: Results'
+tags: [Garden]
+date: 2026-08-30
+icon: 🫘
+---
+
+The text of the note.
+```
+
+- Only `title` is required. Each tag must be in `tags.json`. If anything is wrong with a file, nothing is written.
+- Text becomes ordinary blocks, one for each paragraph, heading and item. Nothing is packed, so mind the block limits of
+  the free plan [above](#import-books).
+- Links to other files become plain text. A picture must have an address on the web.
+- It can be run again at any time. A note is recognised by its title and date, and a tag by its title. What is there is
+  skipped, unfinished pages are completed, and only empty properties and icons are filled in. A page with anything else on
+  it is reported and left alone, unless `--replace` is given, which erases it first.
+- A text that was changed in the file counts as other content. A note that was given another title becomes a new page.
+- The text is attached to **Book** at once, so notes can be read before the Worker runs. Import before subscribing the
+  webhook.
+
 ## Deploy
 
 Notion builds a Worker from its own directory, where the packages of this repository are out of reach. `npm run deploy`
@@ -178,6 +276,9 @@ About 11 MB are uploaded. The texts of the books in this repository are left out
 `BUNDLE_BOOKS=1 npm run deploy` adds them for rows that have only a Gutenberg ID, at 0.2 to 2 MB a book. Notion refuses
 some types of files, MP3 among them, without listing them. The build stops if it holds a type that has not been accepted
 before, and carries sounds as text in JSON files.
+
+Both blocks are built once, from one directory, so the second adds nothing to the upload. Whether Notion then keeps the files
+once or twice is unknown. The block sees by its data sources which one it is.
 
 In Notion, type `/bookshelf` on a page, then choose the data source and match its properties under **Data access**.†
 
@@ -333,7 +434,7 @@ differ.
   time and memory. 5 MiB is what Notion accepts for one file on its free plan.
 - That Notion keeps an uploaded file which is sent back unchanged in an update follows its documentation, and is
   untested.
-- Notion returns at most 999 rows to a block, with no way to ask for more. The first 999 by title are shown, with a note.
+- Notion returns at most 999 rows to a query. The bookshelf shows the first 999 by title, with a note.
 - Deploying is limited to 10 builds in 5 minutes and 100 a day.
 - The keys in `src/index.ts` tie a block to the settings people made for it. Renaming one loses them.
 - The place in a book is kept in the browser and not in Notion, so another device does not know it, and neither does a
