@@ -1,0 +1,42 @@
+[
+  {
+    "title": "Astronomy",
+    "icon": "🔭",
+    "color": "#6b7fb3"
+  },
+  {
+    "title": "Cooking",
+    "icon": "🍳",
+    "color": "#d98a5b"
+  },
+  {
+    "title": "Garden",
+    "icon": "🌿",
+    "color": "#7fa36b"
+  },
+  {
+    "title": "Languages",
+    "icon": "💬",
+    "color": "#b58ac0"
+  },
+  {
+    "title": "Meetings",
+    "icon": "🫖",
+    "color": "#8f9aa3"
+  },
+  {
+    "title": "Reading",
+    "icon": "📖",
+    "color": "#c2a14d"
+  },
+  {
+    "title": "Travel",
+    "icon": "🧭",
+    "color": "#5fa3a3"
+  },
+  {
+    "title": "Workshop",
+    "icon": "🪚",
+    "color": "#b0805a"
+  }
+]
