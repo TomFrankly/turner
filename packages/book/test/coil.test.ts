@@ -5,10 +5,11 @@ import {
   notebookBox,
   notebookDimensions,
 } from '@turner/cover/notebook-size';
-import { Box3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { bindBook } from '../src/bind.ts';
 import type { BookObject } from '../src/book-object.ts';
+import type { CoilBinding } from '../src/coil-binding.ts';
 import { wireAt } from '../src/coil.ts';
 import { solvePose } from '../src/pose.ts';
 import { StackProfile } from '../src/stack-profile.ts';
@@ -203,6 +204,17 @@ it('tells the artwork of a notebook from that of a book', () => {
   expect(() => bindBook(bound, art as never)).toThrow(TypeError);
   const binding = bindBook(notebook, art as never);
   binding.update(solvePose(notebook, 0, 0, 1));
+  // The coil is seen from outside: its faces are wound the way their normals point.
+  const { position, normal } = (binding as CoilBinding)['coil'].geometry.attributes;
+  const index = (binding as CoilBinding)['coil'].geometry.index!;
+  const [a, b, c, n] = Array.from({ length: 4 }, () => new Vector3());
+  for (let i = 0; i < index.count; i += 3) {
+    a!.fromBufferAttribute(position!, index.getX(i));
+    b!.fromBufferAttribute(position!, index.getX(i + 1)).sub(a!);
+    c!.fromBufferAttribute(position!, index.getX(i + 2)).sub(a!);
+    n!.fromBufferAttribute(normal!, index.getX(i));
+    expect(b!.cross(c!).dot(n!)).toBeGreaterThan(0);
+  }
   expect(new Box3().setFromObject(binding).isEmpty()).toBe(false);
   binding.dispose();
 });

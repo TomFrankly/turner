@@ -3,10 +3,12 @@ import { boundEdge, COVER_CORNER, coilOf, coverOffset, holeAt } from '@turner/co
 import {
   BufferAttribute,
   BufferGeometry,
+  Color,
   ExtrudeGeometry,
   Group,
   Mesh,
   MeshPhysicalMaterial,
+  MeshStandardMaterial,
   Path,
   Shape,
   type Material,
@@ -28,9 +30,10 @@ export interface NotebookArt {
   coil: string;
 }
 
+const WHITE = new Color('#ffffff');
 /** Points round each turn of the coil, and round the wire. */
 const TURN_POINTS = 32;
-const WIRE_SIDES = 8;
+const WIRE_SIDES = 10;
 
 /**
  * Two plastic covers and the coil that they turn on. The origin of either board is the axis of the coil, with x
@@ -50,15 +53,20 @@ export class CoilBinding extends Group {
     const printed = this.plastic('#ffffff', map);
     const outside = this.plastic(art.plastic);
     const inside = this.plastic(art.inside);
+    // Light that has entered a coloured sheet comes out at its edges.
+    const rim = this.plastic(art.plastic);
+    rim.color.lerp(WHITE, 0.2);
+    rim.emissive.copy(rim.color).multiplyScalar(0.12);
     const wire = this.keep(
-      new MeshPhysicalMaterial({ color: art.coil, roughness: 0.5, clearcoat: 0.2 }),
+      // Drawn PVC: a soft, broad highlight on a body that light enters a little way.
+      new MeshStandardMaterial({ color: art.coil, roughness: 0.52, metalness: 0 }),
     );
     const offset = coverOffset(dimensions);
     const thickness = dimensions.boardThickness;
     // Faces of the extruded sheet: lower, upper, rim.
-    const front = new Mesh(coverGeometry(dimensions, 1), [inside, printed, outside]);
+    const front = new Mesh(coverGeometry(dimensions, 1), [inside, printed, rim]);
     front.position.set(boundEdge(dimensions, offset), offset - thickness, 0);
-    const back = new Mesh(coverGeometry(dimensions, -1), [outside, inside, outside]);
+    const back = new Mesh(coverGeometry(dimensions, -1), [outside, inside, rim]);
     back.position.set(boundEdge(dimensions, offset), -offset, 0);
     this.frontBoard.add(front);
     this.backBoard.add(back);
@@ -92,7 +100,7 @@ export class CoilBinding extends Group {
     return material;
   }
 
-  private plastic(color: string, map: Texture | null = null): Material {
+  private plastic(color: string, map: Texture | null = null): MeshPhysicalMaterial {
     return this.keep(
       new MeshPhysicalMaterial({
         color,
@@ -200,7 +208,7 @@ function coilGeometry(d: BookDimensions): BufferGeometry {
       if (ring === rings - 1) continue;
       const a = o;
       const b = ring * WIRE_SIDES + ((k + 1) % WIRE_SIDES);
-      index.push(a, a + WIRE_SIDES, b, b, a + WIRE_SIDES, b + WIRE_SIDES);
+      index.push(a, b, a + WIRE_SIDES, a + WIRE_SIDES, b, b + WIRE_SIDES);
     }
     if (ring > 0 && ring < rings - 1) continue;
     // The wire is cut off square.
@@ -211,7 +219,7 @@ function coilGeometry(d: BookDimensions): BufferGeometry {
     for (let k = 0; k < WIRE_SIDES; k++) {
       const a = ring * WIRE_SIDES + k;
       const b = ring * WIRE_SIDES + ((k + 1) % WIRE_SIDES);
-      index.push(end, ...(ring === 0 ? [a, b] : [b, a]));
+      index.push(end, ...(ring === 0 ? [b, a] : [a, b]));
     }
   }
   const geometry = new BufferGeometry();

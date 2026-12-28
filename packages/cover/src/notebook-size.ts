@@ -27,10 +27,11 @@ const LEAF = 0.0108;
 /** Polypropylene sheet of 0.6 mm. */
 const COVER = 0.06;
 /** Rounded corners of the covers just hide the square ones of the leaves. */
-const OVERHANG = 0.1;
+export const OVERHANG = 0.1;
 export const COVER_CORNER = 0.3;
 
-const WIRE = 0.1;
+/** Half the thickness of the filament, which is 2.2 mm in thin notebooks and 2.6 mm in the thickest. */
+const WIRE = { least: 0.11, perThickness: 0.0115, most: 0.13 };
 const INSET = 0.42;
 const HOLE = { width: 0.46, height: 0.42 };
 const PITCH = 0.85;
@@ -72,7 +73,7 @@ export function coilOf(d: BookDimensions): Coil {
     const holes = Math.max(2, Math.floor((d.pageHeight - 1.2) / PITCH) + 1);
     coil = {
       radius: Math.max(SMALLEST, ROOMY * notebookThickness(d)),
-      wire: WIRE,
+      wire: Math.min(WIRE.most, WIRE.least + WIRE.perThickness * notebookThickness(d)),
       inset: INSET,
       hole: HOLE,
       pitch: PITCH,

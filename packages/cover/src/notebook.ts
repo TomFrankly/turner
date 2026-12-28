@@ -4,7 +4,7 @@ import type { Emblem } from './design.ts';
 import { colourEmoji } from './emblem.ts';
 import type { JacketFont } from './fonts.ts';
 import type { CoverImage } from './image.ts';
-import { coilOf, holeAt } from './notebook-size.ts';
+import { coilOf, holeAt, OVERHANG } from './notebook-size.ts';
 import { hash } from './palette.ts';
 import { Press, type Context2D, type Rect } from './press.ts';
 import { chance, pick, randomFrom } from './random.ts';
@@ -59,7 +59,8 @@ export function designNotebook(book: ShelfBook): NotebookDesign {
   return {
     plastic,
     inside: toHex(lchToRgb({ ...own, l: own.l * 0.92, c: own.c * 0.8 })),
-    coil: own.l < 0.36 ? '#d9dade' : toHex(lchToRgb({ l: own.l * 0.95, c: own.c, h: own.h })),
+    // White goes with grey and black covers, on which a coil of the same would look like steel.
+    coil: own.l < 0.36 || own.c < 0.035 ? '#e6e5df' : plastic,
     label: pick(['ruled', 'card', 'strip'] as const, chance(`label ${book.id}`)),
     words: wordsOf(book),
     ...(icon && { icon }),
@@ -125,6 +126,9 @@ export function paintPlastic(
 ): void {
   ctx.fillStyle = design.plastic;
   ctx.fillRect(0, 0, width, height);
+  // The sheet lets a little light through: paler over the paper beneath than where it overhangs.
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.fillRect(0, OVERHANG * UNIT, width - OVERHANG * UNIT, height - 2 * OVERHANG * UNIT);
   // Extruded sheet has fine lines along the direction it was drawn in.
   const random = randomFrom(design.seed);
   for (let i = 0; i < 90; i++) {
