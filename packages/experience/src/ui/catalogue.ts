@@ -6,7 +6,7 @@ import { element } from './dom.ts';
  * however many books there are; the arrow keys go from one to the next.
  */
 export class Catalogue {
-  readonly element = element('nav', { class: 'spoken', 'aria-label': 'Books' });
+  readonly element = element('nav', { class: 'spoken' });
   readonly #list = element('ul');
   #buttons: HTMLButtonElement[] = [];
   #books: readonly ShelfBook[] = [];
@@ -17,7 +17,9 @@ export class Catalogue {
       consider(book: ShelfBook | null): void;
       choose(book: ShelfBook): void;
     },
+    label: string,
   ) {
+    this.element.setAttribute('aria-label', label);
     this.element.append(this.#list);
     this.element.addEventListener('keydown', (event) => this.#onKey(event));
     this.element.addEventListener('focusin', () => {

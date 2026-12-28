@@ -1,5 +1,6 @@
 export {
   LibraryExperience,
+  type Furnishing,
   type LibraryEvents,
   type LibraryExperienceOptions,
 } from './library-experience.ts';

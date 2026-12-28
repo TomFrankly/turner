@@ -1,4 +1,5 @@
 import type { ShelfBook } from '@turner/core';
+import type { Wording } from '../wording.ts';
 import { element } from './dom.ts';
 
 export interface FinderHandlers {
@@ -14,23 +15,26 @@ export class Finder {
   readonly #input = element('input', {
     type: 'text',
     role: 'combobox',
-    'aria-label': 'Find a book by title or author',
     'aria-expanded': 'false',
     'aria-controls': 'found',
     'aria-autocomplete': 'list',
-    placeholder: 'Find a book',
     autocomplete: 'off',
     autocapitalize: 'off',
     spellcheck: 'false',
     enterkeyhint: 'go',
   });
-  readonly #list = element('ul', { id: 'found', role: 'listbox', 'aria-label': 'Books found' });
+  readonly #list = element('ul', { id: 'found', role: 'listbox' });
   readonly #handlers: FinderHandlers;
+  readonly #none: string;
   #books: ShelfBook[] = [];
   #at = 0;
 
-  constructor(handlers: FinderHandlers) {
+  constructor(handlers: FinderHandlers, { label, placeholder, found, none }: Wording['find']) {
     this.#handlers = handlers;
+    this.#none = none;
+    this.#input.placeholder = placeholder;
+    this.#input.setAttribute('aria-label', label);
+    this.#list.setAttribute('aria-label', found);
     this.element.append(this.#list, this.#input);
     this.#list.hidden = true;
     this.#input.addEventListener('input', () => this.#search());
@@ -76,13 +80,7 @@ export class Finder {
     );
     this.#list.replaceChildren(
       ...(asked && !rows.length
-        ? [
-            element(
-              'li',
-              { class: 'none', role: 'option', 'aria-disabled': 'true' },
-              'No such book',
-            ),
-          ]
+        ? [element('li', { class: 'none', role: 'option', 'aria-disabled': 'true' }, this.#none)]
         : rows),
     );
     this.#list.hidden = !this.#list.children.length;

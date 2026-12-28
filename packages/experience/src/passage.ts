@@ -133,7 +133,7 @@ export class Passage {
     this.#at = MathUtils.clamp(this.#at + this.#rate * dt, 0, 1);
     this.study.step(dt);
     this.#aim();
-    if (this.#at < 1) this.#stage.shelf.carry(this.#bookId, this.#hand());
+    if (this.#at < 1) this.#stage.furniture.scene.carry(this.#bookId, this.#hand());
   }
 
   /** Puts the eye of either room where the reader's is, once the shelves have had their step. */
@@ -175,7 +175,7 @@ export class Passage {
     if (desk) toBook.multiply(this.#toDesk);
     toBook.multiply(this.#eye);
     const inHand = 1 - MathUtils.smoothstep(session.distance, 0, 0.45);
-    const gain = desk ? MathUtils.lerp(1, HAND_LIGHT[this.#stage.shelf.mood], inHand) : 1;
+    const gain = desk ? MathUtils.lerp(1, HAND_LIGHT[this.#stage.furniture.scene.mood], inHand) : 1;
 
     // The other room comes in now: this one is drawn for the last time.
     const last = desk ? this.#back && this.#at < to : !this.#back && this.#at > from;
@@ -184,7 +184,7 @@ export class Passage {
         session.book.visible = visible;
         this.study.draw(dt);
       } else {
-        this.#stage.shelf.show(this.#bookId, visible);
+        this.#stage.furniture.scene.show(this.#bookId, visible);
         this.#stage.render(dt, true);
       }
     };

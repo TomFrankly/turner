@@ -1,6 +1,12 @@
 import type { Book, CoverArt, ShelfBook } from '@turner/core';
 import { composeCover } from '@turner/cover';
-import { arrange, type ArrangeOptions, bindingOf, estimatePageCount } from '@turner/library';
+import {
+  arrange,
+  type ArrangeOptions,
+  bindingOf,
+  estimatePageCount,
+  type Filing,
+} from '@turner/library';
 import {
   type JacketSize,
   type LayoutService,
@@ -21,8 +27,10 @@ import {
   type ShelfChoices,
   type ShelfOption,
 } from './arrangement.ts';
+import { Bookshelf } from './bookshelf.ts';
 import { Comeback } from './comeback.ts';
 import { DeskRoom } from './desk-room.ts';
+import type { Floor, Furniture } from './furniture.ts';
 import { LibraryStage } from './library-stage.ts';
 import { chooseQuality } from './quality.ts';
 import { Pace } from './pace.ts';
@@ -35,6 +43,7 @@ import { type Surroundings, SURROUNDINGS } from './surroundings.ts';
 import { ShelfInterface } from './ui/shelf-interface.ts';
 import { type Equipment, type StartAt, Visit } from './visit.ts';
 import { chooseWay, type Way, WAYS } from './way.ts';
+import { SHELF_WORDING, type Wording } from './wording.ts';
 
 /** The type is usually set before the book has arrived. If not, the reader is told, ms. */
 const PATIENCE = 2500;
@@ -59,7 +68,7 @@ const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
 
-const newCanvas = () => element('canvas', { 'aria-label': 'Bookshelves', role: 'img' });
+const newCanvas = (label: string) => element('canvas', { 'aria-label': label, role: 'img' });
 /** In the order of need: for any book, for the first page turned, for the desk. */
 const newPreparations = () => ({
   book: new Preparations(),
@@ -67,8 +76,16 @@ const newPreparations = () => ({
   desk: new Preparations(),
 });
 
+/** `shelf` is a bookcase of bound books; `cabinet` a filing cabinet of spiral notebooks. */
+export type Furnishing = 'shelf' | 'cabinet';
+
 export interface LibraryExperienceOptions {
+  /** All that can be read, each once, even if it is filed in several drawers. */
   books: readonly ShelfBook[];
+  /** Default `shelf`. */
+  furnishing?: Furnishing;
+  /** What is in which drawer and folder of the cabinet, by the books' ids. */
+  filing?: Filing;
   /** Fetches the words of a book, or finds the URL of their JSON. Rejects with a message for the reader. */
   loadText(book: ShelfBook): Promise<Book | string>;
   /** Whether `loadText` can be expected to work. By default, whether the book has a `text`. */
@@ -101,7 +118,7 @@ export interface LibraryExperienceOptions {
    * `light`, without a choice.
    */
   way?: Way | 'auto';
-  /** How the shelves are until the reader chooses otherwise. */
+  /** Not for a cabinet. How the shelves are until the reader chooses otherwise. */
   arrangement?: ArrangeOptions;
   mood?: Mood;
   quality?: Quality;
@@ -138,7 +155,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   readonly #host: HTMLElement;
   readonly #options: LibraryExperienceOptions;
-  #canvas = newCanvas();
+  readonly #wording: Wording = SHELF_WORDING;
+  #canvas = newCanvas(this.#wording.picture);
   readonly #frontispiece: Frontispiece;
   readonly #hints = new Hints('turner:learned');
   readonly #note: BookNote;
@@ -183,6 +201,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   /** To be taken when the book in hand has gone back. */
   #next: { id: string; startAt?: StartAt } | undefined;
   #books: readonly ShelfBook[];
+  #filing: Filing;
   /** Changes that wait until no book is in hand. */
   #overdue = false;
   /** What will be heard of the shelves, and when, s. */
@@ -202,6 +221,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#host = host;
     this.#options = options;
     this.#books = options.books;
+    this.#filing = options.filing ?? { drawers: [] };
     const { sort = 'author', group = 'none', display = 'spine' } = options.arrangement ?? {};
     this.#choices = readShelfChoices(this.#recall('shelves'), { sort, group, display });
     this.#mood = options.mood ?? (this.#recall('mood') === 'evening' ? 'evening' : 'afternoon');
@@ -216,6 +236,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
     const { openPage, pageLabel: label = 'Open its page' } = options;
     this.#note = new BookNote(
+      this.#wording.back,
       () => this.putBack(),
       openPage && { label, open: () => this.book && openPage(this.book) },
     );
@@ -247,7 +268,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       desk: this.#desk?.study !== undefined,
       /** Whether the first book can be opened without a stutter. */
       prepared: this.#rehearsed && this.#prepared,
-      ...this.#stage.shelf.statistics,
+      ...this.#stage.furniture.scene.statistics,
     };
   }
 
@@ -256,9 +277,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     return this.#way;
   }
 
-  /** Shows other books, or the same with other details. A book keeps its `id`. */
-  setBooks(books: readonly ShelfBook[]): void {
+  /**
+   * Shows other books, or the same with other details. A book keeps its `id`.
+   *
+   * @param filing where they are in the cabinet, if that has changed too
+   */
+  setBooks(books: readonly ShelfBook[], filing = this.#filing): void {
     this.#books = books;
+    this.#filing = filing;
     this.#rearrange();
     const stage = this.#stage;
     const book = this.#bookAwaited;
@@ -272,7 +298,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#mood = mood;
     this.#idle = 0;
     // The light changes gradually only where the reader is; the other room stands still meanwhile.
-    this.#stage?.shelf.setMood(mood, { immediate: this.#visit?.needsShelf === false });
+    this.#stage?.furniture.scene.setMood(mood, { immediate: this.#visit?.needsShelf === false });
     this.#desk?.setMood(mood, { immediate: !this.#visit?.atDesk });
     this.#shelves?.setMood(mood);
     this.#sounds.setMood(mood);
@@ -326,7 +352,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#drew = false;
     if (steady && stage.adapt(telling)) this.#resized();
     visit?.prepare(dt);
-    stage.shelf.hurried = visit !== undefined && !visit.leaving && !this.#unveil;
+    stage.furniture.scene.hurried = visit !== undefined && !visit.leaving && !this.#unveil;
     if (atShelf || this.#unveil) stage.step(dt);
     if (visit && !visit.step(dt)) return;
     if (this.#unveil) {
@@ -395,7 +421,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       frontispiece.dismiss();
       const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
       if (this.#books.length && !this.#visit)
-        this.#hints.offer('take', `${press} a book to take it down`, 1800);
+        this.#hints.offer('take', `${press} ${this.#wording.take}`, 1800);
     } catch (error) {
       console.error(error);
       frontispiece.explain(
@@ -407,12 +433,20 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #build(): LibraryStage {
-    const options = this.#options;
-    const { artwork } = options;
     return (this.#stage = new LibraryStage({
       canvas: this.#canvas,
+      quality: this.#quality,
+      furnish: (floor) => this.#makeFurniture(floor),
+    }));
+  }
+
+  #makeFurniture(floor: Floor): Furniture {
+    const options = this.#options;
+    if (options.furnishing === 'cabinet') throw new Error('There is no filing cabinet yet.');
+    const { artwork } = options;
+    return new Bookshelf(floor, {
       books: this.#books,
-      arrangement: this.#arrangement(),
+      arrange: (books) => arrange(books, { ...options.arrangement, ...this.#choices }),
       mood: this.#mood,
       quality: this.#quality,
       setting: this.#careful ? 'plain' : this.#setting,
@@ -422,7 +456,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       }),
       ...(options.iconUrl && { renewIcon: (id, failed) => options.iconUrl!(id, failed) }),
       onSelect: (id) => this.open(id),
-    }));
+    });
   }
 
   /** Whether to do with less, on a device that has run out of memory. Others have other reasons to begin anew. */
@@ -458,7 +492,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   /** Has the first picture drawn, and begins what can wait until then. False if there is no more need. */
   async #show(stage: LibraryStage): Promise<boolean> {
-    await stage.shelf.ready;
+    await stage.furniture.scene.ready;
     if (stage !== this.#stage) return false;
     // While nobody sees it: the programs for these are made on the spot.
     stage.redrawShadows();
@@ -492,7 +526,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       await new Promise((resolve) => setTimeout(resolve, pause));
       await seen(signal);
       if (signal.aborted) return;
-      const canvas = newCanvas();
+      const canvas = newCanvas(this.#wording.picture);
       this.#canvas.replaceWith(canvas);
       this.#canvas = canvas;
       this.#scene = new AbortController();
@@ -544,7 +578,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#putAway();
     this.#shelves!.setCaption(null);
     this.#anchor = undefined;
-    this.#canvas = newCanvas();
+    this.#canvas = newCanvas(this.#wording.picture);
     old.canvas.before(this.#canvas);
     try {
       const stage = this.#build();
@@ -577,30 +611,34 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       const stage = this.#stage!;
       if (this.#visit) return;
       if (book) stage.browser.show(book.id);
-      stage.shelf.hover(book?.id ?? null);
+      stage.furniture.scene.hover(book?.id ?? null);
     };
-    const shelves = new ShelfInterface(this.#host, {
-      canRead: (book) => this.#canRead(book),
-      search: (query) => findBooks(this.#books, query, 6),
-      consider,
-      choose: (book) => this.open(book.id),
-      arrange: (option, by) => this.#arrange(option, by),
-      way: this.#options.way && (() => this.#changeWay()),
-      setting: this.#options.chooseSetting ? () => this.#changeSetting() : undefined,
-      light: () => this.#changeLight(),
-      sound: () => {
-        this.#sounds.mode = nextSoundMode(this.#sounds.mode);
-        memory.keep('sound', this.#sounds.mode);
-        shelves.setSound(this.#sounds.mode);
+    const shelves = new ShelfInterface(
+      this.#host,
+      {
+        canRead: (book) => this.#canRead(book),
+        search: (query) => findBooks(this.#books, query, 6),
+        consider,
+        choose: (book) => this.open(book.id),
+        arrange: (option, by) => this.#arrange(option, by),
+        way: this.#options.way && (() => this.#changeWay()),
+        setting: this.#options.chooseSetting ? () => this.#changeSetting() : undefined,
+        light: () => this.#changeLight(),
+        sound: () => {
+          this.#sounds.mode = nextSoundMode(this.#sounds.mode);
+          memory.keep('sound', this.#sounds.mode);
+          shelves.setSound(this.#sounds.mode);
+        },
       },
-    });
+      this.#wording,
+    );
     this.#shelves = shelves;
     shelves.setChoices(this.#choices);
     shelves.setMood(this.#mood);
     shelves.setWay(this.#way);
     shelves.setSurroundings(this.#setting);
     shelves.setSound(this.#sounds.mode);
-    shelves.setBooks(this.#standing(this.#stage!));
+    shelves.setBooks(this.#stage!.furniture.books);
     this.#host.append(this.#hints.element, this.#note.element);
   }
 
@@ -656,7 +694,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #attend(stage: LibraryStage): void {
     const options = { signal: this.#scene.signal };
     const canvas = this.#canvas;
-    stage.shelf.addEventListener('hover', ({ book, anchor }) => {
+    stage.furniture.scene.addEventListener('hover', ({ book, anchor }) => {
       if (stage !== this.#stage) return;
       this.#shelves!.setCaption(book);
       this.#anchor = book ? anchor.clone() : undefined;
@@ -753,7 +791,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         if (this.#visit !== visit) return;
         this.#unveil?.();
         this.putBack();
-        this.#hints.offer('failure', 'The book could not be opened. Try it once more.', 0, 8000);
+        this.#hints.offer('failure', this.#wording.failure, 0, 8000);
       },
     });
     this.#visit = visit;
@@ -893,7 +931,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #recallSetting(): Surroundings {
     const { setting = 'room', chooseSetting } = this.#options;
     const recalled = chooseSetting && this.#recall('setting');
-    return SURROUNDINGS.steps.find(({ value }) => value === recalled)?.value ?? setting;
+    return SURROUNDINGS.find((value) => value === recalled) ?? setting;
   }
 
   /** What the reader has chosen for these shelves. */
@@ -1031,10 +1069,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     };
   }
 
-  #arrangement() {
-    return arrange(this.#books, { ...this.#options.arrangement, ...this.#choices });
-  }
-
   #arrange(option: ShelfOption, by: 1 | -1): void {
     this.#choices = changeShelf(this.#choices, option, by);
     this.#keep('shelves', this.#choices);
@@ -1046,16 +1080,14 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     const stage = this.#stage;
     this.#overdue = this.#visit !== undefined;
     if (!stage || this.#overdue) return;
-    stage.shelf.setArrangement(this.#arrangement(), this.#books);
-    this.#shelves!.setBooks(this.#standing(stage));
-  }
-
-  #standing(stage: LibraryStage): ShelfBook[] {
-    return stage.shelf.arrangement.books.map(({ bookId }) => stage.shelf.book(bookId)!);
+    stage.furniture.fill(this.#books);
+    this.#shelves!.setBooks(stage.furniture.books);
   }
 
   #isInView(stage: LibraryStage, { id }: ShelfBook): boolean {
-    const { x, y, z } = projected.copy(stage.shelf.poseOf(id)!.position).project(stage.camera);
+    const { x, y, z } = projected
+      .copy(stage.furniture.scene.poseOf(id)!.position)
+      .project(stage.camera);
     return Math.abs(x) < 0.95 && Math.abs(y) < 0.9 && z < 1;
   }
 

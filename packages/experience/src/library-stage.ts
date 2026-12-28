@@ -5,12 +5,6 @@ import {
   type Quality,
   type QualitySettings,
 } from '@turner/scene';
-import {
-  ShelfBrowser,
-  type ShelfBrowserOptions,
-  ShelfScene,
-  type ShelfSceneOptions,
-} from '@turner/shelf';
 import { type Preparation, prepareShadows } from '@turner/scene/warm-up';
 import {
   Color,
@@ -21,23 +15,23 @@ import {
   SpotLight,
   WebGLRenderer,
 } from 'three';
+import type { Floor, Furniture, FurnitureBrowser } from './furniture.ts';
 
-export interface LibraryStageOptions
-  extends ShelfSceneOptions, Required<Pick<ShelfBrowserOptions, 'onSelect'>> {
+export interface LibraryStageOptions {
   canvas: HTMLCanvasElement;
   quality: Quality;
+  furnish(floor: Floor): Furniture;
 }
 
 /**
- * The shelves on a canvas that they share with the book being read. Unlike `ShelfStage` it can be told to
- * draw a frame in which nothing has moved, for something else to be laid over.
+ * The shelves, or other furniture, on a canvas that they share with the book being read. Unlike `ShelfStage` it
+ * can be told to draw a frame in which nothing has moved, for something else to be laid over.
  */
 export class LibraryStage {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(34, 1, 4, 6000);
   readonly renderer: WebGLRenderer;
-  readonly shelf: ShelfScene;
-  readonly browser: ShelfBrowser;
+  readonly furniture: Furniture;
   readonly canvas: HTMLCanvasElement;
   readonly quality: QualitySettings;
   readonly #pipeline: Pipeline;
@@ -60,18 +54,16 @@ export class LibraryStage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.scene.background = new Color(0.012, 0.011, 0.009);
-    this.shelf = new ShelfScene(options);
-    this.scene.add(this.shelf.object);
-    this.browser = new ShelfBrowser({
-      shelf: this.shelf,
-      camera: this.camera,
-      element: options.canvas,
-      onSelect: options.onSelect,
-    });
+    this.furniture = options.furnish({ camera: this.camera, element: options.canvas });
+    this.scene.add(this.furniture.scene.object);
     this.#pipeline = new Pipeline(this.renderer, this.scene, this.camera, quality);
     const coarsest = 0.9 / Math.min(window.devicePixelRatio, quality.maxPixelRatio);
     this.#resolution = new AdaptiveResolution(1, Math.min(1, coarsest), 1);
     this.resize();
+  }
+
+  get browser(): FurnitureBrowser {
+    return this.furniture.browser;
   }
 
   /** Matches the drawing buffer to the canvas's CSS size and the display. */
@@ -106,7 +98,7 @@ export class LibraryStage {
   step(dt: number): void {
     this.#resting = !this.browser.update(dt);
     if (!this.#resting) this.#stale = true;
-    if (this.shelf.update(dt, this)) this.#stale = true;
+    if (this.furniture.scene.update(dt, this)) this.#stale = true;
   }
 
   /** Whether the reader is looking at one place, though dust may be drifting there. */
@@ -134,7 +126,7 @@ export class LibraryStage {
   render(dt: number, anew = false): boolean {
     if (!this.#stale && !anew) return false;
     this.#stale = this.#relaxed = false;
-    this.#pipeline.vignette = this.shelf.mood === 'evening' ? 0.5 : 0.3;
+    this.#pipeline.vignette = this.furniture.scene.mood === 'evening' ? 0.5 : 0.3;
     this.#pipeline.render(dt);
     return true;
   }
@@ -154,7 +146,7 @@ export class LibraryStage {
 
   dispose(): void {
     this.browser.dispose();
-    this.shelf.dispose();
+    this.furniture.scene.dispose();
     this.#pipeline.dispose();
     this.renderer.dispose();
     // Browsers allow only so many, and are slow to notice that one has been given up.

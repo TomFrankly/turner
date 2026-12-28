@@ -16,6 +16,7 @@ import type { Preparation } from '@turner/scene/warm-up';
 import { toReader, type TakenBook } from '@turner/shelf';
 import { Color, Quaternion, Vector3 } from 'three';
 import type { DeskRoom } from './desk-room.ts';
+import type { Furniture } from './furniture.ts';
 import type { LibraryStage } from './library-stage.ts';
 import type { Passage } from './passage.ts';
 
@@ -61,8 +62,6 @@ interface Bound {
   introduced: boolean;
 }
 
-/** A book is out of the bookcase when all of it is this far in front, cm. */
-const CLEAR = 1;
 /** Seconds after which the reader begins to turn to the desk, with the book not yet quite in the hand. */
 const TURN_AT = 0.72;
 /** How long the book is held up at most for a desk that is still being brought in, s. */
@@ -96,8 +95,7 @@ export class Visit {
   readonly #place = newPose();
   /** The same in the space of the room that the book is read in. */
   readonly #there = newPose();
-  readonly #out = new Vector3();
-  readonly #front: number;
+  readonly #front: ReturnType<Furniture['frontOf']>;
   #cover: Awaited<ReturnType<TakenBook['artwork']>> | undefined;
   #printing: Preparation | undefined;
   #boards: Binding | undefined;
@@ -116,12 +114,7 @@ export class Visit {
     this.book = options.book;
     this.over = new Promise((resolve) => (this.#finish = resolve));
     const { stage, book } = options;
-    const { arrangement } = stage.shelf;
-    const placement = stage.shelf.placement(book.id)!;
-    const bookcase = arrangement.bookcases.find(({ index }) => index === placement.bookcase)!;
-    this.#out.set(Math.sin(bookcase.rotation), 0, Math.cos(bookcase.rotation));
-    this.#front =
-      this.#out.x * bookcase.x + this.#out.z * bookcase.z + arrangement.spec.shelfDepth + CLEAR;
+    this.#front = stage.furniture.frontOf(book.id);
 
     // Everything at once: the text is fetched and set while the book is on its way.
     if (typeof options.text.book === 'function') options.text.book().catch(() => {});
@@ -244,7 +237,7 @@ export class Visit {
     void session.leaveTo(this.#there, { hand: passage !== undefined }).then((there) => {
       if (!there || passage) return;
       this.#giveBack();
-      this.#options.stage.shelf.show(this.book.id, true);
+      this.#options.stage.furniture.scene.show(this.book.id, true);
       this.#end();
     });
   }
@@ -310,7 +303,7 @@ export class Visit {
 
   #stepInAir(session: ReadingSession): void {
     const apart = session.distance > this.#equipment!.bench.DISSOLVE;
-    const { shelf } = this.#options.stage;
+    const { scene } = this.#options.stage.furniture;
     if (!this.#leaving) {
       if (apart && !this.#released) {
         this.#released = true;
@@ -319,7 +312,7 @@ export class Visit {
     } else if ((session.remaining ?? Infinity) < HAND_OVER || !apart) {
       // On its way in before it is quite there, so that it need not stop in between.
       this.#giveBack();
-      shelf.show(this.book.id, !apart);
+      scene.show(this.book.id, !apart);
     }
   }
 
@@ -355,7 +348,11 @@ export class Visit {
         element: stage.canvas,
         ...(study
           ? { camera: study.camera, anchor: study.bookAnchor, views: study }
-          : { camera: stage.camera, standIn: true, lightAway: () => LIGHT[stage.shelf.mood] }),
+          : {
+              camera: stage.camera,
+              standIn: true,
+              lightAway: () => LIGHT[stage.furniture.scene.mood],
+            }),
       },
       ...(startAt ? { startAt } : {}),
       ...(open ? { open } : {}),
@@ -421,7 +418,7 @@ export class Visit {
   #follow(): void {
     const { position, quaternion } = this.#place;
     if (this.#returned) {
-      const pose = this.#options.stage.shelf.poseOf(this.book.id);
+      const pose = this.#options.stage.furniture.scene.poseOf(this.book.id);
       if (pose) toReader(pose, this.#taken.size, this.#place);
     } else {
       position.copy(this.#taken.position);
@@ -431,20 +428,21 @@ export class Visit {
     this.#passage?.toDesk(this.#there);
   }
 
-  /** Whether all of the book is in front of the bookcase, where nothing can hide it. */
+  /** Whether all of the book is clear of the furniture, where nothing can hide it. */
   #isClear(): boolean {
     if (this.#held) return true;
     const { position, quaternion, size } = this.#place;
+    const { out, distance } = this.#front;
     turn.copy(quaternion);
     const reach = (x: number, y: number, z: number) =>
-      axis.set(x, y, z).applyQuaternion(turn).dot(this.#out);
+      axis.set(x, y, z).applyQuaternion(turn).dot(out);
     const thick = reach(0, size.thickness, 0);
     const nearest =
-      position.dot(this.#out) +
+      position.dot(out) +
       Math.min(0, thick) -
       Math.abs(reach(size.width / 2, 0, 0)) -
       Math.abs(reach(0, 0, size.height / 2));
-    return nearest > this.#front;
+    return nearest > distance;
   }
 }
 

@@ -2,8 +2,9 @@ import type { ShelfBook } from '@turner/core';
 import type { SoundMode } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import { SHELF_OPTIONS, shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
-import { type Surroundings, SURROUNDINGS } from '../surroundings.ts';
+import { type Surroundings, SURROUNDINGS, surroundings } from '../surroundings.ts';
 import { type Way, WAYS } from '../way.ts';
+import type { Wording } from '../wording.ts';
 import { Catalogue } from './catalogue.ts';
 import { button, SOUND_NAMES } from './controls.ts';
 import { element } from './dom.ts';
@@ -30,21 +31,24 @@ export class ShelfInterface {
   readonly finder: Finder;
   readonly #catalogue: Catalogue;
   readonly #caption = element('p', { class: 'caption', 'aria-hidden': 'true' });
-  readonly #panel = new Panel('arrange', 'Shelves');
+  readonly #panel: Panel;
   readonly #rows: ScaleRow[];
   readonly #way: ScaleRow | undefined;
   readonly #setting: ScaleRow | undefined;
-  readonly #arrange = button('Shelves', 'How the books stand');
+  readonly #arrange: HTMLButtonElement;
   readonly #light = button('Light', 'Time of day');
   readonly #sound = button('Sound', 'Sound');
   readonly #soundName = element('span', { class: 'setting' });
   readonly #bar: HTMLElement;
   readonly #root: HTMLElement;
 
-  constructor(root: HTMLElement, handlers: ShelfHandlers) {
+  constructor(root: HTMLElement, handlers: ShelfHandlers, wording: Wording) {
     this.#root = root;
-    this.finder = new Finder(handlers);
-    this.#catalogue = new Catalogue(handlers);
+    const { label, title } = wording.options;
+    this.#panel = new Panel('arrange', label);
+    this.#arrange = button(label, title);
+    this.finder = new Finder(handlers, wording.find);
+    this.#catalogue = new Catalogue(handlers, wording.list);
     this.#rows = SHELF_OPTIONS.map(
       (option) => new ScaleRow(option, (by) => handlers.arrange(option, by)),
     );
@@ -54,7 +58,7 @@ export class ShelfInterface {
       this.#panel.element.append(this.#way.element);
     }
     if (handlers.setting) {
-      this.#setting = new ScaleRow(SURROUNDINGS, handlers.setting);
+      this.#setting = new ScaleRow(surroundings(wording.alone), handlers.setting);
       this.#panel.element.append(this.#setting.element);
     }
     this.#arrange.setAttribute('aria-controls', 'arrange');
@@ -101,7 +105,7 @@ export class ShelfInterface {
   }
 
   setSurroundings(setting: Surroundings): void {
-    this.#setting?.show(SURROUNDINGS.steps.findIndex(({ value }) => value === setting));
+    this.#setting?.show(SURROUNDINGS.indexOf(setting));
   }
 
   setMood(mood: Mood): void {

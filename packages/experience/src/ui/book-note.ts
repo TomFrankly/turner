@@ -1,13 +1,19 @@
+import type { Wording } from '../wording.ts';
 import { button } from './controls.ts';
 import { element } from './dom.ts';
 
 /** What there is to say about the book in hand, and the ways from it: to the shelf, and to its page elsewhere. */
 export class BookNote {
   readonly element = element('div', { class: 'in-hand' });
-  readonly #back = button('To the shelf', 'Put the book back (Esc)');
+  readonly #back: HTMLButtonElement;
   readonly #note = element('p', { class: 'note', role: 'status' });
 
-  constructor(back: () => void, page?: { label: string; open(): void }) {
+  constructor(
+    { label, title }: Wording['back'],
+    back: () => void,
+    page?: { label: string; open(): void },
+  ) {
+    this.#back = button(label, title);
     this.#back.className = 'back';
     this.#back.addEventListener('click', back);
     this.element.append(this.#back, this.#note);
