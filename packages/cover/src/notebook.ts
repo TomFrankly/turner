@@ -59,7 +59,7 @@ export function designNotebook(book: ShelfBook): NotebookDesign {
   return {
     plastic,
     inside: toHex(lchToRgb({ ...own, l: own.l * 0.92, c: own.c * 0.8 })),
-    coil: own.l < 0.36 ? '#d9dade' : toHex(lchToRgb({ l: own.l * 0.8, c: own.c, h: own.h })),
+    coil: own.l < 0.36 ? '#d9dade' : toHex(lchToRgb({ l: own.l * 0.95, c: own.c, h: own.h })),
     label: pick(['ruled', 'card', 'strip'] as const, chance(`label ${book.id}`)),
     words: wordsOf(book),
     ...(icon && { icon }),

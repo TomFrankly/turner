@@ -51,7 +51,7 @@ export class CoilBinding extends Group {
     const outside = this.plastic(art.plastic);
     const inside = this.plastic(art.inside);
     const wire = this.keep(
-      new MeshPhysicalMaterial({ color: art.coil, roughness: 0.3, clearcoat: 0.5 }),
+      new MeshPhysicalMaterial({ color: art.coil, roughness: 0.5, clearcoat: 0.2 }),
     );
     const offset = coverOffset(dimensions);
     const thickness = dimensions.boardThickness;
@@ -163,13 +163,16 @@ function coverGeometry(d: BookDimensions, side: 1 | -1): BufferGeometry {
 
 function coilGeometry(d: BookDimensions): BufferGeometry {
   const { holes, wire } = coilOf(d);
-  const rings = holes * TURN_POINTS + 1;
+  // Its ends are cut off underneath, short of half a turn more, which would stick out at head and foot.
+  const cut = TURN_POINTS / 8;
+  const rings = holes * TURN_POINTS + 1 - 2 * cut;
   const position = new Float32Array((rings * WIRE_SIDES + 2) * 3);
   const normal = new Float32Array(position.length);
   const index: number[] = [];
   const point = { x: 0, y: 0, z: 0 };
   const next = { x: 0, y: 0, z: 0 };
-  const at = (ring: number, out: typeof point) => {
+  const at = (place: number, out: typeof point) => {
+    const ring = place + cut;
     const hole = Math.min(holes - 1, Math.floor(ring / TURN_POINTS));
     const turn = (ring - hole * TURN_POINTS) / TURN_POINTS;
     wireAt(d, hole, (turn - 0.25) * 2 * Math.PI, out);

@@ -1,4 +1,5 @@
 import type { BookDimensions } from '@turner/core';
+import { coilOf, isNotebook } from '@turner/cover/notebook-size';
 import {
   PaperSheet,
   type PaperSheetOptions,
@@ -36,6 +37,8 @@ const TOUCH_PROGRESS = 0.85;
 const CLEARANCE = 0.01;
 /** Depth in a stack at which a point is shaded like the page that it lies on, cm. */
 const PRESSED = 0.1;
+/** Distance from the coil over which a leaf gives way to its wire, cm. */
+const THREAD_REACH = 3;
 /** What hangs out past head and foot by more than this may hang lower, cm. */
 const OVERHANG = 0.3;
 /** Edge speed of a leaf turned briskly by hand, cm/s, and how quickly past speed is forgotten, s. */
@@ -209,8 +212,16 @@ export class FlyingLeaf {
     this.mesh.visible = false;
   }
 
-  /** Rebuilds the mesh after the simulation has been stepped. The stacks are those on either side of it. */
-  update(dt: number, left: StackProfile, right: StackProfile): void {
+  /**
+   * Rebuilds the mesh after the simulation has been stepped. The stacks are those on either side of it, and
+   * `axis` is that of the coil of a notebook.
+   */
+  update(
+    dt: number,
+    left: StackProfile,
+    right: StackProfile,
+    axis: { gutterX: number; gutterY: number },
+  ): void {
     this.weight += this.flight ? dt / LIFT_BLEND : -dt / LANDING_BLEND;
     this.weight = Math.max(0, Math.min(1, this.weight));
     if (!this.flight && this.weight === 0) {
@@ -218,6 +229,7 @@ export class FlyingLeaf {
       return;
     }
     this.surface.update(this.sheet.positions);
+    if (isNotebook(this.dimensions)) this.thread(axis);
     this.clear(left, right);
     if (this.weight < 1 && this.profile) this.blend(this.profile);
     const { position, normal } = this.mesh.geometry.attributes;
@@ -281,6 +293,41 @@ export class FlyingLeaf {
       normals[i] = nx * scale;
       normals[i + 1] = ny * scale;
       normals[i + 2] = nz * scale;
+    }
+  }
+
+  /**
+   * Keeps every hole on the wire. The simulation has one bound edge for the whole leaf; one that is twisted
+   * leaves the coil in another direction at its head than at its foot, by more than the holes have room for.
+   */
+  private thread({ gutterX, gutterY }: { gutterX: number; gutterY: number }): void {
+    const { columns, rows, positions } = this.surface;
+    const { radius, wire, inset, hole } = coilOf(this.dimensions);
+    const spacing = this.dimensions.pageWidth / (columns - 1);
+    const at = inset / spacing;
+    const cell = Math.floor(at);
+    const share = at - cell;
+    const reach = Math.ceil(THREAD_REACH / spacing);
+    for (let r = 0; r < rows; r++) {
+      const o = r * columns * 3;
+      const a = o + cell * 3;
+      const along = positions[a + 3]! - positions[a]!;
+      const up = positions[a + 4]! - positions[a + 1]!;
+      const x = positions[a]! + along * share - gutterX;
+      const y = positions[a + 1]! + up * share - gutterY;
+      const distance = Math.hypot(x, y);
+      // The more aslant the wire crosses the leaf, the less room it leaves.
+      const crossing = Math.abs(along * x + up * y) / (Math.hypot(along, up) * distance);
+      const room = Math.max(0, crossing * (hole.width / 2 - 0.01) - wire);
+      const off = distance - radius;
+      const shift = (Math.max(-room, Math.min(room, off)) - off) / distance;
+      if (shift === 0) continue;
+      for (let c = 0; c < reach; c++) {
+        const t = Math.max(0, (c - at) / (reach - at));
+        const part = shift * (1 - t) * (1 - t) * (1 + 2 * t);
+        positions[o + c * 3] = positions[o + c * 3]! + x * part;
+        positions[o + c * 3 + 1] = positions[o + c * 3 + 1]! + y * part;
+      }
     }
   }
 
