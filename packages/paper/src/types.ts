@@ -27,6 +27,8 @@ export interface PaperMaterial {
   bendAlong: number;
   /** Rigidity of the glued hinge at the gutter, dyn·cm per radian per cm of spine. */
   gutter: number;
+  /** Share of its stiffness that the paper keeps right at the binding, where glue and folding soften it. */
+  nearBinding: number;
   /** Coulomb friction against the support. */
   friction: number;
   /** Internal damping of bending motion, 1/s. */
@@ -46,6 +48,11 @@ export interface PaperSheetOptions {
   rows?: number;
   /** Where the bound edge sits, book-local cm. The edge runs parallel to z, centred on z = 0. Default (0, 0). */
   spine?: { x: number; y: number };
+  /**
+   * For a leaf bound by a coil, whose edge moves as it turns: where that edge is when the leaf leaves the
+   * coil in the direction `angle`, rad from +x. Asked before every tick.
+   */
+  pivot?: (angle: number, out: { x: number; y: number }) => void;
   /** Stack on which the sheet starts. Default 'right'. */
   side?: Side;
   /** Default: a flat desk at y = 0. */

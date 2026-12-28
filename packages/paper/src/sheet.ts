@@ -14,6 +14,7 @@ export const PAPER_100GSM: Readonly<PaperMaterial> = {
   bendAcross: 4500,
   bendAlong: 9000,
   gutter: 40,
+  nearBinding: 0.12,
   friction: 0.15,
   damping: 40,
   airDrag: 1,
@@ -46,6 +47,8 @@ const RESOLVE = 0.9;
 const GENTLE_THROW = 3;
 const HARD_THROW = 12;
 const FASTEST_THROW = 2.2;
+/** The edge of a leaf on a coil follows its direction within about this time, s. */
+const PIVOTING = 0.02;
 /** Number of smooth ways to move that `smoothModes` returns. */
 const SMOOTH = 9;
 /** A released page heads for where the hand would have been this much later, seconds. */
@@ -81,6 +84,13 @@ export class PaperSheet {
   private landedTime = 0;
   private stale = true;
   private readonly restHeights = new Float64Array(12);
+
+  private readonly pivot: PaperSheetOptions['pivot'];
+  /** Direction in which a leaf leaves its coil, rad from +x, a little smoothed. */
+  private bearing = 0;
+  private readonly bound = { x: 0, y: 0 };
+  /** Where the hand has been asked to go, which may be further than the paper reaches at the moment. */
+  private readonly wanted = { x: 0, y: 0, z: 0 };
 
   private placed = false;
   private held = false;
@@ -166,6 +176,7 @@ export class PaperSheet {
     this.positions = new Float32Array(this.solver.count * 3);
     this.normals = new Float32Array(this.solver.count * 3);
     this.previous = new Float64Array(this.solver.count * 3);
+    this.pivot = options.pivot;
     this.modes = smoothModes(this.columns, this.rows);
     this.reset(options.side ?? 'right');
   }
@@ -203,6 +214,7 @@ export class PaperSheet {
    */
   dragTo(x: number, y: number, z: number): void {
     if (!this.held) return;
+    Object.assign(this.wanted, { x, y, z });
     this.setGoal(x, y, z);
     this.wake();
   }
@@ -301,15 +313,20 @@ export class PaperSheet {
 
   /** Moves the bound edge, for instance as the stacks grow and shrink. */
   setSpine(x: number, y: number): void {
-    const { solver, columns, rows } = this;
+    const { solver } = this;
     if (x === solver.spineX && y === solver.spineY) return;
+    this.moveSpine(x, y);
+    this.wake();
+  }
+
+  private moveSpine(x: number, y: number): void {
+    const { solver, columns, rows } = this;
     solver.spineX = x;
     solver.spineY = y;
     for (let r = 0; r < rows; r++) {
       solver.x[r * columns] = x;
       solver.y[r * columns] = y;
     }
-    this.wake();
   }
 
   /**
@@ -356,6 +373,7 @@ export class PaperSheet {
       solver.z.fill(z, o, o + columns);
     }
     solver.learnSupport();
+    this.bearing = this.strike();
     this.heading = side;
     this._progress = side === 'right' ? 0 : 1;
     this.progressRate = 0;
@@ -394,6 +412,7 @@ export class PaperSheet {
   /** @internal */
   beginTick(): void {
     this.rememberTick();
+    this.swing();
     this.solver.setTurned(this._progress);
     this.moveHand();
     this.solver.stiffen(FEEL.stiffness);
@@ -474,7 +493,31 @@ export class PaperSheet {
     goal[0] = solver.handX;
     goal[1] = solver.handY;
     goal[2] = solver.handZ;
+    Object.assign(this.wanted, { x: goal[0], y: goal[1], z: goal[2] - solver.handShift });
     this.wake();
+  }
+
+  /** Mean direction of the first strip of the leaf. */
+  private strike(): number {
+    const { solver, columns, rows } = this;
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < rows * columns; i += columns) {
+      x += solver.x[i + 1]! - solver.x[i]!;
+      y += solver.y[i + 1]! - solver.y[i]!;
+    }
+    const angle = Math.atan2(y, x);
+    return angle < -Math.PI / 2 ? angle + 2 * Math.PI : angle;
+  }
+
+  /** Moves the bound edge along with the leaf round the coil. */
+  private swing(): void {
+    if (!this.pivot) return;
+    this.bearing += (this.strike() - this.bearing) * (1 - Math.exp(-TICK / PIVOTING));
+    this.pivot(this.bearing, this.bound);
+    this.moveSpine(this.bound.x, this.bound.y);
+    // The hand is where it is, though its distance from the edge is another now.
+    if (this.held) this.setGoal(this.wanted.x, this.wanted.y, this.wanted.z);
   }
 
   private setGoal(x: number, y: number, z: number): void {

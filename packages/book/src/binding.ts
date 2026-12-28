@@ -1,5 +1,4 @@
 import type { BookDimensions, CoverArt } from '@turner/core';
-import { type Preparation, uploadInStrips } from '@turner/scene/warm-up';
 import {
   BufferAttribute,
   BufferGeometry,
@@ -15,19 +14,17 @@ import {
   Color,
   SRGBColorSpace,
   type Texture,
-  type WebGLRenderer,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { textureOf, type JacketArt } from './artwork.ts';
 import {
   clothNormals,
   headbandTexture,
   paperFibres,
   printedJacket,
-  shareTexture,
   solidShadow,
 } from './materials.ts';
-import { pageTexture } from './page-textures.ts';
 import {
   blockThickness,
   boardReach,
@@ -38,42 +35,6 @@ import {
   type BookPose,
 } from './pose.ts';
 import { StripGeometry } from './strip.ts';
-
-/** Jacket artwork with, optionally, printed flaps; otherwise they take up the colour at the fore-edge. */
-export interface JacketArt extends CoverArt {
-  frontFlap?: CoverArt['front'];
-  backFlap?: CoverArt['back'];
-}
-
-const printed = new WeakMap<CoverArt['front'], Texture>();
-
-const panelsOf = ({ front, spine, back, frontFlap, backFlap }: JacketArt) =>
-  [front, spine, back, frontFlap, backFlap].filter((image) => image !== undefined);
-
-/**
- * Sends artwork to the graphics card ahead of the books that will be bound in it. It stays there until
- * `discardJacket`, or as long as one of them needs it.
- */
-export function* prepareJacket(renderer: WebGLRenderer, art: JacketArt): Preparation {
-  for (const image of panelsOf(art)) {
-    const texture = pageTexture(image);
-    printed.set(image, texture);
-    yield* uploadInStrips(renderer, texture);
-    yield;
-  }
-}
-
-export function discardJacket(art: JacketArt): void {
-  for (const image of panelsOf(art)) {
-    printed.get(image)?.dispose();
-    printed.delete(image);
-  }
-}
-
-function textureOf(image: CoverArt['front']): Texture {
-  const ready = printed.get(image);
-  return ready ? shareTexture(ready) : pageTexture(image);
-}
 
 /** The jacket stands off the boards by this much, cm. */
 const JACKET_OFFSET = 0.02;

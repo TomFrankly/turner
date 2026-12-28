@@ -1,4 +1,5 @@
 import type { BookDimensions } from '@turner/core';
+import { notebookDimensions } from '@turner/cover';
 import {
   ACESFilmicToneMapping,
   Color,
@@ -15,14 +16,15 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { BookInteraction, BookObject, PaperSheet } from '../src/index.ts';
-import { placeholderCover, placeholderPages } from './placeholders.ts';
+import { placeholderCover, placeholderNotebook, placeholderPages } from './placeholders.ts';
 
 // Arrow keys turn pages, Home and End riffle, Escape closes. `?manual` leaves time to the caller,
 // who steps it with `demo.advance(seconds)`. `?leaves` sets the thickness of the book, `?page` where
-// it opens.
+// it opens. `?notebook` shows a notebook on a coil instead; its value picks one of several covers.
 const query = new URLSearchParams(location.search);
-const leafCount = Number(query.get('leaves') ?? 188);
-const dimensions: BookDimensions = {
+const notebook = query.get('notebook');
+const leafCount = Number(query.get('leaves') ?? (notebook === null ? 188 : 40));
+const bound: BookDimensions = {
   pageWidth: 14,
   pageHeight: 21,
   leafCount,
@@ -30,6 +32,7 @@ const dimensions: BookDimensions = {
   boardThickness: 0.28,
   boardSquare: 0.3,
 };
+const dimensions = notebook === null ? bound : notebookDimensions(leafCount);
 
 const canvas = document.querySelector('canvas')!;
 const renderer = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -69,8 +72,11 @@ camera.position.set(0, 46, 27);
 PaperSheet.warmUp();
 const book = new BookObject({
   dimensions,
-  rasterizer: placeholderPages(leafCount * 2, 1.5),
-  cover: placeholderCover(),
+  rasterizer: placeholderPages(leafCount * 2, dimensions.pageHeight / dimensions.pageWidth),
+  cover:
+    notebook === null
+      ? placeholderCover()
+      : await placeholderNotebook(dimensions, Number(notebook) || 0),
   initialPage: Number(query.get('page') ?? 0),
   textures: { fineWidth: Number(query.get('fine') ?? 1536) },
 });

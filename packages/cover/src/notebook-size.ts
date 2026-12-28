@@ -88,39 +88,97 @@ export function holeAt(coil: Coil, index: number): number {
   return (index - (coil.holes - 1) / 2) * coil.pitch;
 }
 
+// Leaves and covers are parallel planes, each at a fixed offset from the axis of the coil.
+
+/** Between covers and leaves, cm. */
+const GAP = 0.01;
+/** Between the coil, or the edge of a cover, and the desk, cm. */
+const CLEARANCE = 0.01;
+/** Kept between the wire and the rim of a hole, cm. */
+const PLAY = 0.01;
+
+/** Offset of the outer faces of the covers from the axis. */
+export const coverOffset = (d: BookDimensions): number => notebookThickness(d) / 2 + GAP;
+
 /**
- * A closed notebook lying on its back, in book-local axes: origin at the middle of its underside, +x to the
- * fore-edge. Enough to draw a stand-in for one.
+ * Offset of a leaf from the axis, `depth` cm of leaves away from a cover, on the side facing away from that
+ * cover where it is positive.
+ */
+export const leafOffset = (d: BookDimensions, depth: number): number =>
+  d.boardThickness + GAP + depth - coverOffset(d);
+
+/** How far the wire can be from the middle of a hole in a plane at this offset, which it crosses at a slant. */
+export function holeSlack(d: BookDimensions, offset: number): number {
+  const { radius, wire, hole } = coilOf(d);
+  const crossing = Math.sqrt(radius * radius - offset * offset);
+  return Math.max(0, hole.width / 2 - (wire * radius) / crossing - PLAY);
+}
+
+/**
+ * Distance of the bound edge from the axis, along a plane at this offset. The wire is round, so that the
+ * planes in the middle would stand out from the others; the play in the holes is used to keep edges flush.
+ */
+export function boundEdge(d: BookDimensions, offset: number): number {
+  const { radius, inset } = coilOf(d);
+  const outermost = coverOffset(d);
+  const least = Math.sqrt(radius * radius - outermost * outermost);
+  const flush = (least + holeSlack(d, outermost) + radius - holeSlack(d, 0)) / 2;
+  const at = Math.sqrt(radius * radius - offset * offset);
+  const slack = holeSlack(d, offset);
+  return Math.min(at + slack, Math.max(at - slack, flush)) - inset;
+}
+
+/** Slope of a cover that lies on the desk, whose bound edge the coil holds up, rad. */
+function slopeOf(d: BookDimensions): number {
+  const { radius, wire } = coilOf(d);
+  const offset = coverOffset(d);
+  const reach = boundEdge(d, offset) + d.pageWidth + d.boardSquare;
+  return Math.asin((radius + wire) / Math.hypot(reach, offset)) - Math.atan(offset / reach);
+}
+
+/**
+ * A closed notebook lying on a desk, front up, in book-local axes: +x to the fore-edge, +y up, +z to the foot. The
+ * origin is on the desk under the middle of its width, as that of a `BookObject` is: a stand-in placed at the
+ * same position and turned alike coincides with it. Covers and leaves form one box, whose bound edge the
+ * coil holds up, so that it slopes to the desk at the fore-edge.
  */
 export interface NotebookBox {
-  /** All of it, coil included. The coil is thicker than a thin notebook, whose leaves it lifts. */
+  /** All of it, coil included. The coil is thicker than a thin notebook. */
   width: number;
   height: number;
   thickness: number;
-  /** Covers and leaves. */
-  cover: { width: number; height: number; thickness: number };
   /** Axis of the coil. */
   axis: { x: number; y: number };
-  /** Bound edge of the covers. */
+  /** Covers and leaves, centred on the height of the axis, before they are turned about it by `-slope`. */
+  cover: { width: number; height: number; thickness: number };
+  /** Bound edge of the covers, before that turn. */
   boundX: number;
+  /** About z, rad. */
+  slope: number;
 }
 
+const boxes = new WeakMap<BookDimensions, NotebookBox>();
+
 export function notebookBox(d: BookDimensions): NotebookBox {
-  const { radius, wire, inset } = coilOf(d);
-  const cover = {
-    width: d.pageWidth + d.boardSquare,
-    height: d.pageHeight + 2 * d.boardSquare,
-    thickness: notebookThickness(d),
-  };
+  const known = boxes.get(d);
+  if (known) return known;
+  const { radius, wire } = coilOf(d);
+  const boundX = boundEdge(d, coverOffset(d));
+  const reach = boundX + d.pageWidth + d.boardSquare;
   const outer = radius + wire;
-  const width = outer + radius - inset + cover.width;
-  const axisX = outer - width / 2;
-  return {
-    width,
-    height: cover.height,
-    thickness: Math.max(2 * outer, cover.thickness),
-    cover,
-    axis: { x: axisX, y: outer },
-    boundX: axisX + radius - inset,
+  const box: NotebookBox = {
+    width: outer + reach,
+    height: d.pageHeight + 2 * d.boardSquare,
+    thickness: 2 * outer + CLEARANCE,
+    axis: { x: (outer - reach) / 2, y: outer + CLEARANCE },
+    boundX: boundX + (outer - reach) / 2,
+    cover: {
+      width: d.pageWidth + d.boardSquare,
+      height: d.pageHeight + 2 * d.boardSquare,
+      thickness: 2 * coverOffset(d),
+    },
+    slope: slopeOf(d),
   };
+  boxes.set(d, box);
+  return box;
 }

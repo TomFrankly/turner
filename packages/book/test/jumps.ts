@@ -104,8 +104,14 @@ export function play(
   act: (book: BookObject, time: number, frame: number) => void,
   acting = 0,
   display = 60,
+  notebook?: number,
 ): Play {
-  const { book } = new Rig({ display, mouse: 125, leavesTurned: spread });
+  const { book } = new Rig({
+    display,
+    mouse: 125,
+    leavesTurned: spread,
+    ...(notebook && { notebook }),
+  });
   const result: Play = { records: [], events: [], contacts: [], book };
   let time = 0;
   book.addEventListener('jump', ({ jump }) => result.events.push({ time, jump: { ...jump } }));

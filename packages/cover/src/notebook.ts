@@ -59,10 +59,7 @@ export function designNotebook(book: ShelfBook): NotebookDesign {
   return {
     plastic,
     inside: toHex(lchToRgb({ ...own, l: own.l * 0.92, c: own.c * 0.8 })),
-    coil:
-      own.l < 0.36
-        ? '#d9dade'
-        : toHex(lchToRgb({ l: own.l * 0.62, c: Math.min(own.c, 0.1), h: own.h })),
+    coil: own.l < 0.36 ? '#d9dade' : toHex(lchToRgb({ l: own.l * 0.8, c: own.c, h: own.h })),
     label: pick(['ruled', 'card', 'strip'] as const, chance(`label ${book.id}`)),
     words: wordsOf(book),
     ...(icon && { icon }),
@@ -132,7 +129,7 @@ export function paintPlastic(
   const random = randomFrom(design.seed);
   for (let i = 0; i < 90; i++) {
     ctx.fillStyle = random() < 0.5 ? '#ffffff' : '#000000';
-    ctx.globalAlpha = 0.008 + 0.014 * random();
+    ctx.globalAlpha = 0.004 + 0.007 * random();
     ctx.fillRect(random() * width, 0, 1 + random() * 14, height);
   }
   ctx.globalAlpha = 1;
@@ -267,7 +264,9 @@ function paintCard(
   };
   paste(ctx, card, 18);
   const head = 330;
-  const colour = printing(design);
+  // Darker than the plastic around it.
+  const own = rgbToLch(parseHex(design.plastic));
+  const colour = toHex(lchToRgb({ ...own, l: own.l < 0.42 ? own.l + 0.14 : own.l * 0.68 }));
   ctx.fillStyle = colour;
   ctx.beginPath();
   ctx.roundRect(card.x, card.y, card.width, head, [18, 18, 0, 0]);

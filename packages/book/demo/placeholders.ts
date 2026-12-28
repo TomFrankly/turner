@@ -1,4 +1,6 @@
-import type { CoverArt, PageRasterizer } from '@turner/core';
+import type { BookDimensions, CoverArt, PageRasterizer, ShelfBook } from '@turner/core';
+import { designNotebook, loadFonts, NOTEBOOK_FONTS, paintNotebook } from '@turner/cover';
+import type { NotebookArt } from '../src/index.ts';
 
 const LOREM =
   `Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt
@@ -104,4 +106,29 @@ export function placeholderCover(): CoverArt {
     clothColor: '#4a2420',
     endpaperColor: '#c9b48c',
   };
+}
+
+const NOTES: readonly (Partial<ShelfBook> & { title: string })[] = [
+  { title: 'Meeting notes: Harbour festival', date: '2024-05-14', icon: { emoji: '⛵' } },
+  { title: 'What the bees were doing in April', date: '2024-04-28', icon: { emoji: '🐝' } },
+  { title: 'Sourdough', category: 'Recipes', date: '2023-11-02', icon: { emoji: '🍞' } },
+  { title: 'Reading list for the long winter', date: '2023-12-01' },
+];
+
+/** The cover of a notebook with an invented note in it. */
+export async function placeholderNotebook(
+  dimensions: BookDimensions,
+  index: number,
+): Promise<NotebookArt> {
+  await loadFonts(NOTEBOOK_FONTS);
+  const note = { id: `note ${index}`, author: '', ...NOTES[index % NOTES.length]! };
+  const design = designNotebook(note);
+  const width = 1024;
+  const height = Math.round(
+    (width * (dimensions.pageHeight + 2 * dimensions.boardSquare)) /
+      (dimensions.pageWidth + dimensions.boardSquare),
+  );
+  const { element, context } = canvas(width, height);
+  paintNotebook(context, { x: 0, y: 0, width, height }, design, dimensions);
+  return { front: element, plastic: design.plastic, inside: design.inside, coil: design.coil };
 }

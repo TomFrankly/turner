@@ -1,3 +1,4 @@
+import { notebookDimensions } from '@turner/cover/notebook-size';
 import { PerspectiveCamera, Vector3, type Camera } from 'three';
 import { BookInteraction } from '../src/book-interaction.ts';
 import { BookObject } from '../src/book-object.ts';
@@ -54,6 +55,8 @@ export interface Conditions {
   /** Amplitude of the hand's tremor, pixels. */
   tremor?: number;
   leavesTurned?: number;
+  /** A notebook of this many leaves instead of a bound book. */
+  notebook?: number;
   /** The machine has other things to do: frames of uneven length and now and then one of 30 to 60 ms. */
   busy?: boolean;
 }
@@ -85,26 +88,31 @@ export class Rig {
     camera.lookAt(0, 1, 0);
     camera.updateMatrixWorld();
     this.camera = camera;
+    const { notebook } = conditions;
     this.book = new BookObject({
-      dimensions: {
-        pageWidth: 14,
-        pageHeight: 21,
-        leafCount: 188,
-        leafThickness: 0.0148,
-        boardThickness: 0.28,
-        boardSquare: 0.3,
-      },
+      dimensions: notebook
+        ? notebookDimensions(notebook)
+        : {
+            pageWidth: 14,
+            pageHeight: 21,
+            leafCount: 188,
+            leafThickness: 0.0148,
+            boardThickness: 0.28,
+            boardSquare: 0.3,
+          },
       rasterizer: {
         pageCount: 0,
         rasterize: () => new Promise(() => {}),
       } as never,
-      cover: {
-        front: { width: 10, height: 10 },
-        back: { width: 10, height: 10 },
-        spine: { width: 10, height: 10 },
-        clothColor: '#234',
-        endpaperColor: '#eee',
-      } as never,
+      cover: (notebook
+        ? { front: { width: 10, height: 10 }, plastic: '#246', inside: '#357', coil: '#135' }
+        : {
+            front: { width: 10, height: 10 },
+            back: { width: 10, height: 10 },
+            spine: { width: 10, height: 10 },
+            clothColor: '#234',
+            endpaperColor: '#eee',
+          }) as never,
       initialPage: (conditions.leavesTurned ?? 94) * 2,
     });
     Object.assign(this.element, {

@@ -1,4 +1,6 @@
 import type { BookDimensions } from '@turner/core';
+import { isNotebook } from '@turner/cover/notebook-size';
+import { solveCoilPose } from './coil.ts';
 
 /**
  * Posture of the binding in cross-section (x right, y up; every z is alike).
@@ -97,6 +99,7 @@ export function solvePose(
   out: BookPose = {} as BookPose,
   cradle = 0,
 ): BookPose {
+  if (isNotebook(d)) return solveCoilPose(d, leavesTurned, frontOpen, backOpen, out, cradle);
   const half = Math.PI / 2;
   const T = blockThickness(d);
   const span = T + 2 * BOARD_GAP;

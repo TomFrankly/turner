@@ -54,10 +54,9 @@ const HANDOVER = 0.25;
 /** Rate at which a slope that the page had when it was taken is straightened out, 1/s. */
 const STRAIGHTENING = 12;
 /**
- * Next to the spine a bound leaf is limp from use: bending stiffness starts at this fraction and
- * reaches that of flat paper at GUTTER_REACH cm.
+ * Next to the spine a bound leaf is limp from use: bending stiffness starts at the share `nearBinding` of its
+ * material and reaches that of flat paper at this distance, cm.
  */
-const GUTTER_LIMPNESS = 0.12;
 const GUTTER_REACH = 2.5;
 /** Tolerance around the edges of the page stacks, cm; see `ground`. */
 const INSET = 0.02;
@@ -368,7 +367,7 @@ export class SheetSolver {
     const stiffAcross = new Float64Array(columns - 2);
     for (let c = 1; c < columns - 1; c++) {
       const t = Math.min((c * dx) / GUTTER_REACH, 1);
-      const limp = GUTTER_LIMPNESS + (1 - GUTTER_LIMPNESS) * t * t * (3 - 2 * t);
+      const limp = material.nearBinding + (1 - material.nearBinding) * t * t * (3 - 2 * t);
       stiffAcross[c - 1] = (factor * limp * material.bendAcross * dz) / dx ** 3;
     }
     const stiffAlong = new Float64Array(rows - 2).fill(

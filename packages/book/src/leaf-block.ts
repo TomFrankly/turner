@@ -1,4 +1,5 @@
 import type { BookDimensions } from '@turner/core';
+import { isNotebook } from '@turner/cover/notebook-size';
 import { PaperSheet } from '@turner/paper';
 import {
   type BufferAttribute,
@@ -14,8 +15,8 @@ import {
 import { GRIDS } from './flying-leaf.ts';
 import { Glide } from './glide.ts';
 import { blockTime, leavesIn, type Flight, type Side } from './leaf-ledger.ts';
-import { EDGE_LEAVES, PaperMaterial } from './materials.ts';
-import { dynamicGeometry, gutterShade } from './page-block.ts';
+import { EDGE_LEAVES, PaperMaterial, punchedFor } from './materials.ts';
+import { dynamicGeometry, gutterDepth, gutterShade } from './page-block.ts';
 import type { BookPose } from './pose.ts';
 import { layLeaf, LEAF_POINTS, type LeafCurves } from './stack-profile.ts';
 
@@ -71,10 +72,16 @@ export class LeafBlock extends Group {
     this.dimensions = dimensions;
     const points = () => new Float32Array(ROWS * LAYERS * LEAF_POINTS);
     this.curves = { x: points(), y: points(), nx: points(), ny: points(), u: points() };
-    const paper = () => new PaperMaterial({ map: blank, normalMap: fibres, ground });
-    this.recto = new Mesh(createPage(true), paper());
-    this.verso = new Mesh(createPage(false), paper());
-    this.edges = new Mesh(createEdges(), edgeMaterial);
+    const paper = (mirrored: boolean) =>
+      new PaperMaterial({
+        map: blank,
+        normalMap: fibres,
+        ground,
+        punched: punchedFor(dimensions, mirrored),
+      });
+    this.recto = new Mesh(createPage(true), paper(false));
+    this.verso = new Mesh(createPage(false), paper(true));
+    this.edges = new Mesh(createEdges(isNotebook(dimensions)), edgeMaterial);
     for (const mesh of [this.recto, this.verso, this.edges]) {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.customDepthMaterial = shadow;
@@ -296,7 +303,7 @@ export class LeafBlock extends Group {
       for (let i = 0; i < LEAF_POINTS; i++, v++) {
         const p = base + i;
         const u = curves.u[p]!;
-        const shade = gutterShade(u * dimensions.pageWidth, 1);
+        const shade = gutterShade(u * dimensions.pageWidth, gutterDepth(dimensions));
         position!.setXY(v, curves.x[p]!, curves.y[p]!);
         normal!.setXYZ(v, curves.nx[p]! * sign, curves.ny[p]! * sign, 0);
         uv!.setX(v, layer === 0 ? u : 1 - u);
@@ -326,17 +333,22 @@ export class LeafBlock extends Group {
         }
       }
     }
-    const end = (row: number, layer: number) =>
-      (row * LAYERS + Math.max(0, Math.min(LAYERS - 1, layer)) + 1) * LEAF_POINTS - 1;
-    for (let r = 0; r < ROWS; r++) {
-      for (let layer = 0; layer < LAYERS; layer++, o++) {
-        const p = end(r, layer);
-        const dx = curves.x[end(r, layer - 1)]! - curves.x[end(r, layer + 1)]!;
-        const dy = curves.y[end(r, layer - 1)]! - curves.y[end(r, layer + 1)]!;
-        const scale = 1 / (Math.hypot(dx, dy) || 1);
-        position!.setXYZ(o, curves.x[p]!, curves.y[p]!, this.rowZ(r));
-        normal!.setXYZ(o, dy * scale, -dx * scale, 0);
-        uv!.setXY(o, (2 * r) / (ROWS - 1), (first + step * layer) / EDGE_LEAVES);
+    const strips = isNotebook(this.dimensions) ? 2 : 1;
+    for (let strip = 0; strip < strips; strip++) {
+      const end = (row: number, layer: number) =>
+        (row * LAYERS + Math.max(0, Math.min(LAYERS - 1, layer)) + 1 - strip) * LEAF_POINTS -
+        1 +
+        strip;
+      for (let r = 0; r < ROWS; r++) {
+        for (let layer = 0; layer < LAYERS; layer++, o++) {
+          const p = end(r, layer);
+          const dx = curves.x[end(r, layer - 1)]! - curves.x[end(r, layer + 1)]!;
+          const dy = curves.y[end(r, layer - 1)]! - curves.y[end(r, layer + 1)]!;
+          const scale = (strip === 0 ? 1 : -1) / (Math.hypot(dx, dy) || 1);
+          position!.setXYZ(o, curves.x[p]!, curves.y[p]!, this.rowZ(r));
+          normal!.setXYZ(o, dy * scale, -dx * scale, 0);
+          uv!.setXY(o, (2 * r) / (ROWS - 1), (first + step * layer) / EDGE_LEAVES);
+        }
       }
     }
     for (const attribute of [position, normal, uv]) attribute!.needsUpdate = true;
@@ -364,8 +376,8 @@ function createPage(recto: boolean): BufferGeometry {
   return dynamicGeometry(new Float32Array(count * 3), uv, index, true);
 }
 
-/** The cut edges: head, foot, and fore-edge. */
-function createEdges(): BufferGeometry {
+/** The cut edges: head, foot, and fore-edge, and the bound edge if it is in sight. */
+function createEdges(bound: boolean): BufferGeometry {
   const index: number[] = [];
   const face = LAYERS * LEAF_POINTS;
   for (let end = 0; end < 2; end++) {
@@ -377,12 +389,16 @@ function createEdges(): BufferGeometry {
       }
     }
   }
-  for (let r = 0; r + 1 < ROWS; r++) {
-    for (let layer = 0; layer + 1 < LAYERS; layer++) {
-      const a = face * 2 + r * LAYERS + layer;
-      quad(index, a, a + LAYERS, a + 1, a + LAYERS + 1);
+  const strips = bound ? 2 : 1;
+  for (let strip = 0; strip < strips; strip++) {
+    for (let r = 0; r + 1 < ROWS; r++) {
+      for (let layer = 0; layer + 1 < LAYERS; layer++) {
+        const a = face * 2 + (strip * ROWS + r) * LAYERS + layer;
+        if (strip === 0) quad(index, a, a + LAYERS, a + 1, a + LAYERS + 1);
+        else quad(index, a, a + 1, a + LAYERS, a + LAYERS + 1);
+      }
     }
   }
-  const count = face * 2 + ROWS * LAYERS;
+  const count = face * 2 + strips * ROWS * LAYERS;
   return dynamicGeometry(new Float32Array(count * 3), new Float32Array(count * 2), index, false);
 }

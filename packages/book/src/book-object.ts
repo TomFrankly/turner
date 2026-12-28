@@ -1,4 +1,5 @@
 import type { BookDimensions, PageRasterizer } from '@turner/core';
+import { isNotebook } from '@turner/cover/notebook-size';
 import { SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
 import {
   Box3,
@@ -15,7 +16,10 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three';
-import { Binding, type JacketArt } from './binding.ts';
+import type { JacketArt } from './artwork.ts';
+import { bindBook, type BookBinding } from './bind.ts';
+import { edgeInFlight } from './coil.ts';
+import type { NotebookArt } from './coil-binding.ts';
 import {
   BLOCK_LEAD,
   BookModel,
@@ -40,6 +44,7 @@ import {
   solidShadow,
   leafEdgeTextures,
   PaperMaterial,
+  punchedFor,
   shadowMaterial,
 } from './materials.ts';
 import { PageBlock } from './page-block.ts';
@@ -115,11 +120,12 @@ export interface BookEventMap extends Object3DEventMap {
 }
 
 export interface BookObjectOptions {
+  /** Those of `notebookDimensions` from `@turner/cover` make a notebook on a plastic coil. */
   dimensions: BookDimensions;
   rasterizer: PageRasterizer;
-  cover: JacketArt;
-  /** Made ahead with the same dimensions and cover. It becomes the book's, which disposes of it. */
-  binding?: Binding | undefined;
+  cover: JacketArt | NotebookArt;
+  /** Made ahead by `bindBook` with the same dimensions and cover. It becomes the book's, which disposes of it. */
+  binding?: BookBinding | undefined;
   /** Page at which the closed book will open. Default 0. */
   initialPage?: number;
   /** Lies open at that page from the start. */
@@ -155,7 +161,7 @@ const RIFFLE_FLIGHT = 0.48;
 const LAST_FLIGHT = 0.6;
 
 /**
- * A case-bound book that can be opened, shut and paged through. Units are centimetres; the desk is
+ * A case-bound book, or a notebook on a coil, that can be opened, shut and paged through. Units are centimetres; the desk is
  * the plane y = 0 of this object, and the closed book or open spread is centred over its origin.
  */
 export class BookObject extends Group<BookEventMap> {
@@ -173,7 +179,7 @@ export class BookObject extends Group<BookEventMap> {
   /** @internal */
   readonly rightBlock: PageBlock;
   /** @internal */
-  readonly binding: Binding;
+  readonly binding: BookBinding;
   /** @internal */
   readonly pose: BookPose;
 
@@ -182,6 +188,8 @@ export class BookObject extends Group<BookEventMap> {
   private readonly paperColor = new Color();
   private readonly fibres: Texture;
   private readonly edgeMaterial: MeshStandardMaterial;
+  /** Within the holes of a notebook, where little light gets. */
+  private readonly holeMaterial = new MeshStandardMaterial({ roughness: 1 });
   private readonly solidShadow: MeshDepthMaterial;
   private readonly leafShadow: MeshDepthMaterial;
   private readonly leftPage: PaperMaterial;
@@ -286,21 +294,31 @@ export class BookObject extends Group<BookEventMap> {
       map: this.blank,
       normalMap: this.fibres,
       ground: this.paperColor,
+      punched: punchedFor(d, true),
     });
     this.rightPage = new PaperMaterial({
       map: this.blank,
       normalMap: this.fibres,
       ground: this.paperColor,
+      punched: punchedFor(d),
     });
-    this.leftBlock = new PageBlock(d, 'left', this.leftPage, this.edgeMaterial, this.solidShadow);
+    this.leftBlock = new PageBlock(
+      d,
+      'left',
+      this.leftPage,
+      this.edgeMaterial,
+      this.solidShadow,
+      this.holeMaterial,
+    );
     this.rightBlock = new PageBlock(
       d,
       'right',
       this.rightPage,
       this.edgeMaterial,
       this.solidShadow,
+      this.holeMaterial,
     );
-    this.binding = options.binding ?? new Binding(d, options.cover);
+    this.binding = options.binding ?? bindBook(d, options.cover);
     this.local.add(this.binding, this.leftBlock, this.rightBlock);
     this.add(this.local);
     // The renderer is needed to upload textures ahead of time, and only drawing reveals it.
@@ -485,6 +503,7 @@ export class BookObject extends Group<BookEventMap> {
       this.leftPage,
       this.rightPage,
       this.edgeMaterial,
+      this.holeMaterial,
       this.solidShadow,
       this.leafShadow,
     ]) {
@@ -634,8 +653,26 @@ export class BookObject extends Group<BookEventMap> {
     return ground.profile;
   }
 
-  /** Where a leaf in the air is bound. */
-  private spineOf(flight: Flight): { x: number; y: number } {
+  /** Where a leaf on a coil has its edge when it leaves the coil in the direction `angle`. */
+  private edgeOf(flight: Flight, angle: number, out: { x: number; y: number }): void {
+    const right = this.dimensions.leafCount - this.weight - this.leavesInBlocks;
+    edgeInFlight(
+      this.dimensions,
+      this.pose,
+      angle,
+      Math.max(0, right) + this.leavesBetween(flight, 'right'),
+      this.weight + this.leavesBetween(flight, 'left'),
+      out,
+    );
+  }
+
+  /** Where a leaf in the air is bound, and from which stack it comes. */
+  private spineOf(flight: Flight, from: Side): { x: number; y: number } {
+    if (isNotebook(this.dimensions)) {
+      const { leftBoardAngle, rightBoardAngle } = this.pose;
+      this.edgeOf(flight, from === 'left' ? leftBoardAngle : rightBoardAngle, spine);
+      return spine;
+    }
     if (this.leavesInBlocks === 0) return { x: this.pose.gutterX, y: this.pose.gutterY };
     const { leafCount } = this.dimensions;
     const right = leafCount - this.weight - this.leavesInBlocks;
@@ -753,12 +790,17 @@ export class BookObject extends Group<BookEventMap> {
         this.fibres,
         this.leafShadow,
         detail,
+        isNotebook(this.dimensions)
+          ? (angle, out) => {
+              if (created?.flight) this.edgeOf(created.flight, angle, out);
+            }
+          : undefined,
       );
       leaf = created;
       this.leaves.push(leaf);
       this.local.add(leaf.mesh);
     }
-    const { x, y } = this.spineOf(flight);
+    const { x, y } = this.spineOf(flight, from);
     leaf.start(flight, from, this.groundOf(flight, from), x, y);
     this.group.insert(leaf.sheet, this.placeInGroup(flight));
     this.bindTextures();
@@ -798,8 +840,9 @@ export class BookObject extends Group<BookEventMap> {
   private stepLeaves(dt: number): boolean {
     if (!this.leaves.some((leaf) => leaf.inUse)) return false;
     for (const leaf of this.leaves) {
-      if (!leaf.flight) continue;
-      const { x, y } = this.spineOf(leaf.flight);
+      // On a coil the leaf itself decides where its edge is.
+      if (!leaf.flight || isNotebook(this.dimensions)) continue;
+      const { x, y } = this.spineOf(leaf.flight, leaf.flight.side);
       leaf.sheet.setSpine(x, y);
     }
     this.leashLeaves();
@@ -925,6 +968,7 @@ export class BookObject extends Group<BookEventMap> {
     (this.blank.image.data as Uint8Array).set([hex >> 16, (hex >> 8) & 255, hex & 255, 255]);
     this.blank.needsUpdate = true;
     this.edgeMaterial.color.copy(color);
+    this.holeMaterial.color.copy(color).multiplyScalar(0.4);
     this.paperColor.copy(color);
   }
 

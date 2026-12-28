@@ -1,4 +1,6 @@
 import type { BookDimensions } from '@turner/core';
+import { coilOf, isNotebook } from '@turner/cover/notebook-size';
+import { layCoilLeaf } from './coil.ts';
 import { BOARD_GAP, blockThickness, boardReach, type BookPose } from './pose.ts';
 
 /** Points spent on the bend at the gutter, and on the rest of the leaf. */
@@ -47,6 +49,10 @@ export function layLeaf(
   out: LeafCurves,
   at: number,
 ): void {
+  if (isNotebook(d)) {
+    layCoilLeaf(d, pose, mirror, board, depth, curl, out, at, LEAF_POINTS);
+    return;
+  }
   const total = blockThickness(d);
   const width = d.pageWidth;
   const tilt = pose.tilt * mirror;
@@ -215,7 +221,8 @@ export class StackProfile {
   }
 
   private get extent(): number {
-    return boardReach(this.dimensions) + blockThickness(this.dimensions);
+    const d = this.dimensions;
+    return boardReach(d) + (isNotebook(d) ? coilOf(d).radius : blockThickness(d));
   }
 
   private sampleHeights(): void {

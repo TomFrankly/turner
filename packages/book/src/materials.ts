@@ -1,3 +1,5 @@
+import type { BookDimensions } from '@turner/core';
+import { coilOf, isNotebook, type Coil } from '@turner/cover/notebook-size';
 import {
   Color,
   DataTexture,
@@ -229,6 +231,37 @@ vec3 ink( sampler2D page, vec2 at ) {
   return ground * pow( cover, vec3( 1.45 ) );
 }`;
 
+/** The holes punched for a coil, in a page of `width` by `height` cm. */
+export interface Punched {
+  coil: Coil;
+  width: number;
+  height: number;
+  /** The spine is at the right-hand edge of the texture. */
+  mirrored?: boolean;
+}
+
+/** The holes in the pages of a notebook; other books have none. */
+export const punchedFor = (d: BookDimensions, mirrored = false): Punched | undefined =>
+  isNotebook(d)
+    ? { coil: coilOf(d), width: d.pageWidth, height: d.pageHeight, mirrored }
+    : undefined;
+
+/** Leaves the holes out. Their rims are a little darker, which also softens the jagged outline. */
+function punch({ coil, width, height, mirrored }: Punched): string {
+  const n = (value: number) => value.toFixed(5);
+  const { hole, pitch, holes, inset } = coil;
+  return /* glsl */ `
+  float inward = ( ${mirrored ? '1.0 - vMapUv.x' : 'vMapUv.x'} ) * ${n(width)};
+  if ( inward < ${n(inset + hole.width)} ) {
+    float along = ( vMapUv.y - 0.5 ) * ${n(height)};
+    float nearest = clamp( floor( along / ${n(pitch)} + ${n(holes / 2)} ), 0.0, ${n(holes - 1)} );
+    along -= ( nearest - ${n((holes - 1) / 2)} ) * ${n(pitch)};
+    float rim = length( vec2( ( inward - ${n(inset)} ) / ${n(hole.width / 2)}, along / ${n(hole.height / 2)} ) );
+    if ( rim < 1.0 ) discard;
+    diffuseColor.rgb *= mix( 0.62, 1.0, smoothstep( 1.0, 1.16, rim ) );
+  }`;
+}
+
 /**
  * Uncoated paper. With a `back` texture it is one leaf seen from either side: the front face shows
  * `map`, the back face `back` mirrored, light passes through, and with it the print on the far side.
@@ -238,7 +271,15 @@ export class PaperMaterial extends MeshStandardMaterial {
   /** Share of the light falling on the far side that comes through. 100 gsm stock passes about a fifth. */
   private readonly transmittance = { value: 0.22 };
 
-  constructor(options: { map: Texture; normalMap: Texture; ground: Color; back?: Texture }) {
+  private readonly punched: string;
+
+  constructor(options: {
+    map: Texture;
+    normalMap: Texture;
+    ground: Color;
+    back?: Texture;
+    punched?: Punched | undefined;
+  }) {
     super({
       map: options.map,
       normalMap: options.normalMap,
@@ -248,6 +289,7 @@ export class PaperMaterial extends MeshStandardMaterial {
       vertexColors: true,
       side: options.back ? DoubleSide : FrontSide,
     });
+    this.punched = options.punched ? punch(options.punched) : '';
     if (options.back) {
       this.back.value = options.back;
       this.defines = { ...this.defines, LEAF: '' };
@@ -256,7 +298,10 @@ export class PaperMaterial extends MeshStandardMaterial {
       shader.uniforms.ground = { value: options.ground };
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${INK}`)
-        .replace('#include <map_fragment>', 'diffuseColor.rgb *= ink( map, vMapUv );');
+        .replace(
+          '#include <map_fragment>',
+          `diffuseColor.rgb *= ink( map, vMapUv );\n${this.punched}`,
+        );
       if (!this.back.value) return;
       shader.uniforms.backMap = this.back;
       shader.uniforms.transmittance = this.transmittance;
@@ -297,7 +342,7 @@ export class PaperMaterial extends MeshStandardMaterial {
   }
 
   override customProgramCacheKey(): string {
-    return this.defines?.LEAF === undefined ? 'turner-paper' : 'turner-leaf';
+    return (this.defines?.LEAF === undefined ? 'turner-paper' : 'turner-leaf') + this.punched;
   }
 }
 

@@ -1,5 +1,10 @@
 import type { BookDimensions } from '@turner/core';
-import { PaperSheet, SheetSurface, type SupportSurface } from '@turner/paper';
+import {
+  PaperSheet,
+  type PaperSheetOptions,
+  SheetSurface,
+  type SupportSurface,
+} from '@turner/paper';
 import {
   BufferAttribute,
   BufferGeometry,
@@ -11,8 +16,8 @@ import {
   type Texture,
 } from 'three';
 import type { Flight, Side } from './leaf-ledger.ts';
-import { PaperMaterial } from './materials.ts';
-import { gutterShade } from './page-block.ts';
+import { PaperMaterial, punchedFor } from './materials.ts';
+import { gutterDepth, gutterShade } from './page-block.ts';
 import type { StackProfile } from './stack-profile.ts';
 
 /** Seconds in which a sheet taken off a stack passes from the stack's shape to the simulation's. */
@@ -39,6 +44,8 @@ const MOMENTUM_MEMORY = 0.35;
 /** Simulation grid, columns by rows. A sheet in a riffle is glimpsed, and costs a quarter as much. */
 export const GRIDS = { fine: [21, 29], coarse: [13, 17] } as const;
 const SUBDIVISIONS = { fine: 4, coarse: 5 } as const;
+/** A leaf on a coil turns freely in its holes and is as stiff there as anywhere. */
+const LOOSE = { gutter: 0, nearBinding: 1 };
 export type LeafDetail = keyof typeof GRIDS;
 
 /**
@@ -82,6 +89,7 @@ export class FlyingLeaf {
     fibres: Texture,
     shadow: MeshDepthMaterial,
     detail: LeafDetail,
+    pivot?: PaperSheetOptions['pivot'],
   ) {
     this.dimensions = dimensions;
     this.detail = detail;
@@ -91,13 +99,14 @@ export class FlyingLeaf {
       support,
       columns: GRIDS[detail][0],
       rows: GRIDS[detail][1],
+      ...(pivot && { pivot, material: LOOSE }),
     });
     this.surface = new SheetSurface(this.sheet.columns, this.sheet.rows, SUBDIVISIONS[detail]);
     const geometry = new BufferGeometry();
     const { positions, normals, uvs, indices, columns, rows } = this.surface;
     const colour = new Float32Array(positions.length);
     for (let i = 0; i < columns * rows; i++) {
-      const shade = gutterShade(uvs[i * 2]! * dimensions.pageWidth, 1);
+      const shade = gutterShade(uvs[i * 2]! * dimensions.pageWidth, gutterDepth(dimensions));
       colour.fill(shade, i * 3, i * 3 + 3);
     }
     geometry.setAttribute('position', new BufferAttribute(positions, 3).setUsage(DynamicDrawUsage));
@@ -107,7 +116,13 @@ export class FlyingLeaf {
     geometry.setIndex(new BufferAttribute(indices, 1));
     this.mesh = new Mesh(
       geometry,
-      new PaperMaterial({ map: blank, back: blank, normalMap: fibres, ground }),
+      new PaperMaterial({
+        map: blank,
+        back: blank,
+        normalMap: fibres,
+        ground,
+        punched: punchedFor(dimensions),
+      }),
     );
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.customDepthMaterial = shadow;
