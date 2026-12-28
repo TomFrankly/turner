@@ -1,7 +1,9 @@
-import type { BookSize, CoverArt, ShelfBook } from '@turner/core';
+import type { BookSize, ShelfBook } from '@turner/core';
+import type { NotebookDimensions } from '@turner/cover';
 import type { Filing } from '@turner/library';
 import type { Quality } from '@turner/scene';
 import type { ArtworkSource, Mood, RenewPicture } from '@turner/shelf';
+import type { NotebookArt } from './notes.ts';
 import type { PerspectiveCamera, Quaternion, Vector3, WebGLRenderer } from 'three';
 
 export interface CabinetSceneOptions {
@@ -10,16 +12,14 @@ export interface CabinetSceneOptions {
   books: readonly ShelfBook[];
   /** Finished fronts, for notes that have them. */
   artwork?: ArtworkSource;
-  /** Asked when a note's `coverUrl` cannot be fetched, as when the address has expired. */
-  renewCover?: RenewPicture;
-  /** The same for the icon of a note, or of a drawer if given the drawer's id. */
+  /** Asked when the picture of an icon cannot be fetched, with the id of the note or of the drawer. */
   renewIcon?: RenewPicture;
   /** `room` is a panelled library; `plain` a bare wall, with little to download. */
   setting?: 'room' | 'plain';
   mood?: Mood;
   quality?: Quality;
-  /** Width of the picture over its height, which decides between low cabinets side by side and tall ones. Default 1.6. */
-  aspect?: number;
+  /** Size of the picture in CSS pixels, which decides how high the cabinets are. A `CabinetBrowser` sees to it. */
+  viewport?: { width: number; height: number };
 }
 
 /** What a frame is drawn with. */
@@ -65,12 +65,14 @@ export interface TakenNotebook {
   position: Vector3;
   quaternion: Quaternion;
   binding: 'coil';
+  /** Of the stand-in. A `BookObject` with these measurements covers it exactly. */
+  dimensions: NotebookDimensions;
   /** CSS colour of the covers. */
   color: string;
   /** Resolves once the notebook has arrived where it is to be held. */
   settled: Promise<void>;
-  /** The same design at reading resolution, for `BookObjectOptions.cover`. */
-  artwork(): Promise<CoverArt>;
+  /** The same design at reading resolution, for the covers of a `BookObject`. */
+  artwork(): Promise<NotebookArt>;
   /** Stops drawing the notebook, once something else stands in its place. */
   release(): void;
 }

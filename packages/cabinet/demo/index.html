@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Turner cabinet</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #14110e;
+        overflow: hidden;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        outline: none;
+      }
+      form {
+        position: fixed;
+        inset: auto 0 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+        pointer-events: none;
+      }
+      select,
+      #caption {
+        font:
+          14px Georgia,
+          serif;
+        color: #f4ecd8;
+        background: #1a1511cc;
+        border: 1px solid #f4ecd840;
+        border-radius: 4px;
+        padding: 6px 10px;
+        pointer-events: auto;
+      }
+      #caption {
+        position: fixed;
+        left: 0;
+        top: 0;
+        border: 0;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="Filing cabinet"></canvas>
+    <div id="caption" role="status"></div>
+    <form>
+      <select name="tags" aria-label="Tags">
+        <option value="1">1 tag</option>
+        <option value="4">4 tags</option>
+        <option value="8">8 tags</option>
+        <option value="12">12 tags</option>
+        <option value="40">40 tags</option>
+      </select>
+      <select name="notes" aria-label="Notes">
+        <option value="0">No notes</option>
+        <option value="30">30 notes</option>
+        <option value="240">240 notes</option>
+        <option value="2000">2,000 notes</option>
+      </select>
+      <select name="mood" aria-label="Light">
+        <option value="afternoon">Afternoon</option>
+        <option value="evening">Evening</option>
+      </select>
+      <select name="setting" aria-label="Setting">
+        <option value="room">Room</option>
+        <option value="plain">Plain</option>
+      </select>
+    </form>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

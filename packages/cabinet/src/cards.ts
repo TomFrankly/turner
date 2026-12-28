@@ -1,0 +1,157 @@
+import type { CoverImage } from '@turner/cover';
+import type { DrawerPlan } from '@turner/library';
+import { type Context2D, type Rect, Sheet } from '@turner/shelf/parts';
+import {
+  InstancedBufferAttribute,
+  InstancedMesh,
+  MeshStandardMaterial,
+  PlaneGeometry,
+} from 'three';
+import { FOLDER } from './layout.ts';
+
+/** Typefaces of cards and tabs, for `loadFonts`. */
+export const CARD_FONTS = ['Jacket Text', 'Jacket Sans'] as const;
+
+/** Paper with something painted on each instance. */
+export function paperMaterial(): MeshStandardMaterial {
+  const material = new MeshStandardMaterial({ roughness: 0.88 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 cell;')
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        #ifdef USE_MAP
+          vMapUv = cell.xy + vec2(uv.x, 1.0 - uv.y) * cell.zw;
+        #endif`,
+      );
+  };
+  material.customProgramCacheKey = () => 'turner-cabinet-paper';
+  return material;
+}
+
+/** As many pieces of paper as the sheet has cells, `cells` telling which is whose. */
+export function papers(
+  size: { width: number; height: number },
+  sheet: Sheet,
+  material: MeshStandardMaterial,
+  count: number,
+  first = 0,
+): InstancedMesh {
+  const geometry = new PlaneGeometry(size.width, size.height);
+  const cells = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) sheet.rect(first + i, cells, i * 4);
+  geometry.setAttribute('cell', new InstancedBufferAttribute(cells, 4));
+  const mesh = new InstancedMesh(geometry, material, count);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+const serif = (size: number) => `${size}px "Jacket Text", Georgia, serif`;
+const sans = (size: number) => `600 ${size}px "Jacket Sans", "Helvetica Neue", Arial, sans-serif`;
+const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+
+/** Breaks a text into lines of about the same length, whichever number lets it be set largest. */
+export function setTitle(
+  text: string,
+  box: { width: number; height: number },
+  measure: (text: string) => number,
+): { lines: string[]; size: number } {
+  const words = text.trim().split(/\s+/);
+  const LEADING = 1.06;
+  const sizeOf = (lines: string[]) =>
+    Math.min(
+      (box.height / lines.length / LEADING) * (lines.length === 1 ? 0.8 : 1),
+      ...lines.map((line) => box.width / Math.max(1e-6, measure(line))),
+    );
+  let best = { lines: [text.trim()], size: sizeOf([text.trim()]) };
+  for (let i = 1; i < words.length; i++) {
+    const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const size = sizeOf(lines);
+    if (size > best.size * 1.08) best = { lines, size };
+  }
+  // Smaller than this nobody could read it: better a part of it.
+  const least = box.height * 0.27;
+  if (best.size >= least) return best;
+  const lines = best.lines.map((line) => {
+    if (measure(line) * least <= box.width) return line;
+    let end = line.length - 1;
+    while (end > 1 && measure(`${line.slice(0, end).trimEnd()}…`) * least > box.width) end--;
+    return `${line.slice(0, end).trimEnd()}…`;
+  });
+  return { lines, size: least };
+}
+
+/** The card on a drawer: the tag's icon and title, a stripe in its colour, and how many notes there are. */
+export function paintCard(
+  ctx: Context2D,
+  { width, height }: Rect,
+  drawer: Pick<DrawerPlan, 'title' | 'icon' | 'color' | 'count'>,
+  picture?: CoverImage,
+): void {
+  ctx.fillStyle = '#e9dfc6';
+  ctx.fillRect(0, 0, width, height);
+  const unit = height / 100;
+  let left = 14 * unit;
+  if (drawer.color) {
+    ctx.fillStyle = drawer.color;
+    ctx.fillRect(0, 0, 9 * unit, height);
+    left += 6 * unit;
+  }
+  const { icon } = drawer;
+  const across = 58 * unit;
+  if (icon && 'emoji' in icon) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#2b211a';
+    ctx.font = `${across * 0.86}px ${EMOJI}`;
+    ctx.fillText(icon.emoji, left + across / 2, height * 0.53);
+    left += across + 9 * unit;
+  } else if (picture) {
+    const { bitmap } = picture;
+    const scale = across / Math.max(bitmap.width, bitmap.height);
+    const [w, h] = [bitmap.width * scale, bitmap.height * scale];
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, left + (across - w) / 2, (height - h) / 2, w, h);
+    left += across + 9 * unit;
+  }
+  const count = String(drawer.count);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#7d6a55';
+  ctx.font = serif(25 * unit);
+  ctx.fillText(count, width - 9 * unit, height - 11 * unit);
+  const right = width - 14 * unit - ctx.measureText(count).width;
+
+  ctx.fillStyle = '#231b15';
+  ctx.textAlign = 'left';
+  ctx.font = serif(100);
+  const { lines, size } = setTitle(
+    drawer.title || 'Untitled',
+    { width: right - left, height: 84 * unit },
+    (text) => ctx.measureText(text).width / 100,
+  );
+  ctx.font = serif(size);
+  lines.forEach((line, i) => {
+    const middle = height / 2 + (i - (lines.length - 1) / 2) * 1.06 * size;
+    ctx.fillText(line, left, middle + size * 0.31);
+  });
+}
+
+/** What is stuck on the tab of a folder, cm. */
+export const STICKER = { width: FOLDER.tabWidth - 0.9, height: FOLDER.tab - 0.5 } as const;
+
+export function paintTab(ctx: Context2D, { width, height }: Rect, label: string, color: string) {
+  ctx.fillStyle = '#f6f1e3';
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height * 0.1);
+  ctx.fillRect(0, height * 0.9, width, height * 0.1);
+  ctx.fillStyle = '#221c18';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = sans(100);
+  const size = Math.min(height * 0.86, (width * 0.92 * 100) / ctx.measureText(label).width);
+  ctx.font = sans(size);
+  ctx.fillText(label, width / 2, height / 2 + size * 0.355);
+}

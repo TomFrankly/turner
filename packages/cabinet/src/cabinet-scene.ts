@@ -1,7 +1,59 @@
 import type { BookSize, ShelfBook } from '@turner/core';
-import type { Filing } from '@turner/library';
-import type { Mood, Pose } from '@turner/shelf';
-import { EventDispatcher, Group, type Raycaster, type Texture, type Vector3 } from 'three';
+import { type CoverImage, loadCoverImage, loadFonts, NOTEBOOK_FONTS } from '@turner/cover';
+import type { DrawerPlan, Filing } from '@turner/library';
+import { type Quality, QUALITY, Spring } from '@turner/scene';
+import type { Mood, Pose, RenewPicture } from '@turner/shelf';
+import {
+  Atmosphere,
+  bakeReflections,
+  brass,
+  copyPose,
+  fromReader,
+  Lights,
+  pose,
+  Setting,
+  Sheet,
+  smooth,
+  toReader,
+} from '@turner/shelf/parts';
+import {
+  Box3,
+  Color,
+  EventDispatcher,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  MeshStandardMaterial,
+  type PerspectiveCamera,
+  Quaternion,
+  type Raycaster,
+  type Texture,
+  Vector2,
+  Vector3,
+  type WebGLRenderer,
+  type WebGLRenderTarget,
+} from 'three';
+import { manila, manilaShadow } from './card.ts';
+import { CARD_FONTS, paintCard, paperMaterial, papers } from './cards.ts';
+import { DrawerContents, type DrawerParts } from './drawer.ts';
+import { type Fan, fanOut } from './fan.ts';
+import { Fronts } from './fronts.ts';
+import { CARD, CARD_HEIGHT, carcase, face, follower, hardware, runners, tray } from './joinery.ts';
+import {
+  CABINET,
+  type CabinetPlan,
+  FACE,
+  faceFoot,
+  FOLDER,
+  planCabinets,
+  type Slot,
+  TRAVEL,
+  type Viewport,
+} from './layout.ts';
+import { Notebooks } from './notebooks.ts';
+import { composeNotebook, describe, type Note, PictureBox, sizeOf } from './notes.ts';
+import { cutBoards, Oak } from './oak.ts';
+import { Runner } from './runner.ts';
 import type {
   CabinetEventMap,
   CabinetSceneOptions,
@@ -9,57 +61,1215 @@ import type {
   CabinetView,
   TakenNotebook,
 } from './types.ts';
+import { distanceOf, fanFrame } from './views.ts';
 
-const unbuilt = (): never => {
-  throw new Error('The filing cabinet has not been built yet');
+/** Resolution of what is lettered and printed, in pixels a cell or a centimetre, and how many fronts are kept. */
+const PRINT: Record<
+  Quality,
+  { front: { width: number; height: number }; fronts: number; tab: number; card: number }
+> = {
+  least: { front: { width: 256, height: 364 }, fronts: 24, tab: 20, card: 14 },
+  low: { front: { width: 352, height: 500 }, fronts: 26, tab: 24, card: 18 },
+  medium: { front: { width: 448, height: 638 }, fronts: 40, tab: 34, card: 26 },
+  high: { front: { width: 576, height: 820 }, fronts: 48, tab: 40, card: 30 },
+};
+/** The cards of all drawers together take no more than this, bytes with mipmaps. */
+const CARD_BYTES = 12e6;
+
+/** A drawer is drawn out this far under the pointer, cm. */
+const NUDGE = 1.7;
+/** A notebook comes this much nearer. */
+const NEARER = 1.6;
+/** Share of the sun that falls on a fan, which the reader stands before: white labels would glare in all of it. */
+const SHADE = 0.42;
+/** Seconds from the folder to its place in the fan, and between one notebook and the next. */
+const RISE = 0.85;
+const AFTER = 0.045;
+/** Seconds from the fan to the hand, and back. */
+const TAKE = 1.05;
+const RETURN = 0.95;
+/** Share of its travel at which a drawer is far enough out for notes to rise. */
+const ROOM = 0.72;
+
+/** A drawer that is out or on its way. */
+interface Pull {
+  plan: DrawerPlan;
+  index: number;
+  runner: Runner;
+  contents: DrawerContents;
+}
+
+/** A folder that is open, or closing. */
+interface Spread {
+  pull: Pull;
+  folder: number;
+  folderId: string;
+  open: boolean;
+  fan: Fan;
+  frame: Pose;
+  sheets: Loose[];
+}
+
+/** The hand that a notebook is in, on its way to or coming from. */
+interface Hand {
+  at: Pose;
+  /** 0 in the fan, 1 in the hand. */
+  share: number;
+  out: boolean;
+  immediate: boolean;
+  arrive: () => void;
+  taken: TakenNotebook;
+  time: number;
+}
+
+/** A notebook outside its folder. */
+interface Loose {
+  note: Note;
+  spread: Spread;
+  /** Place in the folder. */
+  k: number;
+  /** 0 in the folder, 1 in the fan. */
+  risen: number;
+  /** Time until it sets off, s. */
+  wait: number;
+  near: Spring;
+  hand: Hand | null;
+  visible: boolean;
+  /** 0 bare plastic, 1 printed. */
+  ink: number;
+  pose: Pose;
+}
+
+const drawingBuffer = new Vector2();
+const UP = new Vector3(0, 1, 0);
+const FACING = new Quaternion().setFromAxisAngle(UP, -Math.PI / 2);
+const NOTHING = new Float32Array(4);
+const turn = new Quaternion();
+const v = new Vector3();
+const matrix = new Matrix4();
+
+const smoother = (t: number): number => {
+  const s = Math.min(1, Math.max(0, t));
+  return s * s * s * (s * (6 * s - 15) + 10);
 };
 
-/** Filing cabinets with what is in them, the room and its light, in centimetres. Counterpart of `ShelfScene`. */
-export abstract class CabinetScene extends EventDispatcher<CabinetEventMap> {
+/**
+ * Filing cabinets with what is in them, the room and its light. Belongs in any scene. In its frame, in centimetres,
+ * the floor is at y = 0, the wall at z = 0, and drawers open toward +z. Counterpart of `ShelfScene`.
+ */
+export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   readonly object = new Group();
   /** Resolves once wood, typefaces and labels are there. Needs `update` to be called. */
-  readonly ready: Promise<void> = Promise.resolve();
+  readonly ready: Promise<void>;
   /** Movements become short glides, and the air is still. Follows the system preference. */
-  reducedMotion = false;
+  reducedMotion: boolean;
   /** Leaves as much time as possible to others who draw, by painting more slowly. */
   hurried = false;
 
-  constructor(_options: CabinetSceneOptions) {
+  private current: Filing;
+  private viewport: Viewport;
+  /** @internal */
+  plan!: CabinetPlan;
+  private readonly notes = new Map<string, Note>();
+  private readonly quality: (typeof QUALITY)[Quality];
+  private readonly print: (typeof PRINT)[Quality];
+
+  private readonly pictures: PictureBox;
+  private readonly fronts: Fronts;
+  private readonly renewIcon: RenewPicture | undefined;
+  private readonly icons = new Map<string, CoverImage>();
+  private readonly abort = new AbortController();
+
+  private readonly oak = new Oak();
+  private readonly faceOak = new Oak('faces');
+  private readonly trayOak = new Oak('tray');
+  private readonly brass = brass();
+  private readonly steel = new MeshStandardMaterial({
+    color: new Color(0.42, 0.42, 0.41),
+    metalness: 1,
+    roughness: 0.42,
+  });
+  private readonly paper = paperMaterial();
+  private readonly card = manila();
+  private readonly cardShadow = manilaShadow();
+  private readonly setting: Setting;
+  private readonly lights: Lights;
+  private readonly atmosphere: Atmosphere | null;
+  private reflections: WebGLRenderTarget | null = null;
+
+  private readonly shapes = { tray: tray(), runners: runners(), follower: follower() };
+  private furniture: InstancedMesh[] = [];
+  private faces!: InstancedMesh;
+  private fittings!: InstancedMesh;
+  private labels!: InstancedMesh;
+  private labelSheet: Sheet | null = null;
+  private unlabelled: number[] = [];
+
+  private pulls: Pull[] = [];
+  private readonly spare: DrawerContents[] = [];
+  private readonly spreads: Spread[] = [];
+  private readonly loose: Notebooks;
+  private readonly nudges = new Map<number, Spring>();
+  private hovered: CabinetTarget | null = null;
+  private opened: string | null = null;
+
+  private readonly dusk: Spring;
+  private time = 0;
+  private loaded = false;
+  private changed = true;
+  private onLettered: (() => void) | null = null;
+  private readonly stirred = new Box3();
+  private readonly focus = new Vector3(0, 60, CABINET.depth);
+  private radius = 0;
+  private readonly preference =
+    typeof matchMedia === 'undefined' ? null : matchMedia('(prefers-reduced-motion: reduce)');
+
+  constructor(options: CabinetSceneOptions) {
     super();
-    unbuilt();
+    const quality = options.quality ?? 'medium';
+    const plain = options.setting === 'plain';
+    this.current = options.filing;
+    this.quality = QUALITY[quality];
+    this.print = PRINT[quality];
+    this.viewport = options.viewport ?? { width: 960, height: 600 };
+    this.reducedMotion = this.preference?.matches ?? false;
+    this.preference?.addEventListener('change', this.onPreference);
+    this.renewIcon = options.renewIcon;
+
+    this.pictures = new PictureBox(options.artwork, options.renewIcon);
+    this.fronts = new Fronts(this.print.front, this.print.fronts, this.pictures);
+    this.loose = new Notebooks(this.fronts.capacity * 2, false);
+    this.loose.sheet = this.fronts.texture;
+    this.setting = new Setting(plain ? 'plain' : 'room');
+    this.lights = new Lights({
+      shadowMap: this.quality.shadowMapHeight / (plain ? 2 : 1),
+      pattern: this.quality.patternSize,
+    });
+    const { motes, hazeSteps } = this.quality;
+    this.atmosphere = plain ? null : new Atmosphere(motes, hazeSteps, this.lights);
+    this.dusk = new Spring(options.mood === 'evening' ? 1 : 0);
+    this.lights.setDusk(this.dusk.value);
+    this.object.add(this.setting, this.lights, this.loose);
+    if (this.atmosphere) this.object.add(this.atmosphere);
+    this.know(options.books);
+    this.furnish();
+
+    const lettered = new Promise<void>((resolve) => (this.onLettered = resolve));
+    const fonts = loadFonts([...new Set([...NOTEBOOK_FONTS, ...CARD_FONTS])]);
+    const assets = Promise.all([
+      this.oak.load(),
+      this.setting.load(),
+      // Without the typefaces everything is still legible, in whatever there is.
+      fonts.catch(() => undefined),
+    ]).then(() => {
+      for (const wood of [this.faceOak, this.trayOak]) wood.match(this.oak);
+      this.loaded = true;
+    });
+    this.ready = Promise.all([assets, lettered]).then(() => undefined);
   }
 
-  abstract get filing(): Filing;
-  /** Out of the cabinets, into the room, and how far from the wall an open drawer reaches, cm. */
-  abstract get outward(): Vector3;
-  abstract get front(): number;
-  abstract get statistics(): Record<string, number>;
-  abstract get environment(): Texture | null;
-  abstract get environmentIntensity(): number;
-  abstract get mood(): Mood;
-  abstract setMood(mood: Mood, options?: { immediate?: boolean }): void;
-  /** The same drawers and folders, by their ids, stay open. */
-  abstract setFiling(filing: Filing, books: readonly ShelfBook[]): void;
-  abstract book(bookId: string): ShelfBook | undefined;
+  get filing(): Filing {
+    return this.current;
+  }
+
+  /** Out of the cabinets, into the room, in world space. */
+  get outward(): Vector3 {
+    return new Vector3(0, 0, 1).applyQuaternion(this.object.getWorldQuaternion(turn));
+  }
+
+  /** How far an open drawer reaches into the room, cm from the wall. */
+  get front(): number {
+    return CABINET.depth + TRAVEL + FACE.thickness;
+  }
+
+  /** What is drawn and stored, for tuning. */
+  get statistics() {
+    const tabs = this.allContents().reduce((sum, { bytes }) => sum + bytes, 0);
+    return {
+      drawers: this.current.drawers.length,
+      notes: this.notes.size,
+      cabinets: this.plan.cabinets,
+      loose: this.loose.count,
+      textureBytes: this.fronts.bytes + tabs + (this.labelSheet?.bytes ?? 0),
+    };
+  }
+
+  /** Surroundings as the notebooks see them. A `BookObject` in the same light should use this environment. */
+  get environment(): Texture | null {
+    return this.reflections?.texture ?? null;
+  }
+
+  get environmentIntensity(): number {
+    return this.lights.environmentIntensity;
+  }
+
+  get mood(): Mood {
+    return this.dusk.goal > 0.5 ? 'evening' : 'afternoon';
+  }
+
+  setMood(mood: Mood, options: { immediate?: boolean } = {}): void {
+    this.dusk.goal = mood === 'evening' ? 1 : 0;
+    if (!options.immediate && !this.reducedMotion) return;
+    this.dusk.snap();
+    this.lights.setDusk(this.dusk.value);
+    this.relight();
+  }
+
+  /** Other notes, or others of them in the same drawers. Drawers and folders stay open if they are still there. */
+  setFiling(filing: Filing, books: readonly ShelfBook[]): void {
+    const { openDrawer, opened } = this;
+    const held = this.spreads.flatMap(({ sheets }) => sheets).find(({ hand }) => hand?.out);
+    const hand = held?.hand ?? null;
+    this.hover(null);
+    this.current = filing;
+    this.know(books);
+    this.furnish();
+    const plan = filing.drawers.find(({ id }) => id === openDrawer);
+    if (!plan) return;
+    this.pull(plan.id, { immediate: true });
+    if (!plan.folders.some(({ id }) => id === opened)) return;
+    this.open(opened, { immediate: true });
+    // What is in the hand stays there.
+    const again = held && this.looseOf(held.note.book.id);
+    if (!again) return;
+    again.hand = hand;
+    again.visible = held.visible;
+  }
+
+  /** Chooses cabinets of a height that suits the picture. Returns true if they are not what they were. */
+  fit(viewport: Viewport): boolean {
+    const { cabinets, rows } = this.plan;
+    this.viewport = viewport;
+    const plan = planCabinets(this.current.drawers.length, viewport);
+    if (plan.cabinets === cabinets && plan.rows === rows) {
+      for (const spread of this.spreads) this.layFan(spread);
+      return false;
+    }
+    this.setFiling(
+      this.current,
+      [...this.notes.values()].map(({ book }) => book),
+    );
+    return true;
+  }
+
+  book(bookId: string): ShelfBook | undefined {
+    return this.notes.get(bookId)?.book;
+  }
+
   /** Notebooks are all of one format; thickness follows the length of the note. */
-  abstract sizeOf(bookId: string): BookSize | undefined;
-  /** The first drawer and folder that a note is in, or its folder in the given drawer. */
-  abstract placeOf(
-    bookId: string,
-    drawerId?: string,
-  ): { drawerId: string; folderId: string } | undefined;
-  abstract pick(raycaster: Raycaster): CabinetTarget | null;
-  abstract hover(target: CabinetTarget | null): void;
+  sizeOf(bookId: string): BookSize | undefined {
+    const note = this.notes.get(bookId);
+    return note && sizeOf(note);
+  }
+
+  /** The folder that a note is in: in the given drawer, or else the one that is open, or else the first. */
+  placeOf(bookId: string, drawerId?: string): { drawerId: string; folderId: string } | undefined {
+    const wanted = drawerId ?? this.openDrawer;
+    let first: { drawerId: string; folderId: string } | undefined;
+    for (const { id, folders } of this.current.drawers) {
+      const folder = folders.find(({ bookIds }) => bookIds.includes(bookId));
+      if (!folder) continue;
+      const place = { drawerId: id, folderId: folder.id };
+      if (id === wanted) return place;
+      first ??= place;
+    }
+    return first;
+  }
+
+  /** @internal */
+  slotOf(drawerId: string): Slot | undefined {
+    return this.plan.slots[this.indexOf(drawerId)];
+  }
+
+  /** @internal The fan of the open folder. */
+  get fan(): { fan: Fan; frame: Pose } | null {
+    return this.spreads.find(({ open }) => open) ?? null;
+  }
+
+  /** @internal Folders of the open drawer. */
+  get contents(): DrawerContents | null {
+    return this.pulls.find(({ runner }) => runner.isOut)?.contents ?? null;
+  }
+
+  get openDrawer(): string | null {
+    return this.pulls.find(({ runner }) => runner.isOut)?.plan.id ?? null;
+  }
+
+  get openFolder(): string | null {
+    return this.opened;
+  }
+
+  /** What is under a ray, or null. */
+  pick(raycaster: Raycaster): CabinetTarget | null {
+    const ray = raycaster.ray.clone().applyMatrix4(matrix.copy(this.object.matrixWorld).invert());
+    let nearest = Infinity;
+    let found: CabinetTarget | null = null;
+    const offer = (distance: number, target: CabinetTarget) => {
+      if (distance < nearest) [nearest, found] = [distance, target];
+    };
+    for (const { pull, sheets, folderId, open } of this.spreads) {
+      if (!open) continue;
+      for (const { note, pose: at, visible, risen } of sheets) {
+        if (!visible || risen < 0.3) continue;
+        const { width, height, thickness } = sizeOf(note);
+        const inverse = at.quaternion.clone().invert();
+        const from = ray.origin.clone().sub(at.position).applyQuaternion(inverse);
+        const box = new Box3(
+          new Vector3(-thickness / 2, 0, -width / 2),
+          new Vector3(thickness / 2, height, width / 2),
+        );
+        offer(enter(from, ray.direction.clone().applyQuaternion(inverse), box), {
+          kind: 'notebook',
+          drawerId: pull.plan.id,
+          folderId,
+          bookId: note.book.id,
+        });
+      }
+    }
+    for (const { plan, index, runner, contents } of this.pulls) {
+      if (!runner.isOut) continue;
+      const slot = this.plan.slots[index]!;
+      const inside = ray.clone();
+      inside.origin.sub(v.set(slot.x, faceFoot(slot.row), CABINET.depth + runner.x));
+      const hit = contents.pick(inside);
+      if (hit)
+        offer(hit.distance, {
+          kind: 'folder',
+          drawerId: plan.id,
+          folderId: plan.folders[hit.index]!.id,
+        });
+    }
+    this.current.drawers.forEach(({ id }, i) => {
+      const { x, row } = this.plan.slots[i]!;
+      // The nudge under the pointer does not count, so that nothing slips from under it.
+      const out = this.pulls.find(({ index }) => index === i)?.runner.x ?? 0;
+      const foot = faceFoot(row);
+      const box = new Box3(
+        new Vector3(x - FACE.width / 2, foot, CABINET.depth + out - (out > 1 ? 0 : 2)),
+        new Vector3(x + FACE.width / 2, foot + FACE.height, CABINET.depth + out + FACE.thickness),
+      );
+      offer(enter(ray.origin, ray.direction, box), { kind: 'drawer', drawerId: id });
+    });
+    return found;
+  }
+
+  /** Eases what is pointed at out a little, and lets the last one back. A string is the id of a note. */
+  hover(what: CabinetTarget | string | null): void {
+    const target = typeof what === 'string' ? this.targetOf(what) : what;
+    if (sameTarget(target, this.hovered)) return;
+    this.hovered = target;
+    const drawer = target?.kind === 'drawer' ? this.indexOf(target.drawerId) : -1;
+    if (drawer >= 0 && !this.nudges.has(drawer)) this.nudges.set(drawer, new Spring(0));
+    for (const [index, nudge] of this.nudges) nudge.goal = index === drawer ? 1 : 0;
+    for (const { contents, plan } of this.pulls)
+      contents.raise(
+        target?.kind === 'folder' && target.drawerId === plan.id
+          ? contents.indexOf(target.folderId)
+          : null,
+      );
+    for (const { sheets } of this.spreads)
+      for (const { note, near } of sheets)
+        near.goal = target?.kind === 'notebook' && target.bookId === note.book.id ? 1 : 0;
+    // What may be asked for next is painted now.
+    if (target?.kind === 'folder' && !this.opened) this.prepare(target.drawerId, target.folderId);
+    this.dispatchEvent({
+      type: 'hover',
+      target,
+      label: target ? this.labelOf(target) : '',
+      book: target?.kind === 'notebook' ? (this.book(target.bookId) ?? null) : null,
+      anchor: target ? this.anchorOf(target) : new Vector3(),
+    });
+  }
+
+  labelOf(target: CabinetTarget): string {
+    if (target.kind === 'notebook') return this.book(target.bookId)?.title ?? '';
+    const drawer = this.current.drawers.find(({ id }) => id === target.drawerId);
+    if (target.kind === 'drawer') return drawer?.title ?? '';
+    return drawer?.folders.find(({ id }) => id === target.folderId)?.label ?? '';
+  }
+
+  /** A point just above something, in world space, where a caption might stand. */
+  anchorOf(target: CabinetTarget): Vector3 {
+    const at = new Vector3();
+    const slot = this.slotOf(target.drawerId);
+    if (!slot) return at;
+    const pull = this.pulls.find(({ plan }) => plan.id === target.drawerId);
+    const front = CABINET.depth + (pull?.runner.x ?? 0);
+    if (target.kind === 'notebook') {
+      const loose = this.looseOf(target.bookId);
+      if (loose) {
+        at.set(0, sizeOf(loose.note).height + 0.6, 0);
+        at.applyQuaternion(loose.pose.quaternion).add(loose.pose.position);
+      }
+    } else if (target.kind === 'folder') {
+      const index = pull?.contents.indexOf(target.folderId) ?? null;
+      if (index !== null) pull!.contents.tabOf(index, at);
+      at.add(v.set(slot.x, faceFoot(slot.row), front));
+    } else
+      at.set(
+        slot.x,
+        faceFoot(slot.row) + CARD_HEIGHT + CARD.height / 2 + 1.4,
+        front + FACE.thickness,
+      );
+    return this.object.localToWorld(at);
+  }
+
   /** Rolls a drawer out, and any other in; `null` shuts them all. */
-  abstract pull(drawerId: string | null, options?: { immediate?: boolean }): void;
+  pull(drawerId: string | null, options: { immediate?: boolean } = {}): void {
+    const index = drawerId === null ? -1 : this.indexOf(drawerId);
+    const immediate = options.immediate ?? false;
+    if (this.openDrawer !== drawerId) this.open(null, options);
+    for (const pull of this.pulls) {
+      if (pull.index === index) continue;
+      if (pull.runner.isOut || (immediate && !pull.runner.atRest))
+        this.send(pull, false, immediate);
+    }
+    if (index < 0) return;
+    let pull = this.pulls.find((each) => each.index === index);
+    if (!pull) {
+      const plan = this.current.drawers[index]!;
+      const contents = this.furnishDrawer();
+      contents.fill(plan, (id) => this.notes.get(id));
+      contents.visible = true;
+      pull = { plan, index, contents, runner: new Runner() };
+      // From where the pointer has drawn it already.
+      pull.runner.x = (this.nudges.get(index)?.value ?? 0) * NUDGE;
+      this.nudges.delete(index);
+      this.pulls.push(pull);
+    }
+    if (!pull.runner.isOut || (immediate && !pull.runner.atRest)) this.send(pull, true, immediate);
+  }
+
+  /** Parts the folders of the open drawer before one of them, as a thumb does. */
+  riffle(folderId: string | null): void {
+    const { contents } = this;
+    contents?.part(contents.indexOf(folderId ?? this.opened));
+  }
+
   /** Opens a folder of the open drawer and fans its notebooks out, or puts them back. */
-  abstract open(folderId: string | null, options?: { immediate?: boolean }): void;
-  /** @param to where to hold it, in world space and a standing book's axes */
-  abstract take(bookId: string, options: { to: Pose; immediate?: boolean }): TakenNotebook;
-  abstract putBack(bookId: string, options?: { from?: Pose }): Promise<void>;
-  abstract carry(bookId: string, to: Pose): void;
-  abstract show(bookId: string, visible: boolean): void;
-  abstract poseOf(bookId: string): Pose | undefined;
-  abstract update(dt: number, view: CabinetView): boolean;
-  abstract dispose(): void;
+  open(folderId: string | null, options: { immediate?: boolean } = {}): void {
+    const pull = this.pulls.find(({ runner }) => runner.isOut);
+    const folder = pull?.contents.indexOf(folderId) ?? null;
+    const id = folder === null ? null : folderId;
+    if (id === this.opened && !options.immediate) return;
+    this.opened = id;
+    this.changed = true;
+    for (const spread of this.spreads) {
+      if (spread.pull === pull && spread.folderId === id) continue;
+      if (spread.open) this.dismiss(spread);
+      if (options.immediate) for (const each of spread.sheets) each.risen = each.wait = 0;
+    }
+    if (!pull || folder === null || id === null) {
+      pull?.contents.part(null);
+      return;
+    }
+    let spread = this.spreads.find((each) => each.pull === pull && each.folderId === id);
+    if (!spread) {
+      // A drawer has one folder at a time whose notebooks are out.
+      for (const each of this.spreads.filter((other) => other.pull === pull)) this.close(each);
+      const { bookIds } = pull.plan.folders[folder]!;
+      const notes = bookIds.flatMap((each) => this.notes.get(each) ?? []);
+      const made: Spread = {
+        pull,
+        folder,
+        folderId: id,
+        open: true,
+        fan: fanOut(1, 1),
+        frame: pose(),
+        sheets: [],
+      };
+      made.sheets = notes.slice(0, this.fronts.capacity).map((note, k) => ({
+        note,
+        spread: made,
+        k,
+        risen: 0,
+        wait: 0,
+        near: new Spring(0),
+        hand: null,
+        visible: true,
+        ink: 0,
+        pose: pose(),
+      }));
+      this.spreads.push((spread = made));
+    }
+    spread.open = true;
+    this.layFan(spread);
+    for (const each of spread.sheets) {
+      each.wait = 0.18 + each.k * AFTER;
+      if (options.immediate) each.risen = 1;
+    }
+    pull.contents.empty(folder);
+    pull.contents.part(folder);
+    if (options.immediate) pull.contents.snap();
+    for (const each of spread.sheets) this.pose(each);
+    this.fronts.want(spread.sheets.map(({ note }) => note));
+    if (!options.immediate) this.dispatchEvent({ type: 'motion', kind: 'folder', strength: 0.5 });
+  }
+
+  /**
+   * Takes a notebook out of its folder, which is opened if need be, and brings it to the hand.
+   *
+   * @param to where to hold it, in world space and a standing book's axes (see `Pose` in `@turner/shelf`)
+   * @param immediate it is there in the next frame
+   */
+  take(
+    bookId: string,
+    options: { to: Pose; drawerId?: string; immediate?: boolean },
+  ): TakenNotebook {
+    const place = this.placeOf(bookId, options.drawerId);
+    if (!place) throw new Error(`No note "${bookId}" in the cabinet`);
+    const immediate = options.immediate ?? false;
+    this.pull(place.drawerId, { immediate });
+    this.open(place.folderId, { immediate });
+    const loose = this.looseOf(bookId);
+    if (!loose) throw new Error(`The folder of note "${bookId}" is too full`);
+    if (loose.hand?.out) return loose.hand.taken;
+    loose.hand?.arrive();
+    this.hover(null);
+    const { note } = loose;
+    let arrive = () => {};
+    const settled = new Promise<void>((resolve) => (arrive = resolve));
+    const taken: TakenNotebook = {
+      book: note.book,
+      size: sizeOf(note),
+      drawerId: place.drawerId,
+      position: new Vector3(),
+      quaternion: new Quaternion(),
+      binding: 'coil',
+      dimensions: note.dimensions,
+      color: note.design.plastic,
+      settled,
+      artwork: async () =>
+        composeNotebook(
+          note,
+          (await this.pictures.of(note.book)) ?? {},
+          this.quality.coverPixelsPerCm,
+        ),
+      release: () => {
+        loose.visible = false;
+        this.changed = true;
+      },
+    };
+    const share = immediate ? 1 : (loose.hand?.share ?? 0);
+    const at = this.toLocal(options.to);
+    loose.hand = { at, share, out: true, immediate, arrive, taken, time: 0 };
+    loose.visible = true;
+    this.fronts.want([note]);
+    this.changed = true;
+    this.pose(loose);
+    if (immediate) arrive();
+    this.dispatchEvent({ type: 'take', book: note.book });
+    return taken;
+  }
+
+  /**
+   * Returns a notebook to its folder, or to its place in the fan if that is open.
+   *
+   * @param from where it is now, if no longer where it was taken to; axes as those of `TakenNotebook`
+   */
+  async putBack(bookId: string, options: { from?: Pose } = {}): Promise<void> {
+    const loose = this.inHand(bookId);
+    if (!loose?.hand) return;
+    const { hand, note } = loose;
+    if (options.from) {
+      copyPose(this.toLocal(fromReader(options.from, sizeOf(note))), hand.at);
+      hand.share = 1;
+    }
+    hand.arrive();
+    Object.assign(hand, { out: false, immediate: false, time: 0 });
+    loose.visible = true;
+    this.fronts.want([note]);
+    this.changed = true;
+    await new Promise<void>((resolve) => (hand.arrive = resolve));
+    if (!loose.hand) this.dispatchEvent({ type: 'putback', book: note.book });
+  }
+
+  /** Moves the hand that a notebook is on its way to, or that it has just left; one that is in it goes along. */
+  carry(bookId: string, to: Pose): void {
+    const loose = this.inHand(bookId);
+    if (!loose?.hand) return;
+    copyPose(this.toLocal(to), loose.hand.at);
+    this.pose(loose);
+    this.changed = true;
+  }
+
+  /** Leaves a notebook out of the picture, or draws it again, whatever it is doing. */
+  show(bookId: string, visible: boolean): void {
+    const loose = this.looseOf(bookId);
+    if (!loose || loose.visible === visible) return;
+    loose.visible = visible;
+    this.changed = true;
+  }
+
+  /** Where a notebook is if it is out of its folder, in world space and a standing book's axes. */
+  poseOf(bookId: string): Pose | undefined {
+    const loose = this.looseOf(bookId);
+    return loose && this.toWorld(loose.pose);
+  }
+
+  /**
+   * Advances movements by `dt` seconds and makes textures and shadows ready for the view. Call before
+   * rendering. Returns true if anything has changed since the last frame.
+   */
+  update(dt: number, { renderer, camera }: CabinetView): boolean {
+    const step = Math.min(dt, 0.1);
+    this.time += step;
+    let changed = false;
+    if (!this.reflections) {
+      this.reflections = bakeReflections(renderer);
+      this.relight();
+      changed = true;
+    }
+    if (this.dusk.value !== this.dusk.goal) {
+      this.dusk.step(step, 1.9);
+      if (Math.abs(this.dusk.value - this.dusk.goal) < 0.002) this.dusk.snap();
+      this.lights.setDusk(this.dusk.value);
+      this.relight();
+      changed = true;
+    }
+    if (this.loaded && this.letter(renderer)) changed = true;
+    if (this.slide(step)) changed = true;
+    if (this.move(step)) changed = true;
+    if (this.changed) changed = true;
+    this.changed = false;
+
+    this.object.updateMatrixWorld();
+    this.look(camera);
+    if (!this.stirred.isEmpty())
+      this.lights.refresh(this.stirred.applyMatrix4(this.object.matrixWorld));
+    this.stirred.makeEmpty();
+    if (this.lights.follow(this.focus, this.outward, this.radius, step)) changed = true;
+
+    const still = this.reducedMotion || !this.atmosphere;
+    const time = still ? 0 : this.time;
+    this.lights.paint(renderer, time, !still);
+    const { y: height } = renderer.getDrawingBufferSize(drawingBuffer);
+    this.atmosphere?.follow(camera, this.focus, this.outward, this.lights, height, time);
+    return changed || !still;
+  }
+
+  dispose(): void {
+    this.preference?.removeEventListener('change', this.onPreference);
+    this.abort.abort();
+    this.clear();
+    const materials = this.materials();
+    for (const contents of this.spare.splice(0)) contents.dispose();
+    for (const shape of Object.values(this.shapes)) shape.dispose();
+    for (const { bitmap } of this.icons.values()) bitmap.close();
+    this.loose.dispose();
+    this.fronts.dispose();
+    this.pictures.dispose();
+    this.setting.dispose();
+    this.lights.dispose();
+    this.atmosphere?.dispose();
+    this.reflections?.dispose();
+    this.oak.map?.dispose();
+    this.oak.normalMap?.dispose();
+    this.cardShadow.dispose();
+    for (const material of materials) material.dispose();
+    this.object.removeFromParent();
+  }
+
+  private readonly onPreference = (event: MediaQueryListEvent): void => {
+    this.reducedMotion = event.matches;
+  };
+
+  private indexOf(drawerId: string): number {
+    return this.current.drawers.findIndex(({ id }) => id === drawerId);
+  }
+
+  private targetOf(bookId: string): CabinetTarget | null {
+    const place = this.placeOf(bookId);
+    return place ? { kind: 'notebook', ...place, bookId } : null;
+  }
+
+  private know(books: readonly ShelfBook[]): void {
+    const before = new Map(this.notes);
+    this.notes.clear();
+    for (const book of books) {
+      const known = before.get(book.id);
+      const same = known && JSON.stringify(known.book) === JSON.stringify(book);
+      if (known && !same) this.pictures.forget(book.id);
+      this.notes.set(book.id, same ? known : describe(book));
+    }
+  }
+
+  private allContents(): DrawerContents[] {
+    return [...this.pulls.map(({ contents }) => contents), ...this.spare];
+  }
+
+  private materials(): MeshStandardMaterial[] {
+    return [
+      this.oak,
+      this.faceOak,
+      this.trayOak,
+      this.brass,
+      this.steel,
+      this.paper,
+      this.card,
+      ...this.loose.materials,
+      ...this.setting.materials,
+      ...this.allContents().flatMap(({ materials }) => materials),
+    ];
+  }
+
+  private relight(): void {
+    const intensity = this.lights.environmentIntensity;
+    const environment = this.reflections?.texture ?? null;
+    for (const material of this.materials()) {
+      material.envMapIntensity = intensity;
+      if (material.envMap === environment) continue;
+      material.envMap = environment;
+      material.needsUpdate = true;
+    }
+  }
+
+  /** Cabinets, faces, their fittings and cards. */
+  private furnish(): void {
+    this.clear();
+    const { drawers } = this.current;
+    const plan = (this.plan = planCabinets(drawers.length, this.viewport));
+    const { width, depth } = CABINET;
+    const extent = {
+      minX: -plan.width / 2,
+      maxX: plan.width / 2,
+      minZ: 0,
+      maxZ: depth + TRAVEL,
+      // The room is as high as it would be with bookcases in it.
+      height: Math.max(plan.height, 225),
+    };
+    const cases = Array.from({ length: plan.cabinets }, (_, i) => i);
+    this.setting.build(extent, [{ cases, x: 0, z: 0, rotation: 0, width: plan.width }]);
+    this.lights.fit(extent, depth, { first: 0, pitch: 94 }, false);
+
+    const slots = [...plan.slots, ...plan.blanks];
+    const add = (mesh: InstancedMesh): InstancedMesh => {
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.furniture.push(mesh);
+      this.object.add(mesh);
+      return mesh;
+    };
+    const carcases = add(new InstancedMesh(carcase(plan.rows), this.oak, plan.cabinets));
+    for (const i of cases)
+      carcases.setMatrixAt(i, matrix.makeTranslation((i - (plan.cabinets - 1) / 2) * width, 0, 0));
+    carcases.computeBoundingSphere();
+    this.faces = add(new InstancedMesh(face(), this.faceOak, slots.length));
+    cutBoards(
+      this.faces,
+      slots.map((_, i) => i),
+    );
+    this.fittings = add(new InstancedMesh(hardware(), this.brass, slots.length));
+
+    const pixels = Math.min(
+      this.print.card,
+      Math.sqrt(CARD_BYTES / (slots.length * CARD.width * CARD.height * 5.34)),
+    );
+    const sheet = new Sheet(
+      Math.round(CARD.width * pixels),
+      Math.round(CARD.height * pixels),
+      slots.length,
+    );
+    this.labelSheet = sheet;
+    this.paper.map = sheet.texture;
+    this.paper.needsUpdate = true;
+    this.labels = add(papers(CARD, sheet, this.paper, slots.length));
+    this.labels.castShadow = false;
+    this.unlabelled = slots.map((_, i) => i);
+    slots.forEach((_, i) => this.placeFace(i, 0));
+    // An open drawer would leave the sphere that is worked out for shut ones.
+    for (const mesh of [this.faces, this.fittings, this.labels]) mesh.frustumCulled = false;
+    for (const drawer of drawers) void this.fetchIcon(drawer);
+    this.relight();
+    this.lights.refresh();
+    this.changed = true;
+  }
+
+  private clear(): void {
+    for (const spread of [...this.spreads]) this.close(spread);
+    for (const { contents } of this.pulls) this.putAway(contents);
+    this.pulls = [];
+    this.nudges.clear();
+    this.opened = this.hovered = null;
+    for (const mesh of this.furniture) {
+      mesh.geometry.dispose();
+      mesh.dispose();
+      this.object.remove(mesh);
+    }
+    this.furniture = [];
+    this.labelSheet?.dispose();
+    this.labelSheet = null;
+  }
+
+  private placeFace(index: number, out: number): void {
+    const { slots, blanks } = this.plan;
+    const { x, row } = slots[index] ?? blanks[index - slots.length]!;
+    const z = CABINET.depth + out;
+    const y = faceFoot(row);
+    matrix.makeTranslation(x, y, z);
+    this.faces.setMatrixAt(index, matrix);
+    this.fittings.setMatrixAt(index, matrix);
+    matrix.makeTranslation(x, y + CARD_HEIGHT, z + FACE.thickness + 0.1);
+    this.labels.setMatrixAt(index, matrix);
+    for (const mesh of [this.faces, this.fittings, this.labels])
+      mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private async fetchIcon({ icon, id }: DrawerPlan): Promise<void> {
+    if (!icon || !('url' in icon) || this.icons.has(icon.url)) return;
+    const { renewIcon } = this;
+    const image = await loadCoverImage(icon.url, {
+      signal: this.abort.signal,
+      maxSize: 256,
+      ...(renewIcon && { renew: (failed: string) => renewIcon(id, failed) }),
+    });
+    if (!image) return;
+    if (this.abort.signal.aborted || this.icons.has(icon.url)) return image.bitmap.close();
+    this.icons.set(icon.url, image);
+    const index = this.indexOf(id);
+    if (index >= 0) this.unlabelled.push(index);
+  }
+
+  /** Letters a few cards and tabs, and paints a front or two. */
+  private letter(renderer: WebGLRenderer): boolean {
+    let changed = false;
+    const start = performance.now();
+    while (this.unlabelled.length && performance.now() - start < 5) {
+      const index = this.unlabelled.shift()!;
+      const drawer = this.current.drawers[index];
+      const url = drawer?.icon && 'url' in drawer.icon ? drawer.icon.url : '';
+      this.labelSheet!.paint(renderer, index, (ctx, area) => {
+        if (drawer) return paintCard(ctx, area, drawer, this.icons.get(url));
+        // Drawers that have no use yet have a blank card.
+        ctx.fillStyle = '#e2d7bd';
+        ctx.fillRect(0, 0, area.width, area.height);
+      });
+      changed = true;
+    }
+    if (changed) this.labelSheet!.flush(renderer);
+    // Nobody is to see a tab without letters: they are written before the drawer is out.
+    for (const { contents } of this.pulls) if (contents.letter(renderer)) changed = true;
+    if (this.fronts.paint(renderer, this.hurried)) this.changed = changed = true;
+    if (!this.unlabelled.length && this.onLettered) {
+      this.onLettered();
+      this.onLettered = null;
+    }
+    return changed;
+  }
+
+  private furnishDrawer(): DrawerContents {
+    const folders = Math.max(1, ...this.current.drawers.map((drawer) => drawer.folders.length));
+    const at = this.spare.findIndex(({ capacity }) => capacity >= folders);
+    if (at >= 0) return this.spare.splice(at, 1)[0]!;
+    for (const contents of this.spare.splice(0)) contents.dispose();
+    const { tab } = this.print;
+    const parts: DrawerParts = {
+      ...this.shapes,
+      oak: this.trayOak,
+      wood: this.oak,
+      steel: this.steel,
+      card: this.card,
+      cardShadow: this.cardShadow,
+      paper: this.paper,
+    };
+    const contents = new DrawerContents(parts, folders, {
+      width: Math.round((FOLDER.tabWidth - 0.9) * tab),
+      height: Math.round((FOLDER.tab - 0.5) * tab),
+    });
+    this.object.add(contents);
+    for (const material of contents.materials) {
+      material.envMap = this.reflections?.texture ?? null;
+      material.envMapIntensity = this.lights.environmentIntensity;
+    }
+    return contents;
+  }
+
+  private putAway(contents: DrawerContents): void {
+    contents.visible = false;
+    contents.empty(null);
+    if (this.spare.length < 2) this.spare.push(contents);
+    else contents.dispose();
+  }
+
+  private send(pull: Pull, out: boolean, immediate: boolean): void {
+    pull.runner.send(out);
+    this.changed = true;
+    if (immediate || this.reducedMotion) {
+      pull.runner.snap();
+      if (immediate) pull.contents.snap();
+      this.placeDrawer(pull);
+      return;
+    }
+    this.dispatchEvent({ type: 'motion', kind: out ? 'pull' : 'push', strength: 0.7 });
+  }
+
+  private placeDrawer({ index, runner, contents }: Pull): void {
+    const slot = this.plan.slots[index]!;
+    this.placeFace(index, runner.x);
+    contents.position.set(slot.x, faceFoot(slot.row), CABINET.depth + runner.x);
+    this.stirDrawer(slot);
+  }
+
+  /** Has the shadows drawn again where a drawer may be. */
+  private stirDrawer({ x, row }: Slot): void {
+    const foot = faceFoot(row);
+    this.stirred.expandByPoint(v.set(x - 26, foot - 2, CABINET.depth - 2));
+    this.stirred.expandByPoint(v.set(x + 26, foot + FACE.height + 4, this.front + 3));
+  }
+
+  /** Moves drawers and what stands in them. */
+  private slide(dt: number): boolean {
+    let changed = false;
+    for (const [index, nudge] of this.nudges) {
+      if (nudge.value === nudge.goal && !nudge.velocity) {
+        if (!nudge.goal) this.nudges.delete(index);
+        continue;
+      }
+      nudge.step(dt, nudge.goal ? 12 : 8);
+      if (Math.abs(nudge.value - nudge.goal) < 0.003 && Math.abs(nudge.velocity) < 0.02)
+        nudge.snap();
+      if (this.pulls.some((each) => each.index === index)) continue;
+      this.placeFace(index, nudge.value * NUDGE);
+      this.stirDrawer(this.plan.slots[index]!);
+      changed = true;
+    }
+    for (const pull of [...this.pulls]) {
+      const { runner, contents, index } = pull;
+      if (!runner.atRest) {
+        runner.step(dt, (kind, speed) =>
+          this.dispatchEvent({ type: 'motion', kind, strength: Math.min(1, speed / 120) }),
+        );
+        this.placeDrawer(pull);
+        changed = true;
+      } else runner.step(dt);
+      if (contents.step(dt, runner.acceleration)) {
+        this.stirDrawer(this.plan.slots[index]!);
+        changed = true;
+      }
+      const used = this.spreads.some((spread) => spread.pull === pull);
+      if (runner.isOut || !runner.atRest || used) continue;
+      this.pulls.splice(this.pulls.indexOf(pull), 1);
+      this.putAway(contents);
+      changed = true;
+    }
+    return changed;
+  }
+
+  private layFan(spread: Spread): void {
+    const { pull, folder, sheets } = spread;
+    spread.fan = fanOut(sheets.length, this.viewport.width / this.viewport.height);
+    const slot = this.plan.slots[pull.index]!;
+    spread.frame = fanFrame(slot, spread.fan, pull.contents.footOf(folder));
+    this.changed = true;
+  }
+
+  /** Sends the notebooks of a folder back into it. */
+  private dismiss(spread: Spread): void {
+    spread.open = false;
+    const last = spread.sheets.length - 1;
+    for (const each of spread.sheets) {
+      each.wait = Math.min(0.25, (last - each.k) * AFTER * 0.6);
+      each.near.goal = 0;
+    }
+  }
+
+  /** Ends the opening of a folder, wherever its notebooks are. */
+  private close(spread: Spread): void {
+    this.spreads.splice(this.spreads.indexOf(spread), 1);
+    spread.pull.contents.empty(null);
+    for (const { hand } of spread.sheets) hand?.arrive();
+    this.changed = true;
+  }
+
+  private looseOf(bookId: string): Loose | undefined {
+    const its = this.spreads
+      .flatMap(({ sheets }) => sheets)
+      .filter(({ note }) => note.book.id === bookId);
+    return its.find(({ hand }) => hand?.out) ?? its.find(({ spread }) => spread.open) ?? its[0];
+  }
+
+  private inHand(bookId: string): Loose | undefined {
+    const loose = this.looseOf(bookId);
+    return loose?.hand ? loose : undefined;
+  }
+
+  /** Has the notebooks of a folder painted before it is opened. */
+  private prepare(drawerId: string, folderId: string): void {
+    const drawer = this.current.drawers.find(({ id }) => id === drawerId);
+    const folder = drawer?.folders.find(({ id }) => id === folderId);
+    if (folder) this.fronts.want(folder.bookIds.flatMap((id) => this.notes.get(id) ?? []));
+  }
+
+  /** Moves notebooks between folders, fans and the hand, and draws them. */
+  private move(dt: number): boolean {
+    if (!this.spreads.length) {
+      if (!this.loose.count) return false;
+      this.loose.count = 0;
+      return true;
+    }
+    let moving = false;
+    const time = this.reducedMotion ? dt * 3 : dt;
+    for (const spread of [...this.spreads]) {
+      const { pull, open, sheets } = spread;
+      const goal = open ? 1 : 0;
+      const ready = !open || pull.runner.x > ROOM * TRAVEL;
+      // What moves with the drawer moves with it.
+      if (!pull.runner.atRest) moving = true;
+      for (const each of sheets) {
+        if (each.risen !== goal) {
+          moving = true;
+          if (each.wait > 0) each.wait -= ready ? time : 0;
+          else if (ready) {
+            const way = each.risen + (open ? time : -time) / RISE;
+            each.risen = Math.min(1, Math.max(0, way));
+          }
+        }
+        const { near } = each;
+        if (near.value !== near.goal || near.velocity) {
+          near.step(dt, 11);
+          if (Math.abs(near.value - near.goal) < 0.003 && Math.abs(near.velocity) < 0.02)
+            near.snap();
+          moving = true;
+        }
+        if (each.ink < 1 && this.fronts.find(each.note.book.id)) {
+          // Printed at once while nobody can see it, or else quickly.
+          each.ink = each.risen < 0.25 ? 1 : Math.min(1, each.ink + dt * 5);
+          moving = true;
+        }
+        if (each.hand && this.reach(each, each.hand, time)) moving = true;
+      }
+      if (open || sheets.some(({ risen, hand }) => risen > 0 || hand)) continue;
+      this.close(spread);
+      moving = true;
+    }
+    if (!moving && !this.changed) return false;
+    let count = 0;
+    for (const { sheets } of this.spreads)
+      for (const each of sheets) {
+        this.pose(each);
+        if (!each.visible || count >= this.loose.capacity) continue;
+        this.loose.place(count, each.pose, each.note);
+        this.loose.dress(count, each.note);
+        const cell = this.fronts.find(each.note.book.id);
+        const light = SHADE + (1 - SHADE) * smooth(each.hand?.share ?? 0);
+        this.loose.print(count, cell ?? NOTHING, cell ? each.ink : 0, light);
+        this.stirred.expandByPoint(each.pose.position);
+        count++;
+      }
+    this.loose.count = count;
+    if (count) this.stirred.expandByScalar(26);
+    return true;
+  }
+
+  /** Moves a notebook toward the hand, or away from it. Returns false once there is nothing more to see of it. */
+  private reach(loose: Loose, hand: Hand, dt: number): boolean {
+    hand.time += dt;
+    if (hand.out && hand.share === 1) return loose.visible && !this.reducedMotion;
+    // It is drawn out of the folder first.
+    if (hand.out && loose.risen > 0.62) hand.share = Math.min(1, hand.share + dt / TAKE);
+    else if (!hand.out) hand.share = Math.max(0, hand.share - dt / RETURN);
+    if (hand.out && hand.share === 1) {
+      hand.time = 0;
+      hand.arrive();
+    } else if (!hand.out && hand.share === 0) {
+      loose.hand = null;
+      hand.arrive();
+    }
+    return true;
+  }
+
+  /** Works out where a notebook is. */
+  private pose(loose: Loose): void {
+    const { spread, k, risen, near, hand, pose: out } = loose;
+    const { pull, folder, fan, frame } = spread;
+    const slot = this.plan.slots[pull.index]!;
+    const size = sizeOf(loose.note);
+    pull.contents.homeOf(folder, k, out);
+    out.position.add(v.set(slot.x, faceFoot(slot.row), CABINET.depth + pull.runner.x));
+    if (risen > 0) {
+      const place = fan.places[k]!;
+      const across = smoother((risen - 0.22) / 0.78);
+      // Straight up out of the folder, and only then away.
+      out.position.add(v.set(0, 25 * smooth(risen / 0.55), 0).applyQuaternion(out.quaternion));
+      const quaternion = new Quaternion()
+        .setFromAxisAngle(new Vector3(0, 0, 1), place.roll)
+        .multiply(FACING)
+        .premultiply(frame.quaternion);
+      const foot = new Vector3(place.x, place.y, place.z + near.value * NEARER)
+        .applyQuaternion(frame.quaternion)
+        .add(frame.position)
+        .add(v.set(0, -size.height / 2, 0).applyQuaternion(quaternion));
+      out.position.lerp(foot, across);
+      out.quaternion.slerp(quaternion, across);
+    }
+    if (!hand) return;
+    const share = smoother(hand.share);
+    out.position.lerp(hand.at.position, share);
+    out.quaternion.slerp(hand.at.quaternion, share);
+    if (hand.out && hand.share === 1 && !this.reducedMotion) {
+      // A hand is never quite still.
+      const ease = Math.min(1, hand.time / 1.5);
+      out.position.y += ease * 0.25 * Math.sin(1.5 * hand.time);
+      turn.setFromAxisAngle(UP, ease * 0.03 * Math.sin(0.9 * hand.time));
+      out.quaternion.premultiply(turn);
+    }
+    const { position, quaternion } = toReader(this.toWorld(out), size);
+    hand.taken.position.copy(position);
+    hand.taken.quaternion.copy(quaternion);
+  }
+
+  private toWorld(local: Pose): Pose {
+    const quaternion = this.object.getWorldQuaternion(new Quaternion());
+    return {
+      position: this.object.localToWorld(local.position.clone()),
+      quaternion: quaternion.multiply(local.quaternion),
+    };
+  }
+
+  private toLocal(world: Pose): Pose {
+    const quaternion = this.object.getWorldQuaternion(new Quaternion()).invert();
+    return {
+      position: this.object.worldToLocal(world.position.clone()),
+      quaternion: quaternion.multiply(world.quaternion),
+    };
+  }
+
+  /** Finds what the camera looks at, for the light to follow. */
+  private look(camera: PerspectiveCamera): void {
+    const eye = camera.getWorldPosition(new Vector3());
+    const ahead = camera.getWorldDirection(new Vector3());
+    const { outward } = this;
+    const front = this.object.localToWorld(new Vector3(0, 0, CABINET.depth + 12));
+    const toward = -ahead.dot(outward);
+    const depth = eye.clone().sub(front).dot(outward);
+    const distance = toward > 0.05 ? Math.min(1500, Math.max(20, depth / toward)) : 200;
+    this.focus.copy(eye).addScaledVector(ahead, distance);
+    const tall = distance / distanceOf(1);
+    this.radius = Math.round((Math.max(1, camera.aspect) * tall) / 2 / 10) * 10;
+  }
+}
+
+/** Distance at which a ray enters a box, or infinity. */
+function enter(origin: Vector3, direction: Vector3, { min, max }: Box3): number {
+  let [near, far] = [0, Infinity];
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const [from, along] = [origin[axis], direction[axis]];
+    if (Math.abs(along) < 1e-9) {
+      if (from < min[axis] || from > max[axis]) return Infinity;
+      continue;
+    }
+    const [a, b] = [(min[axis] - from) / along, (max[axis] - from) / along];
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+  }
+  return near <= far ? near : Infinity;
+}
+
+export function sameTarget(a: CabinetTarget | null, b: CabinetTarget | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.kind === b.kind &&
+    a.drawerId === b.drawerId &&
+    (a.kind === 'drawer' || a.folderId === (b as typeof a).folderId) &&
+    (a.kind !== 'notebook' || a.bookId === (b as typeof a).bookId)
+  );
 }
