@@ -5,7 +5,7 @@ import { PerspectiveCamera, WebGLRenderer } from 'three';
 import { Writer } from '../src/index.ts';
 import { notebook } from './text.ts';
 
-/** Try ?paragraphs=0 for an empty notebook, or ?page=1024 for smaller pictures of the pages. */
+/** Try ?paragraphs=0 for an empty notebook, ?rows=30 for a long table and long code, or ?page=1024 for smaller pictures of the pages. */
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas')!;
 const button = document.querySelector<HTMLButtonElement>('#write')!;
@@ -14,7 +14,11 @@ renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 renderer.setClearColor('#3b3530');
 renderer.setSize(innerWidth, innerHeight, false);
 
-const book = notebook(Number(query.get('paragraphs') ?? 6));
+const rows = query.get('rows');
+const book = notebook(
+  Number(query.get('paragraphs') ?? 6),
+  rows === null ? undefined : Number(rows),
+);
 const text: ReadingText = {
   id: 'demo-notebook',
   title: book.meta.title,
@@ -74,7 +78,12 @@ async function stop(): Promise<void> {
 
 button.addEventListener('click', () => {
   if (writer) return void stop();
-  writer = new Writer(session, present, { saver, onExit: () => void stop() });
+  const notes = () => [
+    { id: 'seeds', title: 'Seed order', icon: { emoji: '\u{1F331}' } },
+    { id: 'orchard', title: 'The orchard' },
+    { id: 'tools', title: 'Tools to mend' },
+  ];
+  writer = new Writer(session, present, { saver, notes, onExit: () => void stop() });
   writer.addEventListener('change', show);
   show();
 });

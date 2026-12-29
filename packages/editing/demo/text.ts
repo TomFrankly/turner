@@ -19,7 +19,12 @@ const list = (marker: ListBlock['marker'], ...texts: string[]): Block => ({
   marker,
   items: texts.map((text) => {
     const own = paragraph(text);
-    return { id: own.id!, blocks: [own], ...(marker === 'todo' && { checked: false }) };
+    return {
+      id: own.id!,
+      movable: true,
+      blocks: [own],
+      ...(marker === 'todo' && { checked: false }),
+    };
   }),
 });
 
@@ -29,9 +34,69 @@ const PROSE = [
   'Everything on the north side is three weeks behind. The rhubarb does not mind; the beans, I think, have given up.',
 ];
 
-/** An invented notebook, `paragraphs` long. */
-export function notebook(paragraphs = 6): Book {
-  const blocks: Block[] = paragraphs
+function sketch(): string {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [600, 260];
+  const pen = canvas.getContext('2d')!;
+  pen.strokeStyle = '#3f6d63';
+  pen.lineWidth = 4;
+  pen.stroke(
+    new Path2D(
+      'M20 230H580M90 230C110 150 60 120 90 60M90 150c40-10 50-40 50-60M90 120C50 110 40 80 40 60M300 230V70M300 140c50 0 60-30 60-60M300 170c-50 0-60-30-60-60M480 230c0-90 30-90 20-160',
+    ),
+  );
+  return canvas.toDataURL();
+}
+
+/** Everything that can be written besides text. */
+const parts = (rows: number): Block[] => [
+  heading('Sowing'),
+  {
+    type: 'table',
+    id: 'table',
+    headerRow: true,
+    rows: [
+      ['Plant', 'Sown', 'Where'],
+      ['Broad beans', 'February', 'North bed'],
+      ['Sorrel', 'March', 'By the gate'],
+      ...Array.from({ length: rows }, (_, i) => [`Lettuce, row ${i + 1}`, 'April', 'Frame']),
+    ].map((row) => row.map((text) => [{ text }])),
+    rowSources: Array.from({ length: rows + 3 }, (_, i) => ({ id: `row${i}`, editable: true })),
+  },
+  {
+    type: 'callout',
+    id: 'note',
+    icon: '\u2191',
+    blocks: [{ ...paragraph('Water often'), id: 'note' }],
+  },
+  {
+    type: 'code',
+    id: 'code',
+    language: 'javascript',
+    text: [
+      'const beds = 4;',
+      ...Array.from({ length: rows }, (_, i) => `sow(beds, ${i + 1});`),
+      '',
+      'water(beds);',
+    ].join('\n'),
+    editable: true,
+    captionEditable: true,
+  },
+  {
+    type: 'image',
+    id: 'sketch',
+    src: sketch(),
+    width: 600,
+    height: 260,
+    removable: 'sketch',
+    captionEditable: true,
+  },
+  list('bullet', 'Rake', 'Hoe', 'Twine'),
+];
+
+/** An invented notebook, `paragraphs` long. `rows` of a table and of code are added to what every note can have. */
+export function notebook(paragraphs = 6, rows?: number): Book {
+  const text: Block[] = paragraphs
     ? [
         paragraph(PROSE[0]!),
         heading('This week'),
@@ -42,7 +107,9 @@ export function notebook(paragraphs = 6): Book {
         ),
       ]
     : [paragraph('')];
+  const blocks = rows === undefined ? text : [...parts(rows), ...text];
   return {
+    ...(rows !== undefined && { writing: { title: [{ text: 'Garden Notes' }] } }),
     meta: { title: 'Garden Notes', author: '', language: 'en' },
     sections: [{ id: 'notes', kind: 'chapter', blocks }],
   };
