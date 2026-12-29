@@ -172,19 +172,41 @@ tags is in several drawers, and one without is in the last, "Unfiled". `file()` 
 | Notes       | Title    | Title                |                                                              |
 | Notes       | Tags     | Relation to **Tags** | The drawers that a note is in                                |
 | Notes       | Book     | Files                | As for books: written by the Worker, and needed to read them |
-| Notes       | Date     | Date                 | Shown on the front                                           |
+| Notes       | Edits    | Text                 | To [write](#writing-in-books), and to add notes              |
+| Notes       | Date     | Date                 | Shown on the front. A new note gets the day it is made       |
 | Notes       | Colour   | Text                 | Of the notebook: `#2f5a6b`                                   |
 | Notes       | Cover    | Files                | An uploaded image                                            |
 | Tags        | Title    | Title                | On the label of the drawer, with the icon of the page        |
 | Tags        | Colour   | Text                 | `#5b7f4a`                                                    |
 
 Type `/filing-cabinet` on a page, choose both data sources under **Data access**, and match the properties.† The block asks
-for permission to read both.
+for permission to read both, to change pages in them and to add some.†
 
 The Worker serves notes as it serves books, with no change: give its connection access to the data source of notes, name
 the property **Book**, and run `bindPages` for that data source too. The Worker itself does not read the tags.
 
 Without WebGL 2, or if the cabinet cannot be drawn, the drawers are a list that can be unfolded.
+
+### New notes and drawers
+
+A reader can add a note to a drawer, add a drawer, and change what is on its label, which is the title of the tag's page. The
+block does this itself with the reader's own access, through `createPage()` and `updateByKey()`, so Notion shows the reader
+as the author. This has been tried in the dev shell, not in Notion.†
+
+- A new note gets its title, its drawer as a relation, today's date by the reader's clock, and a colour if one is given. A
+  property that the data source does not have or that is not matched is left out. "Unfiled" gives no relation.
+- New notes are offered only if **Edits** and **Book** are matched, as the note could not be written in otherwise. A new
+  drawer or label needs the tags alone.
+- A block cannot find out what its viewer may do. So everything is offered until Notion refuses it. If it says that the
+  block is not allowed to, or that the viewer is not, that offer goes until the block is loaded again.
+- The new row is shown as soon as Notion has made it, and until the answer to the query has it too.
+- **The note can be written in at once**, before the Worker has seen the page. What is written goes into **Edits**, and
+  waits there. The browser remembers which pages it made (`turner:made:<page>` in its storage) until their book arrives.
+  Any other browser shows the note as one without a text until then.
+- The Worker publishes a page with nothing on it as an empty book if the page has **Edits**. Blank pages from before that
+  can be written in after another run of `bindPages`.
+- If Notion does not answer within 30 seconds, it may have made the page all the same. The block says so and does not try
+  again by itself, since that could make a second one.
 
 ### Relations
 
@@ -286,9 +308,14 @@ once or twice is unknown. The block sees by its data sources which one it is.
 
 In Notion, type `/bookshelf` on a page, then choose the data source and match its properties under **Data access**.†
 
-The block asks for two permissions, to read the pages of that data source and to fetch from Notion's file store. A
+The block asks for permission to read the pages of that data source, to change them, and to fetch from Notion's file store;
+the filing cabinet also to add pages. A
 workspace owner has to allow the file store under **Settings → Workers → Workspace-approved domains**, and each viewer
 approves the block once.†
+
+If a new version asks for more than the last, reload the page after deploying and approve it again. Until then Notion
+answers `grant_required` to what is new, and the rest goes on working.† What is matched under **Data access** stays, as long
+as the keys do.
 
 `src/config.ts` names the file store of workspaces hosted in the United States. For another region, change `filesHost`
 before deploying:
@@ -392,6 +419,7 @@ The alternatives are worse or larger:
   requests, and 0.1 to 2 seconds of computing.
 - To know whether an image has changed, the Worker downloads it on every run.
 - Transcripts of meetings are left out; summaries and notes are kept.
+- A page without any text has no book, unless it has a property **Edits**: then its book is empty, to be written in.
 - Every book is hyphenated as English.
 
 ## Writing in books
@@ -485,6 +513,9 @@ a block may change the properties of a page, with the reader's own access, but n
   addition. A run that finds the line of another waits; a line left by a run that was cut off lapses after 45 seconds. The
   same new paragraph could still be added twice if a request of one run is held up for longer than that second and a half.
   Nothing would be lost.
+- The first run for a new page may meet the first words written in it. Publishing the empty book takes the same line, so it
+  cannot take the place of a book that has those words. If the line itself is written over the edits, the block puts them
+  back when it next hears of the row, or within a minute, and they are carried out once.
 - So it could if a run is cut off right after an addition, and the page is changed around the new paragraph before the
   next run, which otherwise recognizes it.
 - Between the Worker's last look at a block and its change lies a fraction of a second. What someone types in that block in
