@@ -90,8 +90,11 @@ class Replay {
       if (block && known.includes(block.text)) {
         block.text = text;
         if (language !== undefined) block.language = language;
+        if (block.language === PLAIN) delete block.language;
       } else if (text !== '')
-        this.#copy(id, { block: { type: 'code', text, ...(language && { language }) } });
+        this.#copy(id, {
+          block: { type: 'code', text, ...(language && language !== PLAIN && { language }) },
+        });
     }
     for (const [id, { known, inlines }] of captions) {
       const block = this.#block(id, 'image') ?? this.#block(id, 'code');
@@ -237,6 +240,9 @@ class Replay {
   }
 }
 
+/** Books say nothing of the language of such code. */
+const PLAIN = 'plain text';
+
 type Text = Extract<Block, { type: 'paragraph' | 'heading' }>;
 const isText = (block: Block): block is Text =>
   (block.type === 'paragraph' || block.type === 'heading') && block.editable === true;
@@ -276,7 +282,9 @@ function made(insert: Insert): Entry {
   if (insert.kind === 'divider') return { block: { type: 'divider', id } };
   const { text, language } = insert;
   const about = { id, editable: true, captionEditable: true } as const;
-  return { block: { type: 'code', text, ...(language && { language }), ...about } };
+  return {
+    block: { type: 'code', text, ...(language && language !== PLAIN && { language }), ...about },
+  };
 }
 
 function words(kind: BlockKind, inlines: Inline[], id = '', checked = false): Entry {
