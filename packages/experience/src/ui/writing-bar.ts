@@ -1,6 +1,7 @@
 import type { InlineStyle, SaveState, TextKind } from '@turner/core';
 import { button } from './controls.ts';
 import { element } from './dom.ts';
+import { icon } from './icons.ts';
 
 export interface WritingBarHandlers {
   style(style: InlineStyle): void;
@@ -20,14 +21,15 @@ export interface AtCaret {
 
 const COMMAND = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl+';
 
-const STYLES: [InlineStyle, string, string][] = [
-  ['bold', 'B', `Bold (${COMMAND}B)`],
-  ['italic', 'I', `Italic (${COMMAND}I)`],
+const STYLES: [InlineStyle, () => string | Node, string][] = [
+  ['bold', () => 'B', `Bold (${COMMAND}B)`],
+  ['italic', () => 'I', `Italic (${COMMAND}I)`],
 ];
-const KINDS: [TextKind, string, string][] = [
-  ['heading2', 'H', 'Heading'],
-  ['bullet', '•', 'List'],
-  ['todo', '☐', 'To-do'],
+const KINDS: [TextKind, () => string | Node, string][] = [
+  ['heading2', () => 'H', 'Heading'],
+  ['bullet', () => icon('bullet'), 'List'],
+  ['number', () => icon('number'), 'Numbered list'],
+  ['todo', () => icon('todo'), 'To-do'],
 ];
 
 /** At the top of the page, where no keyboard covers it. */
@@ -39,15 +41,18 @@ export class WritingBar {
   });
   readonly #styles: Map<InlineStyle, HTMLButtonElement>;
   readonly #kinds: Map<TextKind, HTMLButtonElement>;
-  readonly #undo = tool('↶', `Undo (${COMMAND}Z)`);
-  readonly #redo = tool('↷', `Redo (${COMMAND}Shift+Z)`);
+  readonly #undo = tool(icon('undo'), `Undo (${COMMAND}Z)`);
+  readonly #redo = tool(icon('redo'), `Redo (${COMMAND}Shift+Z)`);
   readonly #state = element('span', { class: 'state', role: 'status' });
 
   constructor(handlers: WritingBarHandlers) {
-    const make = <T extends string>(tools: [T, string, string][], use: (name: T) => void) =>
+    const make = <T extends string>(
+      tools: [T, () => string | Node, string][],
+      use: (name: T) => void,
+    ) =>
       new Map(
         tools.map(([name, sign, label]) => {
-          const made = tool(sign, label);
+          const made = tool(sign(), label);
           made.dataset.tool = name;
           made.addEventListener('click', () => use(name));
           return [name, made] as const;
@@ -97,8 +102,9 @@ function wordsFor(state: SaveState): string {
   return state.kind === 'saving' ? 'Saving…' : 'Saved';
 }
 
-function tool(sign: string, label: string): HTMLButtonElement {
-  const made = button(sign, label);
+function tool(sign: string | Node, label: string): HTMLButtonElement {
+  const made = button('', label);
+  made.append(sign);
   made.setAttribute('aria-label', label);
   return made;
 }
