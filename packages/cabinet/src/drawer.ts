@@ -1,4 +1,4 @@
-import type { DrawerPlan } from '@turner/library';
+import type { DrawerPlan, FolderPlan } from '@turner/library';
 import { Spring } from '@turner/scene';
 import { type Pose, Sheet } from '@turner/shelf/parts';
 import {
@@ -70,9 +70,18 @@ const X = new Vector3(1, 0, 0);
 const matrix = new Matrix4();
 const position = new Vector3();
 const quaternion = new Quaternion();
-const bent = new Quaternion();
 const ONE = new Vector3(1, 1, 1);
-const NONE = new Vector3();
+const NOWHERE = new Matrix4().makeScale(0, 0, 0);
+const sticker = new Matrix4();
+
+/** Where the paper on a tab is, in the frame of the folder's back. @param tab its place @param bow of the card */
+export function stickerAt(tab: number, bow: number, out: Matrix4): Matrix4 {
+  const middle = FOLDER.back + FOLDER.tab / 2 - 0.12;
+  const t = Math.min(1.1, middle / FOLDER.back);
+  // The card is bent there.
+  const slope = (bow * 4 * (1 - 2 * t)) / FOLDER.back;
+  return out.makeRotationX(Math.atan(slope)).setPosition(tab, middle, bow * 4 * t * (1 - t) + 0.07);
+}
 
 /**
  * What is behind the face of a drawer: the tray, folders and the notebooks in them. Its frame has the middle of
@@ -96,6 +105,8 @@ export class DrawerContents extends Group {
   gap: number | null = null;
   /** Folders whose notebooks are elsewhere. */
   private readonly emptied = new Set<number>();
+  /** Folders that are somewhere else themselves. */
+  private readonly lifted = new Set<number>();
   /** Folders swing when the drawer is moved: two pendulums, of which each folder is a mixture. */
   private readonly swing = [
     { x: 0, v: 0, rate: 9, damping: 0.3 },
@@ -156,11 +167,11 @@ export class DrawerContents extends Group {
     return this.plan?.id ?? null;
   }
 
-  /** @param notes of a folder, in the order in which they leave it */
-  fill(plan: DrawerPlan, notes: (bookIds: readonly string[]) => Note[]): void {
+  /** @param notes of a folder, in the order in which they are in it */
+  fill(plan: DrawerPlan, notes: (folder: FolderPlan) => Note[]): void {
     const same = this.plan?.id === plan.id;
     this.plan = plan;
-    this.notes = plan.folders.map(({ bookIds }) => notes(bookIds));
+    this.notes = plan.folders.map(notes);
     this.stand = standFolders(this.notes.map(({ length }) => length));
     const heads = headsOf(this.stand);
     this.folders = plan.folders.map((_, i) => ({
@@ -171,6 +182,7 @@ export class DrawerContents extends Group {
     }));
     this.gap = null;
     this.emptied.clear();
+    this.lifted.clear();
     const color = new Color();
     this.folders.forEach(({ tab, bow }, i) => {
       this.traits.setXYZ(i, tab, bow, chance(i + 0.5));
@@ -190,8 +202,8 @@ export class DrawerContents extends Group {
   }
 
   /** Puts the notebooks of its folders in another order. */
-  arrange(notes: (bookIds: readonly string[]) => Note[]): void {
-    this.notes = this.plan?.folders.map(({ bookIds }) => notes(bookIds)) ?? [];
+  arrange(notes: (folder: FolderPlan) => Note[]): void {
+    this.notes = this.plan?.folders.map(notes) ?? [];
     this.dress();
     this.stale = true;
   }
@@ -245,6 +257,31 @@ export class DrawerContents extends Group {
     if (emptied) this.emptied.add(index);
     else this.emptied.delete(index);
     this.stale = true;
+  }
+
+  /** Leaves out a folder with all that is in it, as something else draws it. */
+  lift(index: number, lifted: boolean): void {
+    this.empty(index, lifted);
+    if (lifted === this.lifted.has(index)) return;
+    if (lifted) this.lifted.add(index);
+    else this.lifted.delete(index);
+    this.stale = true;
+  }
+
+  /** Back and front of a folder as they are now. */
+  flapsOf(index: number): [Leaning, Leaning] {
+    return [this.leaning(index, 0), this.leaning(index, 1)];
+  }
+
+  /** What tells a folder from others, for `TRAITS`. */
+  traitsOf(index: number): [number, number, number] {
+    const { tab, bow } = this.folders[index]!;
+    return [tab, bow, chance(index + 0.5)];
+  }
+
+  /** What is written on the tab of a folder, on paper of its own. */
+  stickerOf(index: number): InstancedMesh {
+    return papers(STICKER, this.sheet, this.tabs.material as MeshStandardMaterial, 1, index);
   }
 
   snap(): void {
@@ -370,7 +407,7 @@ export class DrawerContents extends Group {
     const head = (i: number) => this.folders[i]!.head[calm ? 'goal' : 'value'];
     const mix = 0.25 + 0.5 * chance(index + 60);
     const swung = this.swing[0]!.x * mix + this.swing[1]!.x * (1 - mix);
-    const open = this.gap === index && this.emptied.has(index);
+    const open = this.gap === index && this.emptied.has(index) && !this.lifted.has(index);
     const swing = calm ? 0 : MathUtils.clamp(swung, -3, 3);
     return leaningOf(this.stand, head, index, share, open, swing);
   }
@@ -388,18 +425,11 @@ export class DrawerContents extends Group {
         position.set(0, lift, 0).applyQuaternion(quaternion);
         position.y += FOOT;
         position.z -= foot;
-        mesh.setMatrixAt(i, matrix.compose(position, quaternion, ONE));
+        matrix.compose(position, quaternion, ONE);
+        mesh.setMatrixAt(i, this.lifted.has(i) ? NOWHERE : matrix);
         if (share) continue;
-        const middle = FOLDER.back + FOLDER.tab / 2 - 0.12;
-        const t = Math.min(1.1, middle / FOLDER.back);
-        position.set(tab, middle, bow * 4 * t * (1 - t) + 0.07).applyMatrix4(matrix);
-        // The card is bent there.
-        const slope = (bow * 4 * (1 - 2 * t)) / FOLDER.back;
-        quaternion.multiply(bent.setFromAxisAngle(X, Math.atan(slope)));
-        this.tabs.setMatrixAt(
-          i,
-          matrix.compose(position, quaternion, this.unpainted.includes(i) ? NONE : ONE),
-        );
+        const hidden = this.unpainted.includes(i) || this.lifted.has(i);
+        this.tabs.setMatrixAt(i, hidden ? NOWHERE : matrix.multiply(stickerAt(tab, bow, sticker)));
       }
       const inside = this.notes[i]!;
       for (let j = 0; j < PLACES; j++) {

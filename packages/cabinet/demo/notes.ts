@@ -31,6 +31,15 @@ const ENDINGS = [
 ];
 const SIGNS = ['🌱', '📌', '🍞', '🪵', '🎼', '🧵', '🔑'];
 
+/** Titles that are harder to set, among the others. */
+const UNUSUAL = [
+  'Which of the apple trees along the north wall were grafted, and what onto, as far as anyone knows',
+  '茶园里的春天',
+  'Crème brûlée à la façon de l’été, façonnée à Łódź',
+  'Überraschungskuchenrezeptsammlungsverzeichnisnachtrag',
+  'Зимний сад',
+];
+
 /** Invented notes and tags. The first of each are the same however many are asked for. */
 export function invent(notes: number, tags: number): { notes: FiledNote[]; tags: FilingTag[] } {
   const chosen = Array.from({ length: tags }, (_, i): FilingTag => {
@@ -50,9 +59,14 @@ export function invent(notes: number, tags: number): { notes: FiledNote[]; tags:
       const ending = ENDINGS[(i * 5 + Math.floor(i / 25)) % ENDINGS.length]!;
       const book: ShelfBook = {
         id: `note-${i}`,
-        title: `${opening} ${ending}`.trim(),
+        title:
+          i % 9 === 4
+            ? UNUSUAL[Math.floor(i / 9) % UNUSUAL.length]!
+            : `${opening} ${ending}`.trim(),
         author: '',
-        date: new Date(Date.UTC(2024, 0, 3 + i * 2)).toISOString().slice(0, 10),
+        ...(i % 5 !== 2 && {
+          date: new Date(Date.UTC(2024, 0, 3 + i * 2)).toISOString().slice(0, 10),
+        }),
         wordCount: 90 + ((i * 7919) % 14000),
         ...(i % 3 === 0 && { icon: { emoji: SIGNS[i % SIGNS.length]! } }),
       };

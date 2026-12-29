@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { fanOut } from '../src/fan.ts';
 import { heightOf, legible, planCabinets, TRAVEL } from '../src/layout.ts';
+import { roomView } from '../src/views.ts';
 import { headsOf, standFolders } from '../src/leaning.ts';
 import { Runner } from '../src/runner.ts';
-import { fanFrame, fanOverflow, fanView, roomView } from '../src/views.ts';
 
 const WIDE = { width: 900, height: 520 };
 const PHONE = { width: 390, height: 624 };
@@ -96,32 +95,5 @@ describe('Runner', () => {
       return runner.x;
     };
     expect(Math.abs(at(1 / 120) - at(1 / 20))).toBeLessThan(1.5);
-  });
-});
-
-describe('fanOut', () => {
-  it.each([1, 2, 8, 13, 24])('leaves the title of each of %i notebooks uncovered', (count) => {
-    for (const { width, height } of [WIDE, PHONE]) {
-      const { places } = fanOut(count, width / height);
-      expect(places).toHaveLength(count);
-      for (const [i, a] of places.entries())
-        for (const b of places.slice(i + 1))
-          expect(Math.abs(a.x - b.x) > 14.8 || Math.abs(a.y - b.y) > 14).toBe(true);
-    }
-  });
-
-  it('has fewer columns in a tall picture than in a wide one', () => {
-    expect(fanOut(8, 390 / 624).columns).toBeLessThan(fanOut(8, 1.7).columns);
-  });
-
-  it('can be looked at from top to bottom when it is larger than the picture', () => {
-    const fan = fanOut(24, 390 / 420);
-    const small = { width: 390, height: 420 };
-    const frame = fanFrame({ cabinet: 0, row: 1, x: 0 }, fan, 30);
-    const over = fanOverflow(fan, small);
-    expect(over).toBeGreaterThan(0);
-    const [top, foot] = [fanView(frame, fan, small, 0), fanView(frame, fan, small, over)];
-    expect(top.target.distanceTo(foot.target)).toBeCloseTo(over);
-    expect(top.target.y).toBeGreaterThan(foot.target.y);
   });
 });

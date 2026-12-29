@@ -1,16 +1,14 @@
 import type { BookSize, ShelfBook } from '@turner/core';
 import { type CoverImage, loadCoverImage, loadFonts } from '@turner/cover';
-import { type DrawerPlan, type Filing, UNFILED_DRAWER } from '@turner/library';
+import { type DrawerPlan, type Filing, type FolderPlan, UNFILED_DRAWER } from '@turner/library';
 import { type Quality, QUALITY, Spring } from '@turner/scene';
 import type { Mood, Pose, RenewPicture } from '@turner/shelf';
 import {
   Atmosphere,
   bakeReflections,
   brass,
-  copyPose,
   fromReader,
   Lights,
-  pose,
   Setting,
   Sheet,
   smooth,
@@ -37,12 +35,23 @@ import {
 } from 'three';
 import { manila, manilaShadow } from './card.ts';
 import { paintCard, paperMaterial, papers } from './cards.ts';
-import { CABINET_FONTS } from './fonts.ts';
+import { writeDates } from './contents-list.ts';
+import { CABINET_FONTS, loadHand } from './fonts.ts';
 import { DrawerContents, type DrawerParts } from './drawer.ts';
-import { type Fan, fanOut, type FanPlace } from './fan.ts';
-import { arrange, departures, FLIGHT, flightPose, type Party, thumb, tick } from './flight.ts';
+import { BEHIND, flickFrame, flickRange, flickSpot } from './flick.ts';
+import {
+  arrange,
+  departures,
+  FLIGHT,
+  flightPose,
+  type Party,
+  SEEN,
+  thumb,
+  tick,
+} from './flight.ts';
 import { Fronts } from './fronts.ts';
 import { WrittenCard } from './label.ts';
+import { LaidFolder } from './laid-folder.ts';
 import { CARD, CARD_HEIGHT, carcase, face, follower, hardware, runners, tray } from './joinery.ts';
 import {
   CABINET,
@@ -55,7 +64,7 @@ import {
   TRAVEL,
   type Viewport,
 } from './layout.ts';
-import { PLACES } from './leaning.ts';
+import { FOOT, PLACES } from './leaning.ts';
 import { Notebooks } from './notebooks.ts';
 import {
   BLANK_NOTE,
@@ -66,11 +75,12 @@ import {
   PictureBox,
   sizeOf,
 } from './notes.ts';
+import { SHOWN } from './pile.ts';
 import { Seats } from './seats.ts';
 import { cutBoards, Oak } from './oak.ts';
-import { tableTop } from './table.ts';
-import { advance, direct, fanPose, handPose } from './reach.ts';
+import { Table } from './table.ts';
 import { Runner } from './runner.ts';
+import { copyPose, handPose, pose, RETURN, type Spot, spotPose, TAKE } from './spots.ts';
 import type {
   CabinetEventMap,
   CabinetSceneOptions,
@@ -80,31 +90,43 @@ import type {
   LabelDraft,
   TakenNotebook,
 } from './types.ts';
-import { distanceOf, fanFrame, tableAt } from './views.ts';
+import { distanceOf, flickView, laidView, listIn, tableAt, type View } from './views.ts';
 
 /** Resolution of what is lettered and printed, in pixels a cell or a centimetre, and how many fronts are kept. */
 const PRINT: Record<
   Quality,
-  { front: { width: number; height: number }; fronts: number; tab: number; card: number }
+  {
+    front: { width: number; height: number };
+    fronts: number;
+    tab: number;
+    card: number;
+    list: number;
+  }
 > = {
-  least: { front: { width: 256, height: 364 }, fronts: 24, tab: 20, card: 14 },
-  low: { front: { width: 352, height: 500 }, fronts: 26, tab: 24, card: 18 },
-  medium: { front: { width: 448, height: 638 }, fronts: 40, tab: 34, card: 26 },
-  high: { front: { width: 576, height: 820 }, fronts: 48, tab: 40, card: 30 },
+  least: { front: { width: 256, height: 364 }, fronts: 20, tab: 20, card: 14, list: 28 },
+  low: { front: { width: 352, height: 500 }, fronts: 22, tab: 24, card: 18, list: 36 },
+  medium: { front: { width: 448, height: 638 }, fronts: 30, tab: 34, card: 26, list: 42 },
+  high: { front: { width: 576, height: 820 }, fronts: 36, tab: 40, card: 30, list: 48 },
 };
+/** Notebooks that are drawn outside of folders at the most, while one folder is exchanged for another. */
+const LOOSE_ONES = 40;
 /** The cards of all drawers together take no more than this, bytes with mipmaps. */
 const CARD_BYTES = 12e6;
 
 /** A drawer is drawn out this far under the pointer, cm. */
 const NUDGE = 1.7;
-/** Share of the sun that falls on a fan, which the reader stands before: white labels would glare in all of it. */
+/** Share of the sun that falls on what the reader stands before: white labels would glare in all of it. */
 const SHADE = 0.42;
 /** Colour of a folder that is as new as what will be in it. */
 const BUFF = '#e2c48d';
 /** How much faster notebooks come out while one is waited for. */
 const HASTE = 1.5;
-/** Share of its way to the fan from which a notebook no longer moves with the drawer. */
+/** Share of its way from which a notebook no longer moves with the drawer. */
 const LOOSE = 0.2;
+/** How far one is drawn up before it goes to the hand: from the others in a crate, or out of a folder, cm. */
+const DRAWN = { crate: 6, folder: 27 };
+/** The hand waits until one that is on its way back is this near to its place. */
+const NEAR = { pile: 0.45, crate: 0.001 };
 /** Share of its travel at which a drawer is far enough out for notes to rise. */
 const ROOM = 0.72;
 
@@ -124,8 +146,14 @@ interface Spread extends Party {
   folder: number;
   folderId: string;
   open: boolean;
-  fan: Fan;
+  /** The folder itself, on the table; otherwise it stays in the drawer, and its notebooks stand over it. */
+  laid: LaidFolder | null;
+  /** Nothing but one notebook goes from the drawer to the hand. */
+  direct: boolean;
+  /** The plane in which they are laid out. */
   frame: Pose;
+  /** Number of the one in front, of those that are flicked through. */
+  focus: Spring;
   sheets: Loose[];
   /** Shut at once, with a notebook still in the hand. */
   gone: boolean;
@@ -134,7 +162,7 @@ interface Spread extends Party {
 /** The hand that a notebook is in, on its way to or coming from. */
 interface Hand {
   at: Pose;
-  /** 0 in the fan, 1 in the hand. */
+  /** 0 in its place, 1 in the hand. */
   share: number;
   way: 1 | 0 | -1;
   out: boolean;
@@ -150,15 +178,12 @@ interface Loose {
   spread: Spread;
   /** Place in the folder. */
   k: number;
-  place: FanPlace;
   size: BookSize;
-  /** How many leave the folder before it. */
-  turn: number;
-  /** 0 in the folder, 1 in the fan. */
+  /** 0 in the folder, 1 out of it. */
   risen: number;
   /** Pointed at. */
   wanted: boolean;
-  /** 0 in its row, 1 drawn up out of it. */
+  /** 0 in its place, 1 drawn up under the pointer. */
   drawn: Spring;
   hand: Hand | null;
   visible: boolean;
@@ -173,8 +198,12 @@ const NOTHING = new Float32Array(4);
 const turn = new Quaternion();
 const v = new Vector3();
 const matrix = new Matrix4();
-const inFan = pose();
+const rest = pose();
 const home = pose();
+const spare = pose();
+const UPRIGHT = pose();
+const RIGHT = new Vector3(1, 0, 0);
+const spot: Spot = { x: 0, y: 0, z: 0, roll: 0, lean: 0 };
 
 /**
  * Filing cabinets with what is in them, the room and its light. Belongs in any scene. In its frame, in centimetres,
@@ -198,8 +227,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private readonly seats = new Seats();
   private offers: { notes: boolean; drawers: boolean; names: boolean };
   private view: FolderView;
+  private readonly newNote: string;
   private readonly blank = blankNote();
-  private readonly ownTable: InstancedMesh | null = null;
+  private readonly ownTable: Table | null = null;
   private written: WrittenCard | null = null;
   private draft: LabelDraft | null = null;
   /** The blank drawer that is being given a name, by its number among the blanks. */
@@ -249,6 +279,12 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private readonly nudges = new Map<number, Spring>();
   private hovered: CabinetTarget | null = null;
   private opened: string | null = null;
+  /** What is pointed at in a pile is to be laid on top. */
+  private sliding = false;
+  /** The folder that is to be opened once it is shut. */
+  private again: string | null = null;
+  /** Ids of the notebooks on top of piles that have been shuffled, by the id of their folder. */
+  private readonly shuffled = new Map<string, string[]>();
 
   private readonly dusk: Spring;
   private time = 0;
@@ -271,6 +307,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       names: options.canRename ?? false,
     };
     this.view = options.folderView ?? 'contents';
+    this.newNote = options.newNote ?? 'New note…';
     this.quality = QUALITY[quality];
     this.print = PRINT[quality];
     this.viewport = options.viewport ?? { width: 960, height: 600 };
@@ -280,7 +317,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 
     this.pictures = new PictureBox(options.artwork, options.renewIcon);
     this.fronts = new Fronts(this.print.front, this.print.fronts, this.pictures);
-    this.loose = new Notebooks(this.fronts.capacity * 3, false);
+    this.loose = new Notebooks(LOOSE_ONES, false);
     this.loose.sheet = this.fronts.texture;
     this.setting = new Setting(plain ? 'plain' : 'room');
     this.lights = new Lights({
@@ -294,14 +331,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.object.add(this.setting, this.lights, this.loose);
     if (this.atmosphere) this.object.add(this.atmosphere);
     if (options.desk) this.table.add(options.desk);
-    else this.table.add((this.ownTable = tableTop(this.oak)));
+    else this.table.add((this.ownTable = new Table(this.oak)));
     this.object.add(this.table);
     this.know(options.books);
     this.file(options.filing);
     this.furnish();
 
     const lettered = new Promise<void>((resolve) => (this.onLettered = resolve));
-    const fonts = loadFonts(CABINET_FONTS);
+    const fonts = Promise.all([loadFonts(CABINET_FONTS), loadHand()]);
     const assets = Promise.all([
       this.oak.load(),
       this.setting.load(),
@@ -322,10 +359,16 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return this.view;
   }
 
+  /** An open folder is put away and opened again in the other way. */
   set folderView(view: FolderView) {
     if (view === this.view) return;
     this.view = view;
     this.changed = true;
+    for (const { contents } of this.pulls) contents.arrange(this.inFolder);
+    const { opened } = this;
+    if (opened === null) return;
+    this.open(null);
+    this.again = opened;
   }
 
   get canMakeNotes(): boolean {
@@ -370,12 +413,13 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** What is drawn and stored, for tuning. */
   get statistics() {
     const tabs = this.allContents().reduce((sum, { bytes }) => sum + bytes, 0);
+    const lists = this.spreads.reduce((sum, { laid }) => sum + (laid?.page.bytes ?? 0), 0);
     return {
       drawers: this.current.drawers.length,
       notes: this.notes.size,
       cabinets: this.plan.cabinets,
       loose: this.loose.count,
-      textureBytes: this.fronts.bytes + tabs + (this.labelSheet?.bytes ?? 0),
+      textureBytes: this.fronts.bytes + tabs + lists + (this.labelSheet?.bytes ?? 0),
     };
   }
 
@@ -405,6 +449,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const { openDrawer, opened } = this;
     const label = this.openLabel;
     const held = this.spreads.flatMap(({ sheets }) => sheets).find(({ hand }) => hand?.out);
+    const directly = held?.spread.direct ?? false;
+    for (const spread of this.spreads) this.remember(spread);
     const hand = held?.hand ?? null;
     this.hover(null);
     this.know(books);
@@ -424,19 +470,23 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     // What is held may be filed elsewhere from now on, as when its title has changed.
     const folder =
       opened === null
-        ? undefined
+        ? directly
+          ? (filed ?? plan.folders[0])
+          : undefined
         : filed && !holds(plan, opened, its!)
           ? filed
           : (plan.folders.find(({ id }) => id === opened) ??
             plan.folders.find((each) => each.label === label));
     if (!folder) return;
-    this.open(folder.id, { immediate: true });
+    if (directly) this.spill(folder.id, its!);
+    else this.open(folder.id, { immediate: true });
     if (!held) return;
     // What is in the hand stays there. A note that the filing does not know of yet has the place of the blank one.
     const again = this.looseOf(held.note.book.id) ?? this.looseOf(BLANK_NOTE);
     if (!again) return;
     again.note = held.note;
     again.size = held.size;
+    this.bring(again);
     again.hand = hand;
     again.visible = held.visible;
   }
@@ -448,11 +498,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const plan = planCabinets(this.current.drawers.length, viewport, this.spareDrawers);
     if (plan.cabinets === cabinets && plan.rows === rows) {
       this.table.position.copy(tableAt(plan, viewport));
-      for (const { contents } of this.pulls) contents.arrange(this.leaving);
-      for (const spread of this.spreads) {
-        this.layFan(spread);
-        if (spread.clock < spread.departures.end) spread.wait = Infinity;
-      }
+      for (const { laid } of this.spreads) laid?.arrange(listIn(viewport));
+      this.changed = true;
       return false;
     }
     this.refill();
@@ -502,9 +549,69 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return new Vector3(at.x, faceFoot(at.row) + CARD_HEIGHT, z);
   }
 
-  /** @internal The fan of the open folder. */
-  get fan(): { fan: Fan; frame: Pose } | null {
-    return this.spreads.find(({ open }) => open) ?? null;
+  private get spread(): Spread | undefined {
+    return this.spreads.find(({ open, direct }) => open && !direct);
+  }
+
+  /** @internal The view of the open folder. */
+  folderLook(viewport: Viewport): View | null {
+    const { spread } = this;
+    if (!spread) return null;
+    return spread.laid
+      ? laidView(this.table.position, viewport)
+      : flickView(spread.frame, viewport);
+  }
+
+  /**
+   * @internal A folder on its way between the drawer and the table: share of the way, and where it will be some seconds
+   * from now, in the frame of the cabinets. Null if nobody has to look after one.
+   */
+  carried(seconds: number): { share: number; at: Vector3 } | null {
+    const all = this.spreads.filter((each) => each.laid && !each.gone);
+    const [one] = all;
+    if (!one?.laid) return null;
+    const { laid } = one;
+    // Where one leaves and another comes, the table is looked at.
+    if (all.length > 1) return { share: 1, at: this.table.position.clone() };
+    return { share: laid.share, at: laid.ahead(seconds, one.open, new Vector3()) };
+  }
+
+  /** @internal How far the open folder can be gone through: down its list in cm, or by the number of notebooks. */
+  get folderReach(): number {
+    const { spread } = this;
+    if (!spread) return 0;
+    return spread.laid ? spread.laid.page.overflow : Math.max(0, spread.sheets.length - 1);
+  }
+
+  /** @internal Goes through the open folder, up to `folderReach`. */
+  leaf(to: number): void {
+    const { spread } = this;
+    if (spread?.laid) spread.laid.page.scroll = to;
+    else if (spread && this.isSettled(spread) && !spread.sheets.some(({ hand }) => hand))
+      spread.focus.goal = to;
+  }
+
+  /** @internal Where to `leaf` to so that a notebook is in view, coming from somewhere else. */
+  leafTo(target: CabinetTarget, from: number): number {
+    const { spread } = this;
+    const its = spread?.sheets.find(({ note }) => isOf(target, note));
+    if (!its) return from;
+    return spread!.laid ? spread!.laid.page.reveal(its.k, from) : its.k;
+  }
+
+  /** @internal Whether a notebook of the open folder can be told from others now. */
+  shows(target: CabinetTarget): boolean {
+    const { spread } = this;
+    const its = spread?.sheets.find(({ note }) => isOf(target, note));
+    if (!its) return false;
+    if (spread!.laid) return spread!.laid.page.inView.includes(its.k);
+    const [from, to] = flickRange(spread!.sheets.length, spread!.focus.goal);
+    return its.k >= from && its.k < to;
+  }
+
+  /** @internal Whether a ray meets the list of the open folder. */
+  onList(raycaster: Raycaster): boolean {
+    return this.spread?.laid?.pick(raycaster.ray) !== undefined;
   }
 
   /** @internal Folders of the open drawer. */
@@ -528,32 +635,38 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const offer = (distance: number, target: CabinetTarget) => {
       if (distance < nearest) [nearest, found] = [distance, target];
     };
-    for (const { pull, sheets, folderId, open, fan, frame } of this.spreads) {
-      if (!open) continue;
-      for (const { note, k, pose: at, visible, risen, hand, wanted } of sheets) {
-        if (!visible || risen < 0.3) continue;
-        const size = sizeOf(note);
-        let distance: number;
-        if (risen < 1 || hand) distance = strike(ray, at, size);
-        else {
-          // Where it stands in its row, however far it is drawn up; what is pointed at also keeps the place it is
-          // drawn up to. So nothing slips from under the pointer, or comes under it, by moving.
-          const place = fan.places[k]!;
-          distance = strike(ray, fanPose(place, frame, 0, size.height, inFan), size);
-          if (wanted)
-            distance = Math.min(
-              distance,
-              strike(ray, fanPose(place, frame, 1, size.height, inFan), size),
-            );
+    for (const spread of this.spreads) {
+      const { pull, sheets, folderId, open, laid, direct } = spread;
+      if (!open && !direct) continue;
+      const where = { drawerId: pull.plan.id, folderId };
+      const line = laid?.pick(raycaster.ray);
+      if (line) {
+        const its = line.entry === null ? undefined : sheets[line.entry];
+        offer(line.distance, its ? targetOf(its.note, where) : { kind: 'folder', ...where });
+      }
+      for (const each of sheets) {
+        const { note, visible, risen, hand, drawn } = each;
+        if (!visible || risen < 0.3 || !this.isOut(each)) continue;
+        // Where it is while nobody points at it, and also where it is drawn up to. So nothing slips from under the
+        // pointer, or comes under it, by moving.
+        let distance = strike(ray, each.pose, each.size);
+        if (!laid && !hand && drawn.value) {
+          spotPose(
+            flickSpot(each.k, spread.focus.value, 0, spot),
+            spread.frame,
+            each.size.height,
+            rest,
+          );
+          distance = Math.min(distance, strike(ray, rest, each.size));
         }
-        const { id: bookId } = note.book;
-        const where = { drawerId: pull.plan.id, folderId };
-        offer(
-          distance,
-          bookId === BLANK_NOTE
-            ? { kind: 'blank', ...where }
-            : { kind: 'notebook', ...where, bookId },
-        );
+        offer(distance, targetOf(note, where));
+      }
+      if (laid?.isOpen) {
+        const { x, y, z } = this.table.position;
+        const distance = (y - ray.origin.y) / ray.direction.y;
+        const at = ray.at(distance, v);
+        if (Math.abs(at.x - x) < 24 && Math.abs(at.z - z) < 24)
+          offer(distance, { kind: 'folder', ...where });
       }
     }
     for (const { plan, index, runner, contents } of this.pulls) {
@@ -600,9 +713,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return found;
   }
 
-  /** Eases what is pointed at out a little, and lets the last one back. A string is the id of a note. */
-  hover(what: CabinetTarget | string | null): void {
+  /**
+   * Eases what is pointed at out a little, and lets the last one back. A string is the id of a note.
+   *
+   * @param slide whether a notebook in a pile is to be drawn out of it and laid on top
+   */
+  hover(what: CabinetTarget | string | null, slide = true): void {
     const target = typeof what === 'string' ? this.targetOf(what) : what;
+    this.sliding = slide;
     if (sameTarget(target, this.hovered)) return;
     this.hovered = target;
     const drawer =
@@ -655,13 +773,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (target.kind === 'notebook' || target.kind === 'blank') {
       const loose = this.looseOf(target.kind === 'blank' ? BLANK_NOTE : target.bookId);
       if (loose) {
+        const { spread, k, size } = loose;
+        if (spread.laid) return this.object.localToWorld(spread.laid.headOf(at));
         // Above where it is drawn up to.
-        const { fan, frame } = loose.spread;
-        const { height } = sizeOf(loose.note);
-        fanPose(fan.places[loose.k]!, frame, 1, height, inFan);
-        at.set(0, height + 0.6, 0)
-          .applyQuaternion(inFan.quaternion)
-          .add(inFan.position);
+        const place = Math.max(spread.focus.goal, k - BEHIND);
+        spotPose(flickSpot(k, place, 1, spot), spread.frame, size.height, rest);
+        at.set(0, size.height + 0.6, 0)
+          .applyQuaternion(rest.quaternion)
+          .add(rest.position);
       }
     } else if (target.kind === 'folder') {
       const index = pull?.contents.indexOf(target.folderId) ?? null;
@@ -691,7 +810,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (!pull) {
       const plan = this.current.drawers[index]!;
       const contents = this.furnishDrawer();
-      contents.fill(plan, this.leaving);
+      contents.fill(plan, this.inFolder);
       contents.visible = true;
       pull = { plan, index, contents, runner: new Runner(), haste: 1 };
       // From where the pointer has drawn it already.
@@ -708,16 +827,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     contents?.part(contents.indexOf(folderId ?? this.opened));
   }
 
-  /** Opens a folder of the open drawer and fans its notebooks out, or puts them back. */
+  /** Opens a folder of the open drawer, in the chosen way, or puts it back. */
   open(folderId: string | null, options: { immediate?: boolean } = {}): void {
     const pull = this.pulls.find(({ runner }) => runner.isOut);
     const folder = pull?.contents.indexOf(folderId) ?? null;
     const id = folder === null ? null : folderId;
+    this.again = null;
     if (id === this.opened && !options.immediate) return;
     this.opened = id;
     this.changed = true;
     for (const spread of [...this.spreads]) {
-      if (spread.pull === pull && spread.folderId === id) continue;
+      if (spread.pull === pull && spread.folderId === id && !spread.direct) continue;
       if (spread.open) this.dismiss(spread);
       // Nobody waits for one that is held while another folder is looked at.
       const held =
@@ -729,58 +849,109 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       if (pull && !this.spreads.some((each) => each.pull === pull)) pull.contents.part(null);
       return;
     }
-    let spread = this.spreads.find((each) => each.pull === pull && each.folderId === id);
-    if (!spread) {
-      const { bookIds } = pull.plan.folders[folder]!;
-      const notes = this.notesOf(bookIds);
-      const made: Spread = {
-        pull,
-        folder,
-        folderId: id,
-        open: true,
-        fan: fanOut(1, 1),
-        frame: pose(),
-        sheets: [],
-        clock: 0,
-        way: 0,
-        wish: 1,
-        // Until it is arranged with others.
-        wait: Infinity,
-        departures: { starts: [], end: 0, rate: 1, ways: [] },
-        gone: false,
-      };
-      made.sheets = notes.map((note, k) => ({
-        note,
-        spread: made,
-        k,
-        place: made.fan.places[0]!,
-        size: sizeOf(note),
-        turn: k,
-        risen: 0,
-        wanted: false,
-        drawn: new Spring(0),
-        hand: null,
-        visible: true,
-        ink: 0,
-        pose: pose(),
-      }));
-      this.spreads.push((spread = made));
-    }
+    let spread = this.spreads.find(
+      (each) => each.pull === pull && each.folderId === id && !each.direct,
+    );
+    if (!spread) this.spreads.push((spread = this.unfold(pull, folder)));
     spread.open = true;
     spread.gone = false;
-    pull.contents.empty(folder, true);
     // While others are out the thumb stays where it is, so that they find their way back.
     const alone = this.spreads.every((each) => each === spread || each.pull !== pull || each.gone);
     if (alone) pull.contents.part(folder);
-    this.layFan(spread);
+    if (!spread.laid) this.layOut(spread);
     if (options.immediate) {
+      pull.contents.snap();
+      if (spread.laid) spread.laid.share = 1;
       Object.assign(spread, { way: 1, wish: 1, wait: 0 });
       this.setClock(spread, spread.departures.end);
-      pull.contents.snap();
     }
-    for (const each of spread.sheets) this.pose(each);
+    this.place(spread);
     this.wantFronts();
     if (!options.immediate) this.dispatchEvent({ type: 'motion', kind: 'folder', strength: 0.5 });
+  }
+
+  /** What is to be known of a folder that is opened. */
+  private unfold(pull: Pull, folder: number, direct = false): Spread {
+    const plan = pull.plan.folders[folder]!;
+    const notes = this.notesOf(plan.bookIds);
+    const { contents } = pull;
+    const spread: Spread = {
+      pull,
+      folder,
+      folderId: plan.id,
+      open: true,
+      laid: null,
+      direct,
+      frame: pose(),
+      focus: new Spring(0),
+      sheets: [],
+      clock: 0,
+      way: 0,
+      wish: 1,
+      // Until it is arranged with others.
+      wait: Infinity,
+      departures: { starts: [], end: 0, rate: 1, ways: [] },
+      gone: false,
+    };
+    spread.sheets = notes.map((note, k) => ({
+      note,
+      spread,
+      k,
+      size: sizeOf(note),
+      risen: 0,
+      wanted: false,
+      drawn: new Spring(0),
+      hand: null,
+      visible: true,
+      ink: 0,
+      pose: pose(),
+    }));
+    if (direct || this.view === 'flick') {
+      contents.empty(folder, true);
+      return spread;
+    }
+    const others = this.spreads.flatMap(({ laid }) => laid ?? []);
+    for (const other of others) if (other.isOpen) other.side = -1;
+    const dates = writeDates(notes.map(({ book }) => book.date));
+    const shuffled = this.shuffled.get(plan.id) ?? [];
+    const laid = new LaidFolder({
+      card: this.card,
+      cardShadow: this.cardShadow,
+      paper: this.paper,
+      color: new Color(plan.color),
+      tab: contents.stickerOf(folder),
+      traits: contents.traitsOf(folder),
+      heading: { title: pull.plan.title, label: plan.label },
+      entries: notes.map(({ book }, k) =>
+        book.id === BLANK_NOTE
+          ? { id: book.id, title: this.newNote, date: '', blank: true }
+          : { id: book.id, title: book.title, date: dates[k]! },
+      ),
+      sizes: notes.map(sizeOf),
+      first: shuffled.map((id) => notes.findIndex(({ book }) => book.id === id)),
+      list: listIn(this.viewport),
+      resolution: this.print.list,
+    });
+    laid.side = others.length ? -(others[0]!.side || -1) : 0;
+    spread.laid = laid;
+    contents.lift(folder, true);
+    this.object.add(laid);
+    this.relight();
+    return spread;
+  }
+
+  /** Lets one notebook out of its folder in the open drawer, which stays shut. */
+  private spill(folderId: string, bookId: string): Loose | undefined {
+    const pull = this.pulls.find(({ runner }) => runner.isOut);
+    const folder = pull?.contents.indexOf(folderId) ?? null;
+    if (!pull || folder === null) return undefined;
+    const spread = this.unfold(pull, folder, true);
+    const its = spread.sheets.find(({ note }) => note.book.id === bookId) ?? spread.sheets.at(-1);
+    spread.sheets = spread.sheets.filter((each) => each === its || each.k < PLACES);
+    pull.contents.part(folder);
+    this.spreads.push(spread);
+    this.wantFronts();
+    return its;
   }
 
   /**
@@ -788,18 +959,21 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
    *
    * @param to where to hold it, in world space and a standing book's axes (see `Pose` in `@turner/shelf`)
    * @param immediate it is there in the next frame
+   * @param direct straight out of the open drawer, without opening the folder
    */
   take(
     bookId: string,
-    options: { to: Pose; drawerId?: string; immediate?: boolean },
+    options: { to: Pose; drawerId?: string; immediate?: boolean; direct?: boolean },
   ): TakenNotebook {
     const place = this.placeOf(bookId, options.drawerId);
     if (!place) throw new Error(`No note "${bookId}" in the cabinet`);
     const immediate = options.immediate ?? false;
     this.pull(place.drawerId, { immediate });
-    this.open(place.folderId, { immediate });
+    if (options.direct && this.opened === null) {
+      if (!this.looseOf(bookId)) this.spill(place.folderId, bookId);
+    } else this.open(place.folderId, { immediate });
     const loose = this.looseOf(bookId);
-    if (!loose) throw new Error(`The folder of note "${bookId}" is too full`);
+    if (!loose) throw new Error(`No note "${bookId}" in the open folder`);
     if (loose.hand?.out) return loose.hand.taken;
     loose.hand?.arrive();
     this.hover(null);
@@ -833,16 +1007,18 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const way = immediate ? 0 : (loose.hand?.way ?? 0);
     loose.hand = { at, share, way, out: true, arrive, taken, time: 0 };
     loose.visible = true;
-    this.fronts.want([note]);
+    if (immediate) this.bring(loose);
     this.changed = true;
+    this.place(loose.spread);
     this.pose(loose);
+    this.wantFronts();
     if (immediate) arrive();
     this.dispatchEvent({ type: 'take', book: note.book });
     return taken;
   }
 
   /**
-   * Returns a notebook to its folder, or to its place in the fan if that is open.
+   * Returns a notebook to its folder, or to its place among the others if that is open.
    *
    * @param from where it is now, if no longer where it was taken to; axes as those of `TakenNotebook`
    */
@@ -858,8 +1034,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     hand.arrive();
     hand.out = false;
     loose.visible = true;
-    this.fronts.want([note]);
     this.changed = true;
+    this.wantFronts();
     await new Promise<void>((resolve) => (hand.arrive = resolve));
     if (!loose.hand) this.dispatchEvent({ type: 'putback', book: note.book });
   }
@@ -972,6 +1148,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     }
     if (this.loaded && this.letter(renderer)) changed = true;
     if (this.write(step, renderer)) changed = true;
+    if (this.loaded)
+      for (const { laid } of this.spreads) if (laid?.update(step, renderer)) changed = true;
     if (this.slide(step)) changed = true;
     if (this.move(step)) changed = true;
     if (this.changed) changed = true;
@@ -997,7 +1175,6 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.abort.abort();
     this.clear();
     this.setLabelDraft(null);
-    this.ownTable?.geometry.dispose();
     this.ownTable?.dispose();
     const materials = this.materials();
     for (const contents of this.spare.splice(0)) contents.dispose();
@@ -1071,10 +1248,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** The notebooks of a folder: at the end, one for a new note. */
   private notesOf(bookIds: readonly string[]): Note[] {
     const notes = bookIds.flatMap((id) => this.notes.get(id) ?? []);
-    const { capacity } = this.fronts;
-    return this.offers.notes
-      ? [...notes.slice(0, capacity - 1), this.blank]
-      : notes.slice(0, capacity);
+    if (this.offers.notes) notes.push(this.blank);
+    return notes;
   }
 
   private know(books: readonly ShelfBook[]): void {
@@ -1103,6 +1278,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       this.card,
       ...this.loose.materials,
       ...(this.written?.materials ?? []),
+      ...this.spreads.flatMap(({ laid }) => laid?.page.material ?? []),
       ...this.setting.materials,
       ...this.allContents().flatMap(({ materials }) => materials),
     ];
@@ -1357,7 +1533,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         !runner.isOut &&
         this.spreads.some(
           ({ pull: its, gone, sheets }) =>
-            its === pull && !gone && sheets.some(({ risen }) => risen > LOOSE),
+            its === pull && !gone && sheets.some(({ risen, hand }) => risen > LOOSE || hand?.share),
         );
       if (waits) changed = true;
       else if (!runner.atRest) {
@@ -1380,40 +1556,50 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return changed;
   }
 
-  /** Notes of a folder in the order in which they leave it for the fan. */
-  private readonly leaving = (bookIds: readonly string[]): Note[] => {
+  /** Notebooks of a folder from the front, as they were left. */
+  private readonly inFolder = ({ id, bookIds }: FolderPlan): Note[] => {
     const notes = this.notesOf(bookIds);
-    return this.fanOf(notes.length).order.map((k) => notes[k]!);
+    if (this.view === 'flick') return notes;
+    const first = this.shuffled
+      .get(id)
+      ?.flatMap((each) => notes.find(({ book }) => book.id === each) ?? []);
+    return [...new Set([...(first ?? []), ...notes])];
   };
 
-  private fanOf(count: number): Fan {
-    return fanOut(count, this.viewport.width / this.viewport.height);
+  /** Remembers what was on top of a pile. */
+  private remember({ laid, folderId, sheets, pull }: Spread): void {
+    if (!laid) return;
+    this.shuffled.set(
+      folderId,
+      laid.pile.ranks.slice(0, SHOWN).map((k) => sheets[k]!.note.book.id),
+    );
+    pull.contents.arrange(this.inFolder);
   }
 
-  private layFan(spread: Spread): void {
-    const { pull, folder, sheets, clock, departures: before } = spread;
+  /** Works out how notebooks come from their folder into the open. */
+  private layOut(spread: Spread): void {
+    const { pull, folder, sheets, clock, departures: before, focus } = spread;
     const { contents } = pull;
-    const fan = (spread.fan = this.fanOf(sheets.length));
     const slot = this.plan.slots[pull.index]!;
-    const frame = (spread.frame = fanFrame(slot, fan, contents.footOf(folder)));
+    const frame = (spread.frame = flickFrame(
+      slot,
+      contents.footOf(folder),
+      CABINET.depth + TRAVEL,
+    ));
     const away = new Vector3(slot.x, faceFoot(slot.row), CABINET.depth + TRAVEL);
     const between = clock > 0 && clock < before.end;
     spread.departures = departures(
-      fan.order.map((k, turn) => {
-        const each = sheets[k]!;
-        each.turn = turn;
-        each.place = fan.places[k]!;
-        const home = contents.homeOf(folder, turn, pose(), true);
+      sheets.slice(0, flickRange(sheets.length, 0)[1]).map(({ size }, k) => {
+        const there = spotPose(flickSpot(k, 0, 0, spot), frame, size.height, pose());
+        if (k >= PLACES) return { home: null, there, size };
+        const home = contents.homeOf(folder, k, pose(), true);
         home.position.add(away);
-        return {
-          home,
-          fan: fanPose(each.place, frame, 0, each.size.height, pose()),
-          size: each.size,
-        };
+        return { home, there, size };
       }),
       frame,
       between ? before : undefined,
     );
+    if (!before.end) focus.snap(0);
     this.setClock(spread, before.end ? (clock / before.end) * spread.departures.end : 0);
     this.changed = true;
   }
@@ -1421,10 +1607,12 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private setClock(spread: Spread, clock: number): void {
     const { starts, end } = spread.departures;
     spread.clock = Math.min(end, Math.max(0, clock));
-    for (const each of spread.sheets)
-      each.risen = Math.min(1, Math.max(0, (spread.clock - starts[each.turn]!) / FLIGHT));
-    // Not a rounding error short of it.
-    if (spread.clock === end) for (const each of spread.sheets) each.risen = 1;
+    for (const each of spread.sheets) {
+      const start = starts[each.k] ?? Infinity;
+      each.risen = Math.min(1, Math.max(0, (spread.clock - start) / FLIGHT));
+      // Not a rounding error short of it.
+      if (spread.clock === end) each.risen = 1;
+    }
   }
 
   /** Sends the notebooks of a folder back into it. */
@@ -1436,6 +1624,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** Puts the notebooks of a folder back at once, but for one that is in the hand. */
   private vanish(spread: Spread): void {
     this.setClock(spread, 0);
+    if (spread.laid) spread.laid.share = 0;
     if (spread.sheets.some(({ hand }) => hand)) spread.gone = true;
     else this.close(spread);
   }
@@ -1443,13 +1632,18 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** Ends the opening of a folder, wherever its notebooks are. */
   private close(spread: Spread): void {
     this.spreads.splice(this.spreads.indexOf(spread), 1);
-    spread.pull.contents.empty(spread.folder, false);
+    this.remember(spread);
+    if (spread.laid) spread.pull.contents.lift(spread.folder, false);
+    else spread.pull.contents.empty(spread.folder, false);
+    spread.laid?.dispose();
     for (const { hand } of spread.sheets) hand?.arrive();
     const { pull, open } = spread;
     if (!open && !this.spreads.some((each) => each.pull === pull)) pull.contents.part(null);
     // What had to wait for a place in the sheet has it now.
     this.wantFronts();
     this.changed = true;
+    const { again } = this;
+    if (again !== null && !this.spreads.length) this.open(again);
   }
 
   private looseOf(bookId: string): Loose | undefined {
@@ -1464,20 +1658,30 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return loose?.hand ? loose : undefined;
   }
 
-  /** Has all that is out painted. What is on its way back keeps its place until it is home. */
+  /** Has what is out and in view painted. What is on its way back keeps its place until it is home. */
   private wantFronts(): void {
-    const out = [...this.spreads].sort((a, b) => Number(a.open) - Number(b.open));
-    if (out.length) this.fronts.want(out.flatMap(({ sheets }) => sheets.map(({ note }) => note)));
+    const seen = (spread: Spread): Note[] => {
+      const { sheets, laid, focus } = spread;
+      const held = sheets.filter(({ hand }) => hand);
+      const near = laid
+        ? [...laid.pile.shown, ...(spread.open ? laid.page.inView : [])].map((k) => sheets[k]!)
+        : sheets
+            .filter(({ k }) => k > focus.goal - 6 && k <= focus.goal + BEHIND)
+            .sort((a, b) => Math.abs(a.k - focus.goal) - Math.abs(b.k - focus.goal));
+      return [...new Set([...held, ...near])].map(({ note }) => note);
+    };
+    const out = [...this.spreads].sort((a, b) => Number(a.open) - Number(b.open)).flatMap(seen);
+    if (out.length) this.fronts.want(out);
   }
 
   /** Has the notebooks of a folder painted before it is opened. */
   private prepare(drawerId: string, folderId: string): void {
     const drawer = this.current.drawers.find(({ id }) => id === drawerId);
     const folder = drawer?.folders.find(({ id }) => id === folderId);
-    if (folder) this.fronts.want(this.notesOf(folder.bookIds));
+    if (folder) this.fronts.want(this.inFolder(folder).slice(0, SHOWN));
   }
 
-  /** Moves notebooks between folders, fans and the hand, and draws them. */
+  /** Moves folders to the table and notebooks to the hand, and draws them. */
   private move(dt: number): boolean {
     if (!this.spreads.length) {
       if (!this.loose.count) return false;
@@ -1488,62 +1692,128 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const time = this.reducedMotion ? dt * 3 : dt;
     for (const pull of this.pulls) this.arrange(pull);
     for (const spread of [...this.spreads]) {
-      const { pull, sheets, gone } = spread;
+      const { pull, sheets, gone, laid, direct } = spread;
       // What moves with the drawer moves with it.
       if (!pull.runner.atRest) moving = true;
-      if (!gone && this.run(spread, time)) moving = true;
-      const settled = spread.clock === spread.departures.end;
-      const handled = sheets.some(({ hand }) => hand);
-      if (handled && settled && !gone) direct(sheets, spread.frame);
+      if (!gone && laid && this.carryFolder(spread, laid, time)) moving = true;
+      if (!gone && !laid && !direct && this.run(spread, time)) moving = true;
       for (const each of sheets) {
         const { drawn, hand } = each;
-        if (handled || !spread.open) {
-          if (drawn.value || drawn.velocity) moving = true;
-          advance(each, time);
-        } else {
-          drawn.goal = settled && each.wanted ? 1 : 0;
-          if (drawn.value !== drawn.goal || drawn.velocity) {
-            drawn.step(time, 11);
-            if (Math.abs(drawn.value - drawn.goal) < 0.003 && Math.abs(drawn.velocity) < 0.02)
-              drawn.snap();
-            moving = true;
-          }
+        drawn.goal =
+          !laid && !direct && each.wanted && spread.open && this.isSettled(spread) ? 1 : 0;
+        if (drawn.value !== drawn.goal || drawn.velocity) {
+          drawn.step(time, 14);
+          if (Math.abs(drawn.value - drawn.goal) < 0.003 && Math.abs(drawn.velocity) < 0.02)
+            drawn.snap();
+          moving = true;
         }
         if (each.ink < 1 && this.fronts.find(each.note.book.id)) {
           // Printed at once while nobody can see it, or else quickly.
-          each.ink = each.risen < 0.25 ? 1 : Math.min(1, each.ink + dt * 5);
+          each.ink = this.isOut(each) && each.risen > 0.25 ? Math.min(1, each.ink + dt * 5) : 1;
           moving = true;
         }
         if (hand && this.reach(each, hand, time)) moving = true;
       }
-      if (spread.open || spread.clock > 0 || sheets.some(({ hand }) => hand)) continue;
+      const home = laid ? laid.share === 0 : direct || spread.clock === 0;
+      if ((spread.open && !direct) || !home || sheets.some(({ hand }) => hand)) continue;
       this.close(spread);
       moving = true;
     }
     if (!moving && !this.changed) return false;
+    if (moving) this.wantFronts();
     this.draw();
     return true;
+  }
+
+  /** Whether the notebooks of a folder are where the reader can choose among them. */
+  private isSettled({ laid, clock, departures: { end }, pull, direct }: Spread): boolean {
+    if (direct) return pull.runner.x > ROOM * TRAVEL;
+    return laid ? laid.isOpen : clock === end;
+  }
+
+  /** Whether a notebook is drawn at all. */
+  private isOut({ spread, k, risen, hand }: Loose): boolean {
+    if (hand?.share || (hand && spread.gone)) return true;
+    if (spread.laid) return spread.laid.shows(k);
+    // A folder has room for a few. The others follow behind these.
+    if (k >= PLACES && risen < SEEN) return false;
+    const [from, to] = flickRange(spread.sheets.length, spread.focus.value);
+    return k >= from && k < to;
+  }
+
+  /** Takes a folder to the table and back, and sees to its pile. Returns true if anything moves. */
+  private carryFolder(spread: Spread, laid: LaidFolder, dt: number): boolean {
+    const { sheets, pull, open } = spread;
+    const { pile } = laid;
+    const hands = sheets.filter(({ hand }) => hand);
+    const wanted = hands.find(({ hand }) => hand!.out && !hand!.share);
+    const back = Math.max(
+      0,
+      ...hands.filter((each) => each !== wanted).map(({ hand }) => hand!.share),
+    );
+    let moving = false;
+    if (laid.isOpen) {
+      if (wanted) pile.want(back < NEAR.pile ? wanted.k : null, true);
+      else {
+        const pointed = open && !hands.length ? sheets.find((each) => each.wanted) : undefined;
+        laid.page.mark(pointed?.k ?? null);
+        pile.want(pointed && this.sliding ? pointed.k : null);
+      }
+      moving = pile.step(dt, wanted ? HASTE : 1, back > 0.05);
+    }
+    const goes = open || hands.length > 0;
+    // It has to be let out of the drawer, and is put in order before it is shut.
+    if (goes ? pull.runner.x <= ROOM * TRAVEL : laid.isOpen && moving) return true;
+    if (!goes) laid.page.mark(null);
+    const others = this.spreads.flatMap((each) => (each === spread ? [] : (each.laid ?? [])));
+    // Two pass each other half way.
+    const limit = goes ? Math.min(1, ...others.map(({ share }) => 1.04 - share)) : 1;
+    const haste = wanted ? HASTE : 1;
+    if (goes && !laid.share && !others.length) pull.contents.part(spread.folder);
+    return laid.go(goes, dt * haste, limit) || moving;
+  }
+
+  /** Lays one in front or on top without any movement. */
+  private bring({ spread, k }: Loose): void {
+    if (spread.laid) spread.laid.pile.put(k);
+    else if (!spread.direct) spread.focus.snap(k);
+  }
+
+  /** Writes down where a folder on the table, or on its way there, is. */
+  private place({ laid, pull, folder }: Spread): void {
+    if (!laid) return;
+    const slot = this.plan.slots[pull.index]!;
+    const [x, y, z] = [slot.x, faceFoot(slot.row) + FOOT, CABINET.depth + pull.runner.x];
+    const [behind, before] = pull.contents.flapsOf(folder).map((each) => ({
+      ...each,
+      x,
+      y,
+      z: z - each.foot,
+    }));
+    laid.place([behind!, before!], this.table.position);
   }
 
   /** Writes down where the notebooks outside folders are, for the next picture. */
   private draw(): void {
     let count = 0;
-    for (const spread of this.spreads)
+    for (const spread of this.spreads) {
+      this.place(spread);
+      if (spread.laid && !spread.laid.isOpen)
+        this.stirred.expandByPoint(spread.laid.frame.position);
       for (const each of spread.sheets) {
+        if (!this.isOut(each)) continue;
         this.pose(each);
         // Also where one has been left out, as its shadow goes with it.
         this.stirred.expandByPoint(each.pose.position);
-        // A folder has room for a few. The others follow when those have left.
-        const inside = each.risen === 0 && !each.hand?.share;
-        if (inside && each.turn >= PLACES) continue;
         if (!each.visible || count >= this.loose.capacity) continue;
         this.loose.place(count, each.pose, each.note);
         this.loose.dress(count, each.note);
         const cell = this.fronts.find(each.note.book.id);
-        const light = SHADE + (1 - SHADE) * smooth(each.hand?.share ?? 0);
-        this.loose.print(count, cell ?? NOTHING, cell ? each.ink : 0, light);
+        const lit = Math.max(spread.laid?.share ?? 0, smooth(each.hand?.share ?? 0));
+        this.loose.print(count, cell ?? NOTHING, cell ? each.ink : 0, SHADE + (1 - SHADE) * lit);
         count++;
       }
+    }
     this.loose.count = count;
     if (!this.stirred.isEmpty()) this.stirred.expandByScalar(26);
   }
@@ -1551,22 +1821,28 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** Lets folders of a drawer open and close, so that their notebooks do not meet. */
   private arrange(pull: Pull): void {
     const { contents } = pull;
-    const its = this.spreads.filter((spread) => spread.pull === pull && !spread.gone);
+    const its = this.spreads.filter(
+      (spread) => spread.pull === pull && !spread.gone && !spread.laid && !spread.direct,
+    );
+    if (!its.length) return;
     const settled = (spread: Spread) => spread.wish === wishOf(spread) && spread.wait < Infinity;
     if (its.every(settled)) {
       const [one, another] = its;
       if (one?.open && !another && one.clock === one.departures.end) contents.part(one.folder);
       return;
     }
-    // One that comes back from the hand finds its row as it was, and all are in their rows before they go.
-    for (const { open, sheets } of its)
-      if (!open && sheets.some(({ hand, drawn }) => (hand ? its.length > 1 : drawn.value > 0.04)))
-        return;
+    // One that comes back from the hand finds the others as they were, and all stand upright before they go.
+    for (const { open, sheets, focus } of its) {
+      if (open) continue;
+      if (sheets.some(({ hand, drawn }) => (hand ? its.length > 1 : drawn.value > 0.04))) return;
+      if (!sheets.some(({ hand }) => hand) && focus.value > 0.01) return;
+    }
     if (its.some(({ open }) => open)) {
       const blocked = this.spreads.some(
         (other) =>
           other.pull !== pull &&
           !other.gone &&
+          !other.laid &&
           other.clock > 0 &&
           !other.sheets.some(({ hand }) => hand),
       );
@@ -1577,13 +1853,13 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     contents.part(gap);
     // The folders may have moved since.
     for (const spread of free) {
-      this.layFan(spread);
+      this.layOut(spread);
       spread.wish = wishOf(spread);
     }
     pull.haste = arrange(free);
   }
 
-  /** Moves notebooks between a folder and its fan. Returns true if any have moved. */
+  /** Moves notebooks between a folder and the open, and flicks through them. Returns true if any have moved. */
   private run(spread: Spread, dt: number): boolean {
     const { pull, wish, clock, wait } = spread;
     // All clocks of a drawer keep the same time, as they are arranged by it.
@@ -1592,10 +1868,26 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     );
     tick(spread, dt * (awaited ? Math.max(pull.haste, HASTE) : pull.haste));
     this.setClock(spread, spread.clock);
-    return spread.clock !== clock || wait > 0 || wish !== wishOf(spread);
+    const { focus, sheets, open } = spread;
+    const hands = sheets.filter(({ hand }) => hand);
+    const wanted = hands.find(({ hand }) => hand!.out && !hand!.share);
+    // Nothing is tipped onto one that comes back.
+    if (wanted && hands.length === 1) focus.goal = wanted.k;
+    else if (!open && !hands.length) focus.goal = 0;
+    let flicked = false;
+    if (focus.value !== focus.goal || focus.velocity) {
+      const before = Math.round(focus.value);
+      focus.step(dt, open ? 12 : 16);
+      if (Math.abs(focus.value - focus.goal) < 0.002 && Math.abs(focus.velocity) < 0.02)
+        focus.snap();
+      if (open && Math.round(focus.value) !== before)
+        this.dispatchEvent({ type: 'motion', kind: 'riffle', strength: 0.4 });
+      flicked = true;
+    }
+    return flicked || spread.clock !== clock || wait > 0 || wish !== wishOf(spread);
   }
 
-  /** Reports that a notebook has come to the hand or its row. Returns false once there is nothing more to see of it. */
+  /** Moves a notebook to the hand or back. Returns false once there is nothing more to see of it. */
   private reach(loose: Loose, hand: Hand, dt: number): boolean {
     if (loose.spread.gone) hand.share = hand.out ? 1 : 0;
     if (hand.out && hand.share === 1) {
@@ -1605,6 +1897,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       return loose.visible && !this.reducedMotion;
     }
     hand.time = 0;
+    if (!loose.spread.gone) {
+      const { spread } = loose;
+      const others = spread.sheets.some((each) => each !== loose && each.hand);
+      if (hand.share > 0 || !hand.out || this.canLeave(loose)) {
+        const haste = others ? HASTE : 1;
+        const by = hand.out ? dt / TAKE : -(dt * haste) / RETURN;
+        hand.way = hand.out ? 1 : -1;
+        hand.share = Math.min(1, Math.max(0, hand.share + by));
+      }
+      if (hand.out && hand.share === 1) hand.arrive();
+    }
     if (!hand.out && hand.share === 0) {
       loose.hand = null;
       hand.arrive();
@@ -1612,22 +1915,59 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return true;
   }
 
+  /** Whether nothing is in the way of one that is to go to the hand. */
+  private canLeave({ spread, k }: Loose): boolean {
+    if (!this.isSettled(spread)) return false;
+    if (spread.laid) return spread.laid.pile.isFree(k);
+    if (spread.direct) return true;
+    const back = spread.sheets.some(({ hand }) => hand && !hand.out && hand.share > NEAR.crate);
+    return !back && Math.abs(spread.focus.value - k) < 0.02;
+  }
+
   /** Works out where a notebook is. */
   private pose(loose: Loose): void {
-    const { spread, turn: j, place, size, risen, drawn, hand, pose: out } = loose;
-    const { pull, folder, frame } = spread;
-    if (hand && (risen === 1 || spread.gone))
-      handPose(place, frame, drawn.value, hand.at, hand.share, size.height, out);
-    else {
-      const slot = this.plan.slots[pull.index]!;
-      fanPose(place, frame, drawn.value, size.height, inFan);
-      copyPose(inFan, out);
-      if (risen < 1) {
-        pull.contents.homeOf(folder, j, home);
-        home.position.add(v.set(slot.x, faceFoot(slot.row), CABINET.depth + pull.runner.x));
-        flightPose(home, inFan, frame, risen, out);
+    const { spread, k, size, risen, drawn, hand, pose: out } = loose;
+    const { pull, folder, laid, direct, focus } = spread;
+    const slot = this.plan.slots[pull.index]!;
+    const inDrawer = (place: number) => {
+      pull.contents.homeOf(folder, place, home);
+      home.position.add(v.set(slot.x, faceFoot(slot.row), CABINET.depth + pull.runner.x));
+      return home;
+    };
+    let { frame } = spread;
+    let up = 0;
+    if (laid) {
+      if (!laid.isOpen) {
+        const [behind] = pull.contents.flapsOf(folder);
+        laid.flap.quaternion.setFromAxisAngle(RIGHT, -behind.lean);
+        laid.flap.position.set(
+          slot.x,
+          faceFoot(slot.row) + FOOT,
+          CABINET.depth + pull.runner.x - behind.foot,
+        );
       }
+      laid.poseOf(k, inDrawer(laid.placeOf(k)), size.height, rest);
+      frame = laid.frame;
+    } else if (direct) {
+      copyPose(inDrawer(k), rest);
+      // Those that have no place in front are behind the others.
+      if (k >= PLACES) rest.position.z -= 1.2;
+      frame = UPRIGHT;
+      up = DRAWN.folder;
+    } else {
+      spotPose(flickSpot(k, focus.value, drawn.value, spot), frame, size.height, rest);
+      if (risen < 1)
+        flightPose(
+          k < PLACES ? copyPose(inDrawer(k), spare) : null,
+          copyPose(rest, home),
+          frame,
+          risen,
+          rest,
+        );
+      up = DRAWN.crate;
     }
+    if (hand?.share) handPose(rest, frame, up, hand.at, hand.share, out);
+    else copyPose(rest, out);
     if (!hand) return;
     if (hand.out && hand.share === 1 && !this.reducedMotion) {
       // A hand is never quite still.
@@ -1672,7 +2012,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   }
 }
 
-/** Whether the notebooks of a folder belong in the fan. One that is held finds it as it was. */
+/** Whether the notebooks of a folder belong in the open. One that is held finds them as they were. */
 const wishOf = ({ open, sheets }: Spread): 1 | -1 =>
   open || sheets.some(({ hand }) => hand) ? 1 : -1;
 
@@ -1705,6 +2045,11 @@ function enter(origin: Vector3, direction: Vector3, { min, max }: Box3): number 
   }
   return near <= far ? near : Infinity;
 }
+
+const targetOf = ({ book }: Note, where: { drawerId: string; folderId: string }): CabinetTarget =>
+  book.id === BLANK_NOTE
+    ? { kind: 'blank', ...where }
+    : { kind: 'notebook', ...where, bookId: book.id };
 
 const holds = ({ folders }: DrawerPlan, folderId: string, bookId: string): boolean =>
   folders.some(({ id, bookIds }) => id === folderId && bookIds.includes(bookId));

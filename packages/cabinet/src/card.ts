@@ -73,6 +73,8 @@ export function flap(height: number, tabbed: boolean): BufferGeometry {
 
 /** What is particular to a folder: place of its tab, how far it bows, and a number that tells it from others. */
 export const TRAITS = 'traits';
+/** 1 where it lies open, and light reaches all of it. */
+export const LAID = 'laid';
 
 const BEND = /* glsl */ `
   attribute float lift;
@@ -94,7 +96,7 @@ export function manila(): MeshStandardMaterial {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\n${BEND}\nvarying vec3 vCard;\nvarying float vOwn;`,
+        `#include <common>\n${BEND}\nattribute float laid;\nvarying vec3 vCard;\nvarying float vOwn;\nvarying float vLaid;`,
       )
       .replace(
         '#include <beginnormal_vertex>',
@@ -104,12 +106,13 @@ export function manila(): MeshStandardMaterial {
         '#include <begin_vertex>',
         `vec3 transformed = position + vec3(lift * traits.x, 0.0, bowAt(position.y));
         vCard = transformed;
-        vOwn = traits.z;`,
+        vOwn = traits.z;
+        vLaid = laid;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec3 vCard;\nvarying float vOwn;\n${NOISE}`,
+        `#include <common>\nvarying vec3 vCard;\nvarying float vOwn;\nvarying float vLaid;\n${NOISE}`,
       )
       .replace(
         '#include <color_fragment>',
@@ -128,6 +131,7 @@ export function manila(): MeshStandardMaterial {
       .replace(
         '#include <aomap_fragment>',
         `float open = mix(0.16, 1.0, smoothstep(6.0, ${FOLDER.back.toFixed(1)}, vCard.y));
+        open = mix(open, 1.0, vLaid);
         reflectedLight.indirectDiffuse *= open;
         reflectedLight.indirectSpecular *= open * open;`,
       );

@@ -3,9 +3,9 @@ import type { Pose } from '@turner/shelf';
 import { Quaternion, Vector3 } from 'three';
 import { apart, type Solid, solidOf } from './clearance.ts';
 import { PLACES } from './leaning.ts';
-import { during } from './reach.ts';
+import { during, smoother } from './spots.ts';
 
-// The way of notebooks from their folder to the fan. All of them follow one clock, which also runs backwards: what is
+// The way of notebooks from their folder to where they are flicked through. All of them follow one clock, which also runs backwards: what is
 // clear at every moment of the opening is clear while the folder closes, and however often it changes its mind.
 
 /** Seconds that one notebook takes. */
@@ -17,15 +17,19 @@ export const FLIGHT = 0.7;
 const UPWARD = 0.5;
 const ACROSS = [0.27, 0.75] as const;
 const ASIDE = [0.42, 0.78] as const;
-const FORWARD = [0.45, 1] as const;
+const FORWARD = [0.4, 1] as const;
 /** How far it is drawn up, so that the next can follow, cm. */
-const HIGH = 25;
-/** How much of its distance behind its row it is kept higher by meanwhile, so as to pass over the rows before that. */
+const HIGH = 28;
+/** How much of the distance to its place it is kept higher by meanwhile, so as to pass over those before it. */
 const KEEP = 0.35;
-/** Air that is kept between two of them, cm: more than they move toward each other in a step. */
-const AIR = 0.4;
+/** Air that is kept between two of them, cm: less than there is between them at their places. */
+const AIR = 0.15;
 const STEP = 1 / 150;
 const steps = Math.round(FLIGHT / STEP);
+/** Share of the way from which those that come up in line may be seen. */
+export const SEEN = 0.6;
+/** From one to the next of those that come up in line, in steps. */
+const RIPPLE = 6;
 /** An opening of this many notebooks, and what each more adds, s. */
 const PACE = { least: 0.95, each: 0.04, most: 2.1 };
 
@@ -34,19 +38,36 @@ const end = new Vector3();
 const back = new Quaternion();
 
 /**
- * First up out of the folder, then to its place behind those that are there already, and last forward into its row.
+ * First up out of the folder, then to its place behind those that are there already, and last forward. Those that have
+ * no place in front in their folder come straight up in line behind the first, which hides them until their heads show
+ * above it.
  *
- * @param frame the plane of the fan @param t 0 in the folder, 1 in the fan @param out may be neither of them
+ * @param home in the folder, if it has a place there @param there its place in the open
+ * @param frame the plane of these @param t 0 in the folder, 1 there @param out neither `home` nor `there`
  */
-export function flightPose(home: Pose, fan: Pose, frame: Pose, t: number, out: Pose): Pose {
+export function flightPose(
+  home: Pose | null,
+  there: Pose,
+  frame: Pose,
+  t: number,
+  out: Pose,
+): Pose {
+  if (!home) {
+    out.quaternion.copy(there.quaternion);
+    out.position
+      .set(0, -HIGH * (1 - smoother(t)), 0)
+      .applyQuaternion(out.quaternion)
+      .add(there.position);
+    return out;
+  }
   const high = HIGH * Math.sin((Math.PI / 2) * Math.min(1, t / UPWARD)) ** 2;
   const across = during(t, ACROSS);
   const aside = during(t, ASIDE);
   const forward = during(t, FORWARD);
   back.copy(frame.quaternion).invert();
   start.set(0, high, 0).applyQuaternion(home.quaternion).add(home.position).applyQuaternion(back);
-  end.copy(fan.position).applyQuaternion(back);
-  out.quaternion.copy(home.quaternion).slerp(fan.quaternion, across);
+  end.copy(there.position).applyQuaternion(back);
+  out.quaternion.copy(home.quaternion).slerp(there.quaternion, across);
   out.position
     .set(
       start.x + (end.x - start.x) * aside,
@@ -58,8 +79,8 @@ export function flightPose(home: Pose, fan: Pose, frame: Pose, t: number, out: P
 }
 
 export interface Traveller {
-  home: Pose;
-  fan: Pose;
+  home: Pose | null;
+  there: Pose;
   size: BookSize;
 }
 
@@ -78,7 +99,7 @@ export interface Departures {
  * Has each notebook set off as early as those that left before it let it through.
  *
  * @param travellers in the order in which they leave
- * @param frame the plane of the fan
+ * @param frame the plane in which they stand
  * @param before if they are on their way already, when they set off
  */
 export function departures(
@@ -87,9 +108,9 @@ export function departures(
   before?: Departures,
 ): Departures {
   const at: Pose = { position: new Vector3(), quaternion: new Quaternion() };
-  const ways = travellers.map(({ home, fan, size }): Solid[] =>
+  const ways = travellers.map(({ home, there, size }): Solid[] =>
     Array.from({ length: steps + 1 }, (_, i) =>
-      solidOf(flightPose(home, fan, frame, i / steps, at), size),
+      solidOf(flightPose(home, there, frame, i / steps, at), size),
     ),
   );
   if (before) return { ...before, ways };
@@ -103,7 +124,7 @@ export function departures(
         }
       return false;
     };
-    let start = j ? starts[j - 1]! : 0;
+    let start = j ? starts[j - 1]! + (j > PLACES ? RIPPLE : 0) : 0;
     const last = start + steps;
     while (start < last && collides(start)) start++;
     starts.push(start);
@@ -121,7 +142,7 @@ export function departures(
 /** The notebooks of one folder among those of others. */
 export interface Party {
   departures: Departures;
-  /** 0 while they are in the folder, `departures.end` once all are in the fan, s. */
+  /** 0 while they are in the folder, `departures.end` once all are there, s. */
   clock: number;
   /** Which way the clock runs, */
   way: 1 | 0 | -1;
@@ -163,8 +184,7 @@ const HURRY = 2.4;
 
 function solidIn({ departures: { starts, ways } }: Party, j: number, clock: number): Solid | null {
   const step = Math.round((clock - starts[j]!) / STEP);
-  // The others are not there until these have left.
-  if (step <= 0 && j >= PLACES) return null;
+  if (j >= PLACES && step < steps * SEEN) return null;
   return ways[j]![Math.min(steps, Math.max(0, step))]!;
 }
 
@@ -189,8 +209,8 @@ function meeting(a: Party, b: Party, only?: readonly [number, number]): [number,
 
 /**
  * Chooses where the thumb parts a drawer while folders open and close: before the foremost of them, as those behind the
- * thumb lean back, like the fan. Drawn out of one that leans forward, notebooks would come up in front of those that
- * are in the fan already. It stays where it is while notebooks are in the air, which must find their folder where it
+ * thumb lean back, like those that are flicked through. Drawn out of one that leans forward, notebooks would come up in front of those that
+ * are out already. It stays where it is while notebooks are in the air, which must find their folder where it
  * was; a folder further to the front waits meanwhile.
  *
  * @returns the folder behind the gap, and those that may move

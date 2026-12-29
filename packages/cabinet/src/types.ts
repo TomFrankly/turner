@@ -27,13 +27,16 @@ export interface CabinetSceneOptions {
   folderView?: FolderView;
   /** Offers a blank notebook in every folder, and in drawers without any. */
   canMakeNotes?: boolean;
+  /** What the line of the blank notebook says in the list of a folder. */
+  newNote?: string;
   /** Offers the blank cards of drawers that nobody uses yet. There is always one. */
   canMakeDrawers?: boolean;
   /** Offers the card of the open drawer, to be written anew. */
   canRename?: boolean;
   /**
    * What an open folder is laid on: its top at y = 0, front toward +z, with the middle of the folder at the origin. The
-   * folder takes up 25 cm to every side. By default a plain table top. Disposing of it is up to the caller.
+   * folder takes up 25 cm to every side. By default a plain table top in the light of a
+   * lamp. Disposing of it is up to the caller.
    */
   desk?: Object3D;
 }

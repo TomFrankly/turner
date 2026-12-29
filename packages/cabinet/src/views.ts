@@ -1,7 +1,6 @@
 import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BookSize } from '@turner/core';
 import type { Pose } from '@turner/shelf';
-import { type Fan, LAYER } from './fan.ts';
 import { CARD } from './joinery.ts';
 import {
   CABINET,
@@ -17,7 +16,7 @@ import {
   type Viewport,
 } from './layout.ts';
 import { LARGEST } from './notes.ts';
-import { FACING } from './reach.ts';
+import { FACING } from './spots.ts';
 
 export const FIELD_OF_VIEW = 34;
 const SPREAD = Math.tan(MathUtils.degToRad(FIELD_OF_VIEW / 2));
@@ -99,59 +98,44 @@ export function drawerView(slot: Slot, viewport: Viewport, along: number): View 
   };
 }
 
-/** Least size of a fan in the picture: larger than this, one looks at a part of it. */
-const LEGIBLE_FAN = 6.4;
+/** Pictures that are narrower than this have the list below the pile, not beside it. */
+const TALL = 0.95;
 
-/** The plane that notebooks are fanned out in: its foot, and its axes to the right, up and toward the reader. */
-export function fanFrame(slot: Slot, fan: Fan, along: number): Pose {
-  // Notebooks pass between it and the folder on their way up.
-  const foot = OUT - along + 17;
-  // It leans back toward the drawers above, and must keep clear of them.
-  const clear = CABINET.depth + FACE.thickness + 4 + fan.height * Math.sin(READING);
-  return {
-    position: new Vector3(
-      slot.x,
-      faceFoot(slot.row) + FOLDER.back + FOLDER.tab + 2.5,
-      Math.max(foot, clear),
-    ),
-    quaternion: new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -READING),
-  };
-}
+export const listIn = (viewport: Viewport): 'beside' | 'below' =>
+  aspectOf(viewport) < TALL ? 'below' : 'beside';
 
-/** @param scroll how far down the fan to look, 0 to `overflow` */
-export function fanView(frame: Pose, fan: Fan, viewport: Viewport, scroll = 0): View {
-  const extent = fanExtent(fan, viewport);
-  const over = fanOverflow(fan, viewport);
-  // Below a small fan the drawer that it came from is still to be seen.
-  // The last row of several needs room to be drawn up.
-  const air = fan.rows > 1 ? 1.2 : 0;
-  const middle =
-    (fan.height - 6) / 2 + air - Math.max(0, extent - fan.height) * 0.3 + over / 2 - scroll;
-  return {
-    target: new Vector3(0, middle, 0).applyQuaternion(frame.quaternion).add(frame.position),
-    pitch: READING,
-    extent,
-  };
-}
-
-function fanExtent(fan: Fan, viewport: Viewport): number {
+/** Over an open folder on the table. @param table its middle */
+export function laidView(table: Vector3, viewport: Viewport): View {
   const aspect = aspectOf(viewport);
-  // One that is held up must be well before all of them, also in a narrow picture.
-  const before = heldAt(LARGEST, aspect) + (fan.rows - 1) * LAYER + BEFORE;
-  const least = Math.max(fan.width / aspect, before / distanceOf(1));
-  const whole = Math.max(fan.height + 3, 50);
-  return Math.max(least, Math.min(whole, viewport.height / LEGIBLE_FAN));
+  if (listIn(viewport) === 'below')
+    return {
+      target: table.clone().add(new Vector3(0, 0, 0.6)),
+      pitch: MathUtils.degToRad(74),
+      extent: Math.max(50, 28.4 / aspect),
+    };
+  return {
+    target: table.clone().add(new Vector3(0.6, 0, 0)),
+    pitch: MathUtils.degToRad(68),
+    extent: Math.max(41, 53 / aspect),
+  };
 }
 
-export function fanOverflow(fan: Fan, viewport: Viewport): number {
-  return Math.max(0, fan.height + 3 - fanExtent(fan, viewport));
-}
+/** Between two views. */
+export const between = (from: View, to: View, share: number): View => ({
+  target: from.target.clone().lerp(to.target, share),
+  pitch: MathUtils.lerp(from.pitch, to.pitch, share),
+  extent: MathUtils.lerp(from.extent, to.extent, share),
+});
+
+/** Before notebooks that are flicked through. @param frame the plane in which they stand */
+export const flickView = (frame: Pose, viewport: Viewport): View => ({
+  target: frame.position.clone().add(new Vector3(0, 11, 0)),
+  pitch: MathUtils.degToRad(31),
+  extent: Math.max(45, 30 / aspectOf(viewport)),
+});
 
 /** Share of the picture that a notebook in the hand takes up at the most. */
 const HELD = { height: 0.7, width: 0.72 };
-/** Between the middles of a held notebook, which is turned a little, and of the first row of a fan, cm. */
-const BEFORE = 7;
-
 const heldAt = ({ width, height }: BookSize, aspect: number): number =>
   distanceOf(Math.max(height / HELD.height, width / (HELD.width * aspect)));
 

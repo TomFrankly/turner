@@ -15,6 +15,7 @@ import type { BookSize, ShelfBook } from '@turner/core';
 import { type CabinetScene, sameTarget } from './cabinet-scene.ts';
 import { CABINET, TRAY, type Viewport } from './layout.ts';
 import { BLANK_NOTE } from './notes.ts';
+import { during } from './spots.ts';
 import type {
   CabinetBrowserEventMap,
   CabinetItem,
@@ -24,13 +25,13 @@ import type {
 } from './types.ts';
 import {
   distanceOf,
+  between,
   drawerView,
-  fanOverflow,
-  fanView,
   FIELD_OF_VIEW,
   roomReach,
   heldBefore,
   labelView,
+  laidView,
   roomView,
   standpoint,
   type View,
@@ -52,11 +53,20 @@ const SWIPE = 56;
 const PINCH = Math.log(1.28);
 /** Pause after which a wheel begins a new gesture, ms. Longer than between the events of a trackpad running out. */
 const REST = 220;
+/** The same after which notebooks that are flicked through come to rest, ms. */
+const PAUSE = 140;
+/** Pixels to the next notebook, for the wheel and for a drag. */
+const WHEEL_STEP = 55;
+const DRAG_STEP = 50;
 /** Time for a flick to lose 63% of its speed, s. */
 const GLIDE = 0.35;
 /** Frequencies of the springs that move the camera, 1/s: in general, and while something is dragged. */
 const RATE = 4.7;
 const DRAGGED = 26;
+/** The same while a folder is carried, how far to look ahead of it, s, and the least height of the picture, cm. */
+const FOLLOWING = 15;
+const LEAD = 0.13;
+const WIDE = 62;
 
 const UP = new Vector3(0, 1, 0);
 const ROOM: CabinetPlace = { level: 'room' };
@@ -72,7 +82,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
 
   private at: CabinetPlace = ROOM;
   private viewport: Viewport = { width: 0, height: 0 };
-  /** Along the wall in the room, along the drawer from its face, or down a fan, cm. */
+  /**
+   * Along the wall in the room, along the drawer from its face, or down the list of a folder, cm; or number of the
+   * notebook that is flicked to.
+   */
   private along = 0;
   private drift = 0;
   private readonly view = {
@@ -94,6 +107,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private zoomed = 0;
   private readonly pointer = new Vector2();
   private pointing = false;
+  /** 0 to 1: how closely the camera follows a folder that is carried. */
+  private carrying = 0;
+  /** When the wheel was last turned, ms. */
+  private wheeled = 0;
   private pointed = false;
   /** What the keyboard has got to. */
   private focused: CabinetTarget | null = null;
@@ -135,7 +152,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       target,
       count,
       label: cabinet.labelOf(target),
-      inView: this.sees(cabinet.anchorOf(target)),
+      inView: at.level === 'folder' ? cabinet.shows(target) : this.sees(cabinet.anchorOf(target)),
     });
     const { canMakeNotes, canMakeDrawers } = cabinet;
     if (at.level === 'room') {
@@ -249,12 +266,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       if (index === null) return;
       cabinet.riffle(target.folderId);
       this.along = cabinet.contents!.footOf(index);
-    } else if (at.level === 'folder' && cabinet.fan) {
-      const { fan } = cabinet.fan;
-      const k = this.items.findIndex((item) => sameTarget(item.target, target));
-      const row = Math.floor(k / fan.columns) / Math.max(1, fan.rows - 1);
-      this.along = row * this.reach();
-    }
+    } else if (at.level === 'folder') this.along = cabinet.leafTo(target, this.along);
     this.clamp();
   }
 
@@ -279,7 +291,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     if (!cabinet.canMakeNotes || this.held || drawerId === null) return false;
     const folderId = from.folderId ?? (at.level === 'folder' ? at.folderId : undefined);
     if (!this.exists({ level: 'drawer', drawerId })) return false;
-    const taken = this.take(BLANK_NOTE, { drawerId });
+    const taken = this.take(BLANK_NOTE, { drawerId, direct: at.level === 'drawer' });
     this.dispatchEvent({ type: 'newnote', drawerId, ...(folderId && { folderId }), taken });
     return true;
   }
@@ -328,15 +340,23 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
    * reader, with a little of the coil's side showing.
    */
   presentation(size: BookSize): Pose {
-    const eye = standpoint(this.goal(), pose());
+    const eye = standpoint(this.end(), pose());
     return this.toWorld(heldBefore(eye, size, this.camera.aspect));
   }
 
-  /** Takes a notebook out and holds it up, from wherever the reader is. */
-  take(bookId: string, options: { drawerId?: string; immediate?: boolean } = {}): TakenNotebook {
+  /**
+   * Takes a notebook out and holds it up, from wherever the reader is.
+   *
+   * @param direct straight out of the drawer that is open, without opening its folder
+   */
+  take(
+    bookId: string,
+    options: { drawerId?: string; immediate?: boolean; direct?: boolean } = {},
+  ): TakenNotebook {
     const { cabinet } = this;
     if (this.held && this.held.id !== bookId) void this.putBack();
-    this.show(bookId, options);
+    const direct = options.direct && this.at.level === 'drawer';
+    if (!direct) this.show(bookId, options);
     const size = cabinet.sizeOf(bookId) ?? { width: 16, height: 21.2, thickness: 1.2 };
     const taken = cabinet.take(bookId, { to: this.presentation(size), ...options });
     this.held = { id: bookId, taken };
@@ -357,6 +377,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     this.follow();
     const { camera, view } = this;
     const before = new Matrix4().copy(camera.matrix);
+    if (this.flicks && !this.pressed && !this.drift && performance.now() - this.wheeled > PAUSE)
+      this.settle();
     if (!this.pressed?.moved && this.drift) {
       this.shift(this.drift * step);
       this.drift *= Math.exp(-step / GLIDE);
@@ -364,13 +386,14 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       this.clamp();
     }
 
+    if (this.at.level === 'folder') this.cabinet.leaf(this.along);
     const goal = this.goal();
     view.x.goal = goal.target.x;
     view.y.goal = goal.target.y;
     view.z.goal = goal.target.z;
     view.pitch.goal = goal.pitch;
     view.extent.goal = Math.log(goal.extent);
-    const rate = this.pressed?.moved ? DRAGGED : RATE;
+    const rate = this.pressed?.moved ? DRAGGED : MathUtils.lerp(RATE, FOLLOWING, this.carrying);
     for (const spring of Object.values(view)) {
       spring.step(step, rate);
       if (Math.abs(spring.value - spring.goal) < 1e-4 && Math.abs(spring.velocity) < 1e-3)
@@ -432,15 +455,42 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return drawer?.folders.some(({ id }) => id === place.folderId) ?? false;
   }
 
-  /** The view that the camera is on its way to. */
+  /** The view that the camera is to have now. A folder that is carried is kept in the picture. */
   private goal(): View {
+    const { at, cabinet, viewport } = this;
+    const end = this.end();
+    this.carrying = 0;
+    if (at.level === 'room' || at.level === 'label' || at.drawerId === null) return end;
+    const slot = cabinet.slotOf(at.drawerId);
+    if (!slot) return end;
+    const listed = at.level === 'folder' && cabinet.folderView === 'contents';
+    const carried = cabinet.carried(LEAD);
+    let drawer = end;
+    if (at.level === 'folder') {
+      const index = cabinet.contents?.indexOf(at.folderId) ?? null;
+      const along = index === null ? TRAY.length / 2 : cabinet.contents!.footOf(index);
+      drawer = drawerView(slot, viewport, along);
+    }
+    // The drawer has to come out first.
+    if (!carried) return listed ? drawer : end;
+    const { share } = carried;
+    const table = listed ? end : laidView(cabinet.table.position, viewport);
+    const view = between(drawer, table, during(share, [0.12, 0.8]));
+    this.carrying = during(share, [0, 0.16]) * (1 - during(share, [0.74, 1]));
+    view.target.lerp(carried.at, this.carrying);
+    view.extent = MathUtils.lerp(view.extent, Math.max(view.extent, WIDE), this.carrying);
+    return view;
+  }
+
+  /** The view that the camera ends up with. */
+  private end(): View {
     const { at, cabinet, viewport, along } = this;
     if (at.level === 'label') {
       const card = cabinet.cardOf(at);
       if (card) return labelView(card, viewport);
     } else if (at.level !== 'room') {
-      if (at.level === 'folder' && cabinet.fan)
-        return fanView(cabinet.fan.frame, cabinet.fan.fan, viewport, along);
+      const look = at.level === 'folder' ? cabinet.folderLook(viewport) : null;
+      if (look) return look;
       const slot = cabinet.slotOf(at.drawerId);
       if (slot) return drawerView(slot, viewport, along);
     }
@@ -451,7 +501,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private reach(): number {
     const { at, cabinet, viewport } = this;
     if (at.level === 'drawer') return TRAY.length;
-    if (at.level === 'folder') return cabinet.fan ? fanOverflow(cabinet.fan.fan, viewport) : 0;
+    if (at.level === 'folder') return cabinet.folderReach;
     if (at.level === 'label') return 0;
     return roomReach(cabinet.plan, viewport, roomView(cabinet.plan, viewport).extent);
   }
@@ -528,7 +578,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     }
     const target = this.offered(this.aim());
     this.focused = null;
-    this.cabinet.hover(target);
+    this.cabinet.hover(target, this.cabinet.onList(this.raycaster));
     this.element.style.cursor = target ? 'pointer' : '';
   }
 
@@ -556,7 +606,13 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       if (its !== this.held.id) this.dismiss();
       return;
     }
+    // Paper and card of an open folder are neither to be chosen nor beside it.
+    if (this.at.level === 'folder' && target?.kind === 'folder' && !this.offered(target)) return;
     const choice = this.offered(target);
+    if (choice && this.flicks && (choice.kind === 'notebook' || choice.kind === 'blank')) {
+      const to = this.cabinet.leafTo(choice, this.along);
+      if (to !== Math.round(this.along)) return void this.settle(to);
+    }
     // Beside a folder another drawer is as likely to be hit by accident as on purpose.
     if (choice && !(this.at.level === 'folder' && choice.kind === 'drawer')) this.choose(choice);
     else this.back();
@@ -567,7 +623,19 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     if (!this.onSelect) void this.putBack();
   }
 
-  /** Along the wall, through the folders of a drawer or down a fan. */
+  /** Whether notebooks are flicked through, one by one. */
+  private get flicks(): boolean {
+    return this.at.level === 'folder' && this.cabinet.folderView === 'flick';
+  }
+
+  /** Comes to rest with one of the notebooks in front. */
+  private settle(at = this.along): void {
+    this.along = Math.round(at);
+    this.drift = 0;
+    this.clamp();
+  }
+
+  /** Along the wall, through the folders of a drawer, or through what is in one. */
   private shift(by: number): void {
     this.along += by;
     this.clamp();
@@ -679,13 +747,15 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       }
       if (this.held) return;
       const scale = Math.exp(this.view.extent.value) / this.viewport.height;
-      // The wall goes with the hand sideways; folders and a long fan do so up and down.
+      // The wall goes with the hand sideways; folders and a list do so up and down.
       const by =
         this.at.level === 'room'
           ? (last.x - at.x) * scale
           : this.at.level === 'drawer'
             ? (at.y - last.y) * scale * 1.3
-            : (last.y - at.y) * scale;
+            : this.flicks
+              ? (at.y - last.y) / DRAG_STEP
+              : (last.y - at.y) * scale;
       this.shift(by);
       const seconds = Math.max(0.004, (event.timeStamp - this.pressed.last) / 1000);
       this.pressed.last = event.timeStamp;
@@ -705,6 +775,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       if (!this.held && !this.spread && Math.abs(dx) > SWIPE && Math.abs(dx) > 1.6 * Math.abs(dy))
         this.sidestep(dx < 0 ? 1 : -1);
       this.spread = 0;
+      // As far as the flick would carry it.
+      if (this.flicks) this.settle(this.along + this.drift * 0.12);
     };
     on('pointerup', (event) => release(event, false));
     on('pointercancel', (event) => release(event, true));
@@ -730,10 +802,12 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
           return;
         }
         const { level } = this.at;
+        this.wheeled = event.timeStamp;
         const scale = (Math.exp(this.view.extent.goal) / this.viewport.height) * unit;
         const before = this.along;
         if (level === 'room')
           this.shift((event.deltaX + (event.shiftKey ? event.deltaY : 0)) * scale);
+        else if (this.flicks) this.shift((event.deltaY * unit) / WHEEL_STEP);
         else this.shift(event.deltaY * scale * (level === 'drawer' ? -0.6 : 1));
         // At the end the page around may scroll on.
         if (this.along !== before) event.preventDefault();
@@ -758,9 +832,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       return;
     }
     if (key === 'Enter' || key === ' ') {
-      if (!this.focused) return;
+      const choice = this.focused ?? (this.flicks && this.items[Math.round(this.along)]?.target);
+      if (!choice) return;
       event.preventDefault();
-      this.choose(this.focused);
+      this.choose(choice);
       return;
     }
     const arrows: Record<string, [x: number, y: number]> = {
@@ -781,6 +856,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   }
 
   private first(items: CabinetItem[]): number {
+    if (this.flicks) return MathUtils.clamp(Math.round(this.along) + 1, 0, items.length - 1);
     return Math.max(
       0,
       items.findIndex(({ inView }) => inView),
@@ -802,7 +878,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     }
     // Folders are numbered from front to back.
     if (at.level === 'drawer') return from + x + y;
-    return from + x - y * (cabinet.fan?.fan.columns ?? 1);
+    if (cabinet.folderView === 'flick') return from + (x || y);
+    return from + (x || -y);
   }
 
   private fingers(): number {
