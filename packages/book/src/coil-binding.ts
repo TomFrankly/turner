@@ -105,9 +105,9 @@ export class CoilBinding extends Group {
       new MeshPhysicalMaterial({
         color,
         map,
-        roughness: 0.46,
-        clearcoat: 0.25,
-        clearcoatRoughness: 0.3,
+        // Matt sheet: a polished one pales all over when it is tilted under a wide light.
+        roughness: 0.52,
+        specularIntensity: 0.4,
         // Pages lie close beneath, and must not glint through where a cover is seen edge-on.
         polygonOffset: true,
         polygonOffsetFactor: 1,
