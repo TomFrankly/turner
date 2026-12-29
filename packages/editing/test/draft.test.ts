@@ -1,6 +1,5 @@
 import type { Block, Book, BookEdit, Inline } from '@turner/core';
 import { describe, expect, it } from 'vitest';
-import { piecesFromText, textFromPieces } from '../src/clipboard.ts';
 import {
   bookOf,
   breakLine,
@@ -14,13 +13,11 @@ import {
   isWritable,
   moved,
   remove,
-  selectedPieces,
-  shortcut,
   splitBlock,
   toggleKind,
-  toggleStyle,
   toggleTodo,
 } from '../src/index.ts';
+import { Desk } from './desk.ts';
 
 const paragraph = (id: string, text: string | Inline[]): Block => ({
   type: 'paragraph',
@@ -49,14 +46,6 @@ const outline = ({ blocks }: Document): string[] =>
       '  '.repeat(block.depth) +
       (block.kind === 'solid' ? '[solid]' : `${block.kind}: ${block.text.text}`),
   );
-const type = (draft: Draft, words: string): Draft => {
-  for (const character of words) {
-    draft = insertText(draft, character);
-    if (character === ' ') draft = shortcut(draft) ?? draft;
-  }
-  return draft;
-};
-
 const nested = bookWith(
   { type: 'heading', id: 'h', level: 1, editable: true, inlines: [{ text: 'Garden' }] },
   paragraph('p', [
@@ -193,41 +182,97 @@ describe('writing', () => {
     draft = remove(select(draft, ['p', 4], ['p', 5]), -1, 'character');
     expect(outline(draft.document)[0]).toBe('paragraph: one\ny');
   });
+});
+
+describe('the editor behind the pages', () => {
+  const emptyDesk = () => new Desk(draftOf(bookWith(paragraph('p', '')), 'p', 0));
+
+  it('has the same text and the same places in it', () => {
+    const { bridge, state, draft } = new Desk(draftOf(nested, 'p', 0));
+    expect(bookOf(draft.document)).toEqual(nested);
+    expect(bookOf(bridge.documentOf(bridge.nodeOf(documentOf(nested))))).toEqual(nested);
+    for (const block of draft.document.blocks) {
+      if (block.kind === 'solid') continue;
+      for (let offset = 0; offset <= block.text.length; offset++) {
+        if (block.text.clear(offset, -1) !== offset) continue;
+        const place = { block: block.id, offset };
+        expect(bridge.placeOf(state.doc, bridge.positionIn(state.doc, place)!)).toEqual(place);
+      }
+    }
+  });
 
   it('knows what is typed for a list, a heading or a to-do', () => {
-    const empty = draftOf(bookWith(paragraph('p', '')), 'p', 0);
-    expect(outline(type(empty, '- milk').document)).toEqual(['bullet: milk']);
-    expect(outline(type(empty, '## Plan').document)).toEqual(['heading2: Plan']);
-    expect(type(empty, '[x] done').document.blocks[0]).toMatchObject({
-      kind: 'todo',
-      checked: true,
-    });
-    expect(outline(type(empty, 'a - b').document)).toEqual(['paragraph: a - b']);
+    const typed = (words: string) => outline(emptyDesk().type(words).draft.document);
+    expect(typed('- milk')).toEqual(['bullet: milk']);
+    expect(typed('## Plan')).toEqual(['heading2: Plan']);
+    expect(typed('1. one')).toEqual(['number: one']);
+    expect(typed('7. seven')).toEqual(['paragraph: 7. seven']);
+    expect(typed('[] later')).toEqual(['todo: later']);
+    expect(typed('> so')).toEqual(['quote: so']);
+    expect(typed('a - b')).toEqual(['paragraph: a - b']);
+    const { document } = emptyDesk().type('[x] done').draft;
+    expect(document.blocks[0]).toMatchObject({ id: 'p', kind: 'todo', checked: true });
+  });
+
+  it('knows what is typed for a style, a link and a quotation', () => {
+    const { document } = emptyDesk().type('**so** [it](https://example.org) "is" ').draft;
+    const [block] = document.blocks;
+    expect(block!.kind !== 'solid' && block!.text.toInlines()).toEqual([
+      { text: 'so', styles: ['bold'] },
+      { text: ' ' },
+      { text: 'it', link: 'https://example.org' },
+      { text: ' “is” ' },
+    ]);
+  });
+
+  it('offers after a slash what can be saved, and only where it can be', () => {
+    const desk = emptyDesk();
+    expect(desk.slashLabels('')).toEqual([
+      'Text',
+      'Heading 1',
+      'Heading 2',
+      'Heading 3',
+      'Bulleted list',
+      'Numbered list',
+      'To-do list',
+      'Quote',
+    ]);
+    desk.type('/quo').slash('quo');
+    expect(outline(desk.draft.document)).toEqual(['quote: ']);
+    // Something is nested in this one.
+    expect(new Desk(draftOf(nested, 'a', 0)).slashLabels('')).toEqual([]);
   });
 
   it('puts styles on and takes them off, also before there is text', () => {
-    let draft = select(draftOf(nested, 'p', 0), ['p', 6], ['p', 15]);
-    draft = toggleStyle(draft, 'bold');
-    expect(selectedPieces(draft)[0]!.text.toInlines()).toEqual([
-      { text: 'the ferns', styles: ['bold'] },
-    ]);
-    draft = toggleStyle(draft, 'bold');
-    expect(selectedPieces(draft)[0]!.text.toInlines()).toEqual([{ text: 'the ferns' }]);
-    draft = insertText(toggleStyle(draftOf(nested, 'z', 3), 'italic'), 'ing');
-    const last = bookOf(draft.document).sections[0]!.blocks.at(-1);
-    expect(last).toMatchObject({ inlines: [{ text: 'End' }, { text: 'ing', styles: ['italic'] }] });
+    const inlinesOf = ({ document }: Draft, id: string) => {
+      const block = document.blocks.find((other) => other.id === id)!;
+      return block.kind === 'solid' ? [] : block.text.toInlines();
+    };
+    const desk = new Desk(select(draftOf(nested, 'p', 0), ['p', 0], ['p', 15])).toggle('strong');
+    expect(inlinesOf(desk.draft, 'p')[0]).toEqual({ text: 'Water the ferns', styles: ['bold'] });
+    desk.toggle('strong');
+    expect(inlinesOf(desk.draft, 'p')[0]).toEqual({ text: 'Water the ferns with ' });
+    const { draft } = new Desk(draftOf(nested, 'z', 3)).toggle('em').type('ing');
+    expect(inlinesOf(draft, 'z')).toEqual([{ text: 'End' }, { text: 'ing', styles: ['italic'] }]);
   });
 
   it('pastes several paragraphs into one', () => {
-    const pieces = piecesFromText('first\r\n\r\n- second\n- [x] third');
-    const draft = insertPieces(draftOf(nested, 'z', 1), pieces);
-    expect(outline(draft.document).slice(-3)).toEqual([
+    const desk = new Desk(draftOf(nested, 'z', 1));
+    const pieces = desk.read('first\n\n- second\n- [x] third');
+    desk.apply((draft) => insertPieces(draft, pieces));
+    expect(outline(desk.draft.document).slice(-3)).toEqual([
       'paragraph: Efirst',
       'bullet: second',
       'todo: thirdnd',
     ]);
-    const all = select(draft, ['z', 0], [draft.selection.focus.block, 7]);
-    expect(textFromPieces(selectedPieces(all))).toBe('Efirst\n- second\n- [x] thirdnd');
+    expect(bookOf(desk.undo().draft.document)).toEqual(nested);
+  });
+
+  it('brings pictures and nested items back when all is deleted', () => {
+    const desk = new Desk(select(draftOf(nested, 'z', 0), ['h', 2], ['z', 1]));
+    desk.deleteSelection();
+    expect(outline(desk.draft.document)).toContain('[solid]');
+    expect(bookOf(desk.undo().draft.document)).toEqual(nested);
   });
 });
 
@@ -350,10 +395,11 @@ describe('edits', () => {
       return Math.floor((seed / 2147483648) * below);
     };
     for (let round = 0; round < 60; round++) {
-      let draft = draftOf(nested, 'z', 0);
+      const desk = new Desk(draftOf(nested, 'z', 0));
+      const pieces = desk.read('one\n\n- two\n\n# three');
+      let { draft } = desk;
       const log = new EditLog(draft.document);
       const source = new Source(draft.document);
-      const past = [draft];
       for (let i = 0; i < 40; i++) {
         const texts = draft.document.blocks.filter((block) => block.kind !== 'solid');
         const place = () => {
@@ -362,22 +408,28 @@ describe('edits', () => {
           return { block: block.id, offset };
         };
         const at = place();
-        draft = { ...draft, selection: { anchor: at, focus: random(3) ? at : place() } };
+        const selection = { anchor: at, focus: random(3) ? at : place() };
+        desk.apply(({ document }) => ({ document, selection }));
         const kinds = ['heading2', 'todo', 'number', 'quote', 'paragraph'] as const;
-        const operations: (() => Draft)[] = [
-          () => insertText(draft, 'word '),
-          () => splitBlock(draft),
-          () => breakLine(draft),
-          () => remove(draft, -1, 'character'),
-          () => remove(draft, 1, 'word'),
-          () => toggleKind(draft, kinds[random(kinds.length)]!),
-          () => toggleStyle(draft, 'bold'),
-          () => toggleTodo(draft, texts[random(texts.length)]!.id),
-          () => insertPieces(draft, piecesFromText('one\n- two\n# three')),
-          () => past[random(past.length)]!,
+        const words = ['word ', '- ', '## ', '[] ', '**b** ', '1. ', '/head', '> '];
+        const operations: (() => unknown)[] = [
+          () => desk.type(words[random(words.length)]!),
+          () => desk.type('/to').slash('to'),
+          () => desk.deleteSelection(),
+          () => desk.apply(splitBlock),
+          () => desk.apply(breakLine),
+          () => desk.apply((before) => remove(before, -1, 'character')),
+          () => desk.apply((before) => remove(before, 1, 'word')),
+          () => desk.apply((before) => toggleKind(before, kinds[random(kinds.length)]!)),
+          () => desk.toggle('strong'),
+          () => desk.apply((before) => toggleTodo(before, texts[random(texts.length)]!.id)),
+          () => desk.apply((before) => insertPieces(before, pieces)),
+          () => desk.undo(),
+          () => desk.undo().undo(),
+          () => desk.redo(),
         ];
-        draft = operations[random(operations.length)]!();
-        past.push(draft);
+        operations[random(operations.length)]!();
+        ({ draft } = desk);
         const { focus } = draft.selection;
         const stands = draft.document.blocks.find(({ id }) => id === focus.block)!;
         expect(stands.kind !== 'solid' && focus.offset <= stands.text.length).toBe(true);

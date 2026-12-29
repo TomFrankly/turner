@@ -9,7 +9,6 @@ import {
   rangeRects,
   type TextPosition,
 } from '@turner/typeset/carets';
-import { htmlFromPieces, piecesFromHtml, piecesFromText, textFromPieces } from './clipboard.ts';
 import { bookOf, type Document, documentOf } from './document.ts';
 import {
   breakLine,
@@ -17,28 +16,22 @@ import {
   type Draft,
   extreme,
   indexOf,
-  insertPieces,
   insertText,
   isCollapsed,
-  marksFor,
   moved,
   ordered,
   remove,
-  removeSelected,
-  selectedPieces,
-  shortcut,
   splitBlock,
   textBlock,
   textFrom,
   toggleKind,
-  toggleStyle,
   toggleTodo,
   type Unit,
 } from './draft.ts';
 import { EditLog } from './edits.ts';
-import { History } from './history.ts';
+import type { Anchor, Editor, Menus } from './engine/index.ts';
+import { FirstField } from './first-field.ts';
 import { wordAt } from './rich-text.ts';
-import { TextField } from './text-field.ts';
 
 export interface WriterOptions {
   /** Where changes go. Without one they last as long as the session. */
@@ -47,7 +40,10 @@ export interface WriterOptions {
   onExit?: () => void;
   /** What assistive technology calls the field that is written in. */
   label?: string;
-  /** Holds the hidden text field; by default the body. A modal dialog has to, or the field could not have the focus. */
+  /**
+   * Holds the hidden text field and the menus beside the caret; by default the body. A modal dialog has to, or the field
+   * could not have the focus. The menus take their colours from it.
+   */
   parent?: Node;
 }
 
@@ -72,18 +68,24 @@ const KEYBOARD = 80;
 const APPLE = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 
 /**
- * Lets a reader write in the open book of a session: takes what is typed, has the pages set and drawn again, shows the
- * caret and the selection, and turns to the page that the caret goes on to. Typing changes the text at once, whether or
- * not its page can be seen yet, so nothing typed while a page turns is lost. Dispatches `change` when the text, the
+ * Lets a reader write in the open book of a session: has the pages set and drawn again as the text changes, shows the
+ * caret and the selection, and turns to the page that the caret goes on to. The text is held by an editor that nobody
+ * sees and that is loaded for the first writing. Typing changes it at once, whether or not its page can be seen yet, so
+ * nothing typed while a page turns is lost. Dispatches `change` when the text, the
  * selection or what `kind` and `styles` say may have changed.
  */
 export class Writer extends EventTarget implements PageWriter {
   readonly #session: ReadingSession;
   readonly #options: WriterOptions;
-  readonly #field: TextField;
+  readonly #parent: Node;
+  readonly #label: string;
   readonly #log: EditLog;
-  readonly #history = new History();
+  /** Has the focus until the editor is there. */
+  #first: FirstField | null;
+  #editor: Editor | null = null;
+  #menus: Menus | null = null;
   readonly #abort = new AbortController();
+  /** As the editor has it. */
   #draft: Draft;
   #carets: readonly PageCarets[] = [];
   /** The document that `#carets` and the pages are of, or will be when they have been drawn. */
@@ -91,7 +93,7 @@ export class Writer extends EventTarget implements PageWriter {
   /** Goes up when the pages have been set anew, in another type. */
   #settings = 0;
   #setting: Promise<void> | null = null;
-  /** What has to wait for the new places of the lines, and everything done after it. */
+  /** What has to wait for the editor or the new places of the lines, and everything done after it. */
   readonly #queue: (() => void)[] = [];
   /** There is no time left to wait: the lines are taken to be where they were last. */
   #hurried = false;
@@ -101,7 +103,8 @@ export class Writer extends EventTarget implements PageWriter {
   #seeking = false;
   #sought = -1;
   #untouched = true;
-  #shift = false;
+  /** The latest press was one with Shift. */
+  #extending = false;
   #press = { time: -Infinity, count: 0, place: { page: -1, x: 0, y: 0 } };
   #lit = true;
   #blink: ReturnType<typeof setInterval> | undefined;
@@ -121,38 +124,15 @@ export class Writer extends EventTarget implements PageWriter {
     if (!end) throw new Error('No block of this book can be changed.');
     this.#draft = { document: text, selection: caret(end.block, end.offset) };
     this.#log = new EditLog(text);
-    this.#field = new TextField(
-      options.parent ?? document.body,
-      options.label ?? 'Notebook',
-      book.meta.language,
-      {
-        replace: (from, to, text) => this.#replace(from, to, text),
-        replaceSelected: (text) => this.#type(text),
-        deleteBeyond: (direction) =>
-          this.#change((draft) => remove(draft, direction, 'character'), 'deleting'),
-        select: (anchor, focus) => {
-          const { block } = this.#draft.selection.focus;
-          this.#select({ block, offset: anchor }, { block, offset: focus });
-        },
-        leave: (direction) => this.#move(direction, 'character', false),
-        intercept: (event) => this.#intercept(event),
-      },
+    this.#parent = options.parent ?? document.body;
+    this.#label = options.label ?? 'Notebook';
+    this.#first = new FirstField(this.#parent, this.#label, book.meta.language, (event) =>
+      this.#key(event),
     );
-
     const listen = { signal: this.#abort.signal };
-    const field = this.#field.element;
-    field.addEventListener('keydown', (event) => this.#onKey(event), listen);
-    field.addEventListener('keyup', (event) => event.stopPropagation(), listen);
-    field.addEventListener('copy', (event) => this.#onCopy(event), listen);
-    const onCut = (event: ClipboardEvent) => {
-      this.#onCopy(event);
-      this.#run(() => this.#change(removeSelected, null));
-    };
-    field.addEventListener('cut', onCut, listen);
-    field.addEventListener('paste', (event) => this.#onPaste(event), listen);
-    field.addEventListener('focus', () => this.#wake(), listen);
-    field.addEventListener('blur', () => this.#wake(), listen);
-    const onPointer = (event: PointerEvent) => (this.#shift = event.shiftKey);
+    for (const type of ['focus', 'blur'] as const)
+      this.#first.element.addEventListener(type, () => this.#wake(), listen);
+    const onPointer = (event: PointerEvent) => (this.#extending = event.shiftKey);
     window.addEventListener('pointerdown', onPointer, { ...listen, capture: true });
     window.addEventListener('pagehide', () => this.#leaveNow(), listen);
     const onVisibility = () => document.visibilityState === 'hidden' && this.#leaveNow();
@@ -165,9 +145,52 @@ export class Writer extends EventTarget implements PageWriter {
     session.addEventListener('phase', this.#onScene);
     session.addEventListener('rest', this.#onScene);
     this.focus();
-    this.#showField();
     this.#wake();
     void this.#set();
+    this.#load().catch((error: unknown) => {
+      // Without the editor there is no writing. What was typed so far is kept in closing.
+      reportError(error);
+      if (!this.#closed) this.#options.onExit?.();
+    });
+  }
+
+  async #load(): Promise<void> {
+    const { Editor, Menus } = await import('./engine/index.ts');
+    const first = this.#first;
+    // The caret begins on the page in view.
+    await this.#setting;
+    await first?.resting;
+    if (this.#closed || !first) return;
+    const editor = new Editor(this.#parent, this.#draft, this.#label, {
+      changed: (draft) => this.#become(draft),
+      key: (event) => this.#key(event),
+      isWaiting: () => this.#queue.length > 0,
+      run: (act) => this.#run(act),
+      hurry: () => this.#hurry(),
+      menus: (state) => this.#menus?.update(state),
+      askForLink: () => this.#menus?.askForLink(),
+    });
+    this.#editor = editor;
+    this.#menus = new Menus(this.#parent, editor, { anchorOf: (at) => this.#anchorOf(at) });
+    const listen = { signal: this.#abort.signal };
+    const field = editor.view.dom;
+    // The page around it turns leaves with some of these.
+    for (const type of ['keydown', 'keyup', 'keypress'] as const)
+      field.addEventListener(type, (event) => event.stopPropagation(), listen);
+    for (const type of ['focus', 'blur'] as const)
+      field.addEventListener(type, () => this.#wake(), listen);
+    const { text, focused } = first;
+    this.#first = null;
+    if (focused) editor.focus();
+    first.dispose();
+    // What was typed meanwhile came before what had to wait.
+    text.split('\n').forEach((line, i) => {
+      if (i > 0) editor.apply(splitBlock);
+      for (const character of line) editor.type(character);
+    });
+    this.#wake();
+    this.dispatchEvent(new Event('change'));
+    this.#catchUp();
   }
 
   /** Of the block with the caret. */
@@ -177,15 +200,15 @@ export class Writer extends EventTarget implements PageWriter {
 
   /** What text typed now would look like. */
   get styles(): readonly InlineStyle[] {
-    return marksFor(this.#draft).styles;
+    return this.#editor?.styles ?? [];
   }
 
   get canUndo(): boolean {
-    return this.#history.canUndo;
+    return this.#editor?.canUndo ?? false;
   }
 
   get canRedo(): boolean {
-    return this.#history.canRedo;
+    return this.#editor?.canRedo ?? false;
   }
 
   /** The book as it has been written. */
@@ -193,31 +216,40 @@ export class Writer extends EventTarget implements PageWriter {
     return bookOf(this.#draft.document);
   }
 
+  /** With what was typed before the editor came. */
+  get #written(): Draft {
+    const [begun = '', ...lines] = this.#first?.text.split('\n') ?? [];
+    const goOn = (draft: Draft, line: string) => (line ? insertText(draft, line) : draft);
+    return lines.reduce((draft, line) => goOn(splitBlock(draft), line), goOn(this.#draft, begun));
+  }
+
   focus(): void {
-    this.#field.focus();
+    if (this.#editor) this.#editor.focus();
+    else this.#first?.focus();
   }
 
   toggleStyle(style: InlineStyle): void {
     this.focus();
-    this.#run(() => this.#change((draft) => toggleStyle(draft, style), null));
+    this.#run(() => this.#editor!.toggle(style));
   }
 
   toggleKind(kind: TextKind): void {
     this.focus();
-    this.#run(() => this.#change((draft) => toggleKind(draft, kind), null));
+    this.#run(() => this.#change((draft) => toggleKind(draft, kind), 'Turn into'));
   }
 
   undo(): void {
-    this.#run(() => this.#restore(this.#history.undo(this.#draft)));
+    this.#run(() => this.#editor!.undo());
   }
 
   redo(): void {
-    this.#run(() => this.#restore(this.#history.redo(this.#draft)));
+    this.#run(() => this.#editor!.redo());
   }
 
   /** Ends the writing: hands over what was changed and sets the pages as if they had always been so. */
   async close(): Promise<void> {
     if (this.#closed) return;
+    this.#leaveFirst();
     // What waited for the pages to be set has its turn first.
     await this.#setting;
     if (this.#closed) return;
@@ -228,15 +260,24 @@ export class Writer extends EventTarget implements PageWriter {
   /** Ends it at once, for a session about to be disposed of: hands over what was changed and leaves the pages alone. */
   dispose(): void {
     if (this.#closed) return;
+    this.#leaveFirst();
     this.#leaveNow();
     this.#closed = true;
     this.#abort.abort();
     clearInterval(this.#blink);
     for (const type of ['place', 'phase', 'rest'] as const)
       this.#session.removeEventListener(type, this.#onScene);
-    this.#field.dispose();
+    this.#menus?.dispose();
+    this.#editor?.dispose();
     this.#session.lift = 0;
     this.#session.writer = null;
+  }
+
+  /** The editor has not come in time. */
+  #leaveFirst(): void {
+    this.#draft = this.#written;
+    this.#first?.dispose();
+    this.#first = null;
   }
 
   // For the session.
@@ -248,7 +289,7 @@ export class Writer extends EventTarget implements PageWriter {
   press(at: PagePlace): void {
     // Now, as phones want it, not when the page has been set.
     this.focus();
-    const [extend, time] = [this.#shift, performance.now()];
+    const [extend, time] = [this.#extending, performance.now()];
     const { place, count, time: before } = this.#press;
     const near = Math.hypot(at.x - place.x, at.y - place.y) < AGAIN_DISTANCE;
     const again = near && at.page === place.page && time - before < AGAIN_TIME;
@@ -276,7 +317,7 @@ export class Writer extends EventTarget implements PageWriter {
         atY > box.y - NEAR &&
         atY < box.y + box.height + NEAR,
     );
-    if (box) return this.#change((draft) => toggleTodo(draft, box.block), null);
+    if (box) return this.#change((draft) => toggleTodo(draft, box.block), 'Tick');
     const { document } = this.#draft;
     const at = this.#writable(positionAt(this.#carets, page, atX, atY)) ?? extreme(document, 1)!;
     if (extend) return this.#select(this.#draft.selection.anchor, at);
@@ -303,7 +344,7 @@ export class Writer extends EventTarget implements PageWriter {
 
   /** Does it now, or after what is still waiting. */
   #run(act: () => void): void {
-    if (this.#queue.length > 0) this.#queue.push(act);
+    if (this.#queue.length > 0 || !this.#editor) this.#queue.push(act);
     else act();
   }
 
@@ -312,105 +353,62 @@ export class Writer extends EventTarget implements PageWriter {
     else this.#queue.unshift(act);
   }
 
-  /** `group` names changes that are undone together if they follow each other closely. */
-  #change(operation: (draft: Draft) => Draft, group: string | null, atWordStart = false): void {
-    const before = this.#draft;
-    const after = operation(before);
-    if (after === before) return this.#showField();
-    if (after.document !== before.document) {
-      this.#history.record(before, group, performance.now(), atWordStart);
-      this.#restart();
-    } else this.#history.separate();
-    this.#become(after);
+  #catchUp(): void {
+    while (this.#queue.length > 0 && this.#editor && this.#laid === this.#draft.document)
+      this.#queue.shift()!();
   }
 
-  #restore(draft: Draft | null): void {
-    if (!draft) return;
-    this.#restart();
-    this.#become(draft);
+  /** Does at once what waits, with the lines where they were last. */
+  #hurry(): void {
+    if (!this.#editor) return;
+    this.#hurried = true;
+    for (let act = this.#queue.shift(); act; act = this.#queue.shift()) act();
+    this.#hurried = false;
+  }
+
+  #change(operation: (draft: Draft) => Draft, label?: string): void {
+    this.#editor!.apply(operation, label);
+    this.#wake();
   }
 
   #become(draft: Draft): void {
+    const { document } = this.#draft;
     this.#draft = draft;
     this.#goalX = undefined;
     this.#untouched = false;
     this.#seeking = true;
     this.#sought = -1;
-    this.#showField();
+    if (document !== draft.document) this.#restart();
     this.#wake();
     if (this.#laid !== draft.document) void this.#set();
     this.dispatchEvent(new Event('change'));
   }
 
   #select(anchor: TextPosition, focus: TextPosition): void {
-    this.#history.separate();
-    this.#become({ document: this.#draft.document, selection: { anchor, focus } });
+    this.#change(({ document }) => ({ document, selection: { anchor, focus } }));
   }
 
-  #replace(from: number, to: number, typed: string): void {
-    const { selection, document } = this.#draft;
-    const { block, offset } = selection.focus;
-    const { text } = textBlock(document, block)!;
-    // A keyboard knows nothing of mentions: what touches one takes all of it.
-    const [begin, end] = from < to ? [text.clear(from, -1), text.clear(to, 1)] : [from, to];
-    // With nothing replaced, the marks chosen for what is typed next still hold.
-    if (!isCollapsed(selection) || begin !== end || begin !== offset)
-      this.#draft = {
-        document,
-        selection: { anchor: { block, offset: begin }, focus: { block, offset: end } },
-      };
-    this.#type(typed);
-  }
+  // Keys.
 
-  /** Puts text in place of what is selected. */
-  #type(text: string): void {
-    if (text === '\n') return this.#change(splitBlock, null);
-    if (text.includes('\n'))
-      return this.#change((draft) => insertPieces(draft, piecesFromText(text)), null);
-    if (!text) return this.#change(removeSelected, 'deleting');
-    const { focus } = this.#draft.selection;
-    const before = textBlock(this.#draft.document, focus.block)!.text.text[focus.offset - 1];
-    this.#change((draft) => insertText(draft, text), 'typing', before === ' ');
-    if (text !== ' ' || this.#field.composing) return;
-    const turned = shortcut(this.#draft);
-    if (turned) this.#change(() => turned, null);
-  }
-
-  // Keys and the like.
-
-  #intercept(event: InputEvent): boolean {
-    if (this.#field.composing) return false;
-    const act = this.#insteadOf(event);
-    if (act && event.cancelable) this.#run(act);
-    return act !== undefined;
-  }
-
-  /** What to do in place of what the field would; for the rest, the field tells what has come of it. */
-  #insteadOf({ inputType, data, cancelable }: InputEvent): (() => void) | undefined {
-    if (inputType === 'insertParagraph' || inputType === 'insertLineBreak') {
-      // A text field calls both a line break.
-      const operation = this.#shift ? breakLine : splitBlock;
-      return () => this.#change(operation, null);
-    }
-    if (inputType === 'historyUndo') return () => this.undo();
-    if (inputType === 'historyRedo') return () => this.redo();
-    if (inputType === 'insertFromDrop') return () => {};
-    const removal = REMOVALS[inputType];
-    if (removal && cancelable)
-      return () => this.#change((draft) => remove(draft, ...removal), 'deleting');
-    if (inputType === 'insertText' && data && this.#queue.length > 0) return () => this.#type(data);
-    return undefined;
-  }
-
-  #onKey(event: KeyboardEvent): void {
-    event.stopPropagation();
-    this.#shift = event.shiftKey;
-    if (event.isComposing || event.keyCode === 229) return;
+  /** What depends on the pages is answered here, and what changes blocks, as not all of that can be saved. */
+  #key(event: KeyboardEvent): boolean {
+    if (event.isComposing || event.keyCode === 229 || this.#editor?.composing) return false;
+    const { key, shiftKey, altKey } = event;
     const command = APPLE ? event.metaKey : event.ctrlKey;
-    const act = this.#actionOf(event.key, event.shiftKey, event.altKey, command);
-    if (!act) return;
-    event.preventDefault();
-    this.#run(act);
+    const waits = this.#queue.length > 0 || !this.#editor;
+    if (this.#menus?.key(event)) return true;
+    if (key === 'Escape' && this.#menus?.open) return false;
+    if (key === 'Escape' && !this.#editor) {
+      this.#options.onExit?.();
+      return true;
+    }
+    const act = this.#actionOf(key, shiftKey, altKey, command);
+    if (act) this.#run(act);
+    // The field takes letters itself, or tells of them when they have to wait.
+    else if (waits && (command || key.length > 1) && !MODIFIERS.test(key) && this.#editor)
+      this.#queue.push(() => this.#editor!.press(event));
+    else return false;
+    return true;
   }
 
   #actionOf(
@@ -445,10 +443,15 @@ export class Writer extends EventTarget implements PageWriter {
         return () => this.#whenLaid(() => this.#moveByPage(1, extend));
       case 'Escape':
         return () => this.#options.onExit?.();
-      case 'Enter': {
-        const { block } = this.#draft.selection.focus;
-        return command ? () => this.#change((draft) => toggleTodo(draft, block), null) : undefined;
-      }
+      case 'Enter':
+        if (alt) return undefined;
+        if (command)
+          return () =>
+            this.#change((draft) => toggleTodo(draft, draft.selection.focus.block), 'Tick');
+        return () => this.#change(extend ? breakLine : splitBlock, 'New line');
+      case 'Backspace':
+      case 'Delete':
+        return this.#removal(key === 'Backspace' ? -1 : 1, byWord, APPLE && command);
     }
     if (!command || alt) return undefined;
     switch (key.toLowerCase()) {
@@ -456,14 +459,6 @@ export class Writer extends EventTarget implements PageWriter {
         return () => (extend ? this.redo() : this.undo());
       case 'y':
         return () => this.redo();
-      case 'b':
-        return () => this.toggleStyle('bold');
-      case 'i':
-        return () => this.toggleStyle('italic');
-      case 'u':
-        return () => this.toggleStyle('underline');
-      case 'e':
-        return () => this.toggleStyle('code');
       case 'a':
         return () => {
           const { document } = this.#draft;
@@ -471,6 +466,24 @@ export class Writer extends EventTarget implements PageWriter {
         };
     }
     return undefined;
+  }
+
+  /** Within a block the field does it, as phones expect, unless something waits. */
+  #removal(direction: -1 | 1, byWord: boolean, toEdge: boolean): (() => void) | undefined {
+    const unit = toEdge ? 'block' : byWord ? 'word' : 'character';
+    const act = () => {
+      if (direction < 0 && unit === 'character' && this.#editor!.undoShortcut()) return;
+      this.#change((draft) => remove(draft, direction, unit), 'Delete');
+    };
+    const { document, selection } = this.#draft;
+    const { text } = textBlock(document, selection.focus.block)!;
+    const { offset } = selection.focus;
+    const next = offset + direction;
+    const atEdge = next < 0 || next > text.length || text.clear(next, direction) !== next;
+    const special = atEdge || unit !== 'character' || !isCollapsed(selection);
+    return special || this.#queue.length > 0 || !this.#editor || this.#editor.canUndoShortcut
+      ? act
+      : undefined;
   }
 
   #move(direction: -1 | 1, unit: Unit, extend: boolean): void {
@@ -515,34 +528,6 @@ export class Writer extends EventTarget implements PageWriter {
     this.#moveToExtreme(direction, extend);
   }
 
-  #onCopy(event: ClipboardEvent): void {
-    event.preventDefault();
-    const pieces = selectedPieces(this.#draft);
-    if (!pieces.length) return;
-    event.clipboardData?.setData('text/plain', textFromPieces(pieces));
-    event.clipboardData?.setData('text/html', htmlFromPieces(pieces));
-  }
-
-  #onPaste(event: ClipboardEvent): void {
-    event.preventDefault();
-    const text = event.clipboardData?.getData('text/plain') ?? '';
-    const html = event.clipboardData?.getData('text/html') ?? '';
-    this.#run(() => {
-      const address = /^(https?|mailto):\S+$/i.exec(text.trim())?.[0];
-      const selected = address ? selectedPieces(this.#draft) : [];
-      if (address && selected.length === 1) {
-        const words = selected[0]!.text.linked(address);
-        return this.#change((draft) => insertText(draft, words), null);
-      }
-      const pieces = html ? piecesFromHtml(html) : piecesFromText(text);
-      const [only] = pieces;
-      // Plain words are to look like those around them.
-      if (pieces.length === 1 && only!.kind === 'paragraph' && only!.text.isPlain)
-        return this.#change((draft) => insertText(draft, only!.text.text), null);
-      this.#change((draft) => insertPieces(draft, pieces), null);
-    });
-  }
-
   // Setting and showing.
 
   /** Sets the text until the pages are those of the latest document. */
@@ -552,14 +537,18 @@ export class Writer extends EventTarget implements PageWriter {
         const { document, selection } = this.#draft;
         const { block } = selection.focus;
         const setting = this.#settings;
-        await this.#session.setText(bookOf(document), block);
+        try {
+          await this.#session.setText(bookOf(document), block);
+        } catch (error) {
+          // A session that has been disposed of sets nothing more.
+          if (!this.#closed) throw error;
+        }
         if (this.#closed) return;
         if (setting !== this.#settings) continue;
         this.#carets = this.#session.carets;
         this.#laid = document;
         if (this.#untouched) this.#standInView();
-        while (this.#queue.length > 0 && this.#laid === this.#draft.document)
-          this.#queue.shift()!();
+        this.#catchUp();
         this.#showCaret();
       }
     };
@@ -575,29 +564,31 @@ export class Writer extends EventTarget implements PageWriter {
       if (!this.#session.shows(page)) continue;
       const at = this.#writable(positionAt(this.#carets, page, width, height));
       if (!at || caretAt(this.#carets, at)?.page !== page) continue;
-      this.#draft = { document: this.#draft.document, selection: { anchor: at, focus: at } };
-      return this.#showField();
+      const draft = { document: this.#draft.document, selection: { anchor: at, focus: at } };
+      if (this.#editor) this.#editor.apply(() => draft);
+      else this.#draft = draft;
+      return;
     }
     this.#seeking = true;
   }
 
   readonly #onScene = (): void => this.#showCaret();
 
-  #showField(): void {
-    const { document, selection } = this.#draft;
-    const { anchor, focus } = selection;
-    if (anchor.block === focus.block) {
-      const { text } = textBlock(document, focus.block)!.text;
-      this.#field.show({ text, anchor: anchor.offset, focus: focus.offset, whole: false });
-      return;
-    }
-    const text = textFromPieces(selectedPieces(this.#draft));
-    this.#field.show({ text, anchor: 0, focus: text.length, whole: true });
+  #anchorOf(position: number): Anchor | null {
+    if (this.#closed || this.#laid !== this.#draft.document) return null;
+    const place = caretAt(this.#carets, this.#editor!.placeOf(position));
+    if (!place || !this.#session.shows(place.page)) return null;
+    const { width, height } = this.#session.summary!.trim;
+    const at = { page: place.page, x: place.x / width, y: place.top / height };
+    const top = this.#session.placeInWindow(at);
+    const foot = this.#session.placeInWindow({ ...at, y: (place.top + place.height) / height });
+    return top && foot && { x: top.x, top: top.y, bottom: foot.y };
   }
 
   /** Draws caret and selection, and turns to the page of the caret if it is wanted there. */
   #showCaret(): void {
     if (this.#closed || this.#laid !== this.#draft.document) return;
+    this.#menus?.show();
     const { selection } = this.#draft;
     const session = this.#session;
     const place = caretAt(this.#carets, selection.focus);
@@ -634,7 +625,8 @@ export class Writer extends EventTarget implements PageWriter {
     const top = session.placeInWindow(at);
     const foot = session.placeInWindow({ ...at, y: (place.top + place.height) / height });
     if (!top || !foot) return;
-    this.#field.place(top.x, top.y, foot.y - top.y);
+    if (this.#editor) this.#editor.place(top.x, top.y);
+    else this.#first?.place(top.x, top.y);
     // As it would be if the picture were not shifted.
     this.#foot = foot.y + session.lift;
     this.#keepClear();
@@ -657,7 +649,7 @@ export class Writer extends EventTarget implements PageWriter {
     clearInterval(this.#blink);
     this.#lit = true;
     this.#showCaret();
-    if (this.#closed || !this.#field.focused) return;
+    if (this.#closed || !(this.#editor ?? this.#first)?.focused) return;
     this.#blink = setInterval(() => {
       this.#lit = !this.#lit;
       this.#showCaret();
@@ -673,26 +665,16 @@ export class Writer extends EventTarget implements PageWriter {
 
   #handOver(): void {
     clearTimeout(this.#rest);
-    const edits = this.#log.take(this.#draft.document);
+    const edits = this.#log.take(this.#written.document);
     if (edits.length > 0) this.#options.saver?.save(edits);
   }
 
   #leaveNow(): void {
-    this.#hurried = true;
-    for (let act = this.#queue.shift(); act; act = this.#queue.shift()) act();
-    this.#hurried = false;
+    this.#editor?.flush();
+    this.#hurry();
     this.#handOver();
     this.#options.saver?.flush();
   }
 }
 
-const REMOVALS: Partial<Record<string, [-1 | 1, Unit]>> = {
-  deleteContentBackward: [-1, 'character'],
-  deleteContentForward: [1, 'character'],
-  deleteWordBackward: [-1, 'word'],
-  deleteWordForward: [1, 'word'],
-  deleteSoftLineBackward: [-1, 'block'],
-  deleteSoftLineForward: [1, 'block'],
-  deleteHardLineBackward: [-1, 'block'],
-  deleteHardLineForward: [1, 'block'],
-};
+const MODIFIERS = /^(Shift|Control|Alt|Meta|CapsLock|Dead|Unidentified|Process)$/;

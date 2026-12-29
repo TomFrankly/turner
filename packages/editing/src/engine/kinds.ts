@@ -1,0 +1,226 @@
+import {
+  clipboard,
+  type Command,
+  type EditorState,
+  type Extension,
+  hardBreak,
+  heading,
+  history,
+  InputRule,
+  link,
+  list,
+  marks,
+  menus,
+  type Node,
+  type NodeSpec,
+  paragraph,
+  type RuleEntry,
+  ruleRefused,
+  smartInput,
+  softKeyboard,
+  undoHistory,
+} from '@parasolui/editor';
+import type { Inline } from '@turner/core';
+
+const depthOf = (node: Node): number => Number(node.attrs.depth ?? 0);
+
+/** Whether the block with the start of the selection can become another kind: not a callout, nor one with others inside. */
+function canTurn({ selection: { $from }, doc }: EditorState): boolean {
+  if ($from.depth !== 1 || $from.parent.type.name === 'callout') return false;
+  const next = doc.maybeChild($from.index(0) + 1);
+  return !next || next.type.name === 'chapter' || depthOf(next) <= depthOf($from.parent);
+}
+
+/** The fields that prosemirror-inputrules keeps to itself. */
+interface OpenRule {
+  match: RegExp;
+  handler(state: EditorState, match: RegExpMatchArray, start: number, end: number): never;
+}
+
+/** Leaves what was typed alone where the block has to stay what it is. */
+function onlyWhereItTurns(entry: RuleEntry): RuleEntry {
+  const { match, handler } = ('rule' in entry ? entry.rule : entry) as unknown as OpenRule;
+  return new InputRule(match, (state, found, start, end) => {
+    // Lists begin at one, as nothing says otherwise where the book is saved.
+    const number = /^\s*(\d+)/.exec(found[0])?.[1];
+    if (number && number !== '1' && !followsNumber(state)) return null;
+    return canTurn(state) ? handler(state, found, start, end) : null;
+  });
+}
+
+function followsNumber({ selection: { $from }, doc }: EditorState): boolean {
+  const before = doc.maybeChild($from.index(0) - 1);
+  return before?.attrs.kind === 'ordered' && depthOf(before) === depthOf($from.parent);
+}
+
+const turning = (extension: Extension): Extension => ({
+  ...extension,
+  inputRules: (context) => (extension.inputRules?.(context) ?? []).map(onlyWhereItTurns),
+  slashItems: (context) =>
+    (extension.slashItems?.(context) ?? []).map((item) => ({ ...item, fits: canTurn })),
+});
+
+/** What every block has. Nothing here changes how deep one is, as that could not be saved. */
+const placed: Extension = {
+  name: 'placed',
+  blockAttrs: { id: { default: null }, depth: { default: 0 } },
+};
+
+const toQuote: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  const { id, depth } = $from.parent.attrs;
+  dispatch?.(state.tr.setBlockType($from.pos, $from.pos, state.schema.nodes.quote!, { id, depth }));
+  return true;
+};
+
+const quote: Extension = {
+  name: 'quote',
+  nodes: {
+    quote: {
+      content: 'inline*',
+      group: 'block',
+      defining: true,
+      parseDOM: [{ tag: 'blockquote' }],
+      toDOM: () => ['blockquote', 0],
+    },
+  },
+  inputRules: () => [
+    new InputRule(/^\s*[>"“]\s$/, (state, _match, start, end) => {
+      if (ruleRefused(state, start, end) || state.selection.$from.parent.type.name !== 'paragraph')
+        return null;
+      const { id, depth } = state.selection.$from.parent.attrs;
+      const transaction = state.tr.delete(start, end);
+      return transaction.setBlockType(start, start, state.schema.nodes.quote!, { id, depth });
+    }),
+  ],
+  slashItems: () => [
+    {
+      id: 'quote',
+      label: 'Quote',
+      hint: '>',
+      words: 'blockquote citation',
+      aliases: ['>', '"'],
+      run: toQuote,
+    },
+  ],
+  markdown: {
+    blocks: [
+      {
+        name: 'quote',
+        priority: 50,
+        starts: (lines, at) => /^ {0,3}>/.test(lines[at]!),
+        parse(lines, at, reader) {
+          let end = at;
+          while (end < lines.length && /^ {0,3}>/.test(lines[end]!)) end++;
+          const own = lines.slice(at, end).map((line) => line.replace(/^ {0,3}> ?/, ''));
+          const nodes = own
+            .join('\n')
+            .split(/\n\s*\n/)
+            .filter((part) => part.trim())
+            .map((part) => reader.schema.nodes.quote!.create(null, reader.text(part.split('\n'))));
+          return { node: nodes, lines: end - at };
+        },
+      },
+    ],
+    write: {
+      quote: (node, writer) => `> ${writer.inline(node).replace(/\n/g, '\n> ')}`,
+      callout: (node, writer) => `> ${writer.inline(node).replace(/\n/g, '\n> ')}`,
+    },
+  },
+};
+
+const boundary = (spec: NodeSpec): NodeSpec => ({
+  group: 'block',
+  atom: true,
+  selectable: false,
+  draggable: false,
+  isolating: true,
+  ...spec,
+});
+
+/** What a book has that is not written here: callouts keep being callouts, and the rest is only carried along. */
+const carried: Extension = {
+  name: 'carried',
+  nodes: {
+    callout: { content: 'inline*', group: 'block', defining: true, toDOM: () => ['aside', 0] },
+    /** A picture, a table and the like. The block itself is found by its id. */
+    solid: boundary({
+      attrs: { name: { default: '' } },
+      toDOM: ({ attrs }) => ['figure', { contenteditable: 'false' }, String(attrs.name)],
+    }),
+    /** Between two sections of the book. */
+    chapter: boundary({
+      attrs: { section: { default: 1 } },
+      toDOM: () => ['hr', { contenteditable: 'false' }],
+    }),
+    /** A mention or an equation in a line of text. */
+    sealed: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      selectable: false,
+      attrs: { run: { default: { text: '' } } },
+      leafText: (node: Node) => (node.attrs.run as Inline).text,
+      toDOM: ({ attrs }) => ['span', { contenteditable: 'false' }, (attrs.run as Inline).text],
+    },
+    /** Only ever read from what is pasted. */
+    code_block: {
+      content: 'text*',
+      group: 'block',
+      code: true,
+      marks: '',
+      parseDOM: [{ tag: 'pre', preserveWhitespace: 'full' }],
+      toDOM: () => ['pre', ['code', 0]],
+    },
+  },
+  marks: Object.fromEntries(
+    ['smallcaps', 'superscript', 'highlight'].map((name) => [
+      name,
+      { inclusive: false, toDOM: () => ['span', 0] as const },
+    ]),
+  ),
+  markdown: { write: { solid: () => '', chapter: () => '', sealed: (node) => node.textContent } },
+};
+
+/** Tab keeps moving the focus on, and a check mark is set by the Writer. */
+const flatList: Extension = {
+  ...turning(list),
+  keys: (context) => {
+    const { Tab, 'Shift-Tab': back, ...others } = list.keys!(context);
+    return others;
+  },
+};
+
+/** Quotes, dashes and the ellipsis. The arrows that follow them in the kit's list are in few typefaces. */
+const typographer: Extension = {
+  ...smartInput,
+  inputRules: (context) => smartInput.inputRules!(context).slice(0, 6),
+};
+
+/** The kit's steps are of about ten letters, and a hundred of them would be a paragraph. */
+const STEPS = 1000;
+const longHistory: Extension = {
+  ...history,
+  plugins: (context) => [
+    history.plugins!(context)[0]!,
+    { plugin: undoHistory({ depth: STEPS }), priority: 0 },
+  ],
+};
+
+/** The parts of the editor that every book has in common. They make its schema. */
+export const KINDS: readonly Extension[] = [
+  turning(paragraph),
+  turning(heading),
+  flatList,
+  placed,
+  turning(quote),
+  carried,
+  hardBreak,
+  marks,
+  link,
+  typographer,
+  longHistory,
+  softKeyboard,
+  clipboard,
+  menus,
+];

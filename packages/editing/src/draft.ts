@@ -1,4 +1,4 @@
-import type { InlineStyle, TextKind } from '@turner/core';
+import type { TextKind } from '@turner/core';
 import type { TextPosition } from '@turner/typeset/carets';
 import {
   type Document,
@@ -21,8 +21,6 @@ export interface Selection {
 export interface Draft {
   readonly document: Document;
   readonly selection: Selection;
-  /** Marks chosen for what is typed next, while there is no text to carry them. */
-  readonly pending?: Marks | undefined;
 }
 
 /** A block to be put in, not yet placed. */
@@ -30,6 +28,8 @@ export interface Piece {
   readonly kind: TextKind;
   readonly text: RichText;
   readonly checked?: boolean;
+  /** How many of the others it is inside of. */
+  readonly depth?: number;
 }
 
 export type Unit = 'character' | 'word' | 'block';
@@ -107,14 +107,14 @@ const withBlock = (document: Document, changed: DocumentBlock): Document =>
     document.blocks.map((block) => (block.id === changed.id ? changed : block)),
   );
 
-const isInside = (block: DocumentBlock | undefined, outer: DocumentBlock): boolean =>
+export const isInside = (block: DocumentBlock | undefined, outer: DocumentBlock): boolean =>
   block !== undefined && block.section === outer.section && block.depth > outer.depth;
 
 const hasOthersInside = ({ blocks }: Document, index: number): boolean =>
   isInside(blocks[index + 1], blocks[index]!);
 
 /** Once gone, there would be no edit to bring it back. */
-const isFixed = ({ kind }: DocumentBlock): boolean => kind === 'solid' || kind === 'callout';
+export const isFixed = ({ kind }: DocumentBlock): boolean => kind === 'solid' || kind === 'callout';
 
 /** Removing what is between two line breaks must not leave an empty line: that is where a block ends. */
 function cut(text: RichText, from: number, to: number): RichText {
@@ -182,9 +182,7 @@ export function insertText(draft: Draft, words: string | RichText): Draft {
   };
 }
 
-/** The marks that text typed now would have. */
-export function marksFor(draft: Draft): Marks {
-  if (draft.pending) return draft.pending;
+function marksFor(draft: Draft): Marks {
   const { from } = ordered(draft);
   const { text } = textBlock(draft.document, from.block)!;
   return text.marksAt(isCollapsed(draft.selection) ? from.offset : from.offset + 1);
@@ -194,7 +192,12 @@ export function marksFor(draft: Draft): Marks {
 function placedAfter(document: Document, index: number, pieces: readonly Piece[]): TextBlock[] {
   const { section, depth } = document.blocks[index]!;
   const inside = hasOthersInside(document, index) ? 1 : 0;
-  return pieces.map((piece) => ({ ...piece, id: temporaryId(), section, depth: depth + inside }));
+  return pieces.map(({ depth: within = 0, ...piece }) => ({
+    ...piece,
+    id: temporaryId(),
+    section,
+    depth: depth + inside + within,
+  }));
 }
 
 /** Ends the paragraph at the caret. */
@@ -306,11 +309,11 @@ function join(draft: Draft, above: number): Draft {
 }
 
 /** The document with a block turned into another kind; the same if it cannot be, as with others inside. */
-function withKind(document: Document, block: TextBlock, kind: TextKind, checked = false): Document {
+function withKind(document: Document, block: TextBlock, kind: TextKind): Document {
   if (block.kind === kind || isFixed(block)) return document;
   const { id, section, depth, text } = block;
   if (hasOthersInside(document, indexOf(document, id))) return document;
-  const todo = kind === 'todo' && { checked };
+  const todo = kind === 'todo' && { checked: false };
   return withBlock(document, { id, kind, section, depth, text, ...todo });
 }
 
@@ -331,55 +334,10 @@ export function toggleKind(draft: Draft, kind: TextKind): Draft {
   return document === draft.document ? draft : { document, selection: draft.selection };
 }
 
-/** Gives the selected text a style, or takes it away if all of it has it. */
-export function toggleStyle(draft: Draft, style: InlineStyle): Draft {
-  if (isCollapsed(draft.selection)) {
-    const marks = marksFor(draft);
-    const others = marks.styles.filter((other) => other !== style);
-    const styles = others.length < marks.styles.length ? others : [...others, style];
-    return { ...draft, pending: { ...marks, styles } };
-  }
-  const { from, to } = ordered(draft);
-  const parts = selectedBlocks(draft).map((block) => ({
-    block,
-    begin: block.id === from.block ? from.offset : 0,
-    finish: block.id === to.block ? to.offset : block.text.length,
-  }));
-  const on = !parts.every(({ block, begin, finish }) => block.text.has(style, begin, finish));
-  let { document } = draft;
-  for (const { block, begin, finish } of parts)
-    document = withBlock(document, { ...block, text: block.text.styled(style, on, begin, finish) });
-  return { document, selection: draft.selection };
-}
-
 export function toggleTodo(draft: Draft, id: string): Draft {
   const block = draft.document.blocks.find((other) => other.id === id);
   if (block?.checked === undefined) return draft;
   return { ...draft, document: withBlock(draft.document, { ...block, checked: !block.checked }) };
-}
-
-/** What typed at the start of a paragraph and followed by a space makes it another kind. */
-const SHORTCUTS: readonly [RegExp, TextKind][] = [
-  [/^[-*+•]$/, 'bullet'],
-  [/^1[.)]$/, 'number'],
-  [/^\[[ xX]?\]$/, 'todo'],
-  [/^#$/, 'heading1'],
-  [/^##$/, 'heading2'],
-  [/^###$/, 'heading3'],
-  [/^[>"“]$/, 'quote'],
-];
-
-/** To be asked after a space has been typed. Null if that was only a space. */
-export function shortcut({ document, selection }: Draft): Draft | null {
-  const { block: id, offset } = selection.focus;
-  const block = textBlock(document, id);
-  if (block?.kind !== 'paragraph' || block.text.text[offset - 1] !== ' ') return null;
-  const typed = block.text.text.slice(0, offset - 1);
-  const kind = SHORTCUTS.find(([pattern]) => pattern.test(typed))?.[1];
-  if (!kind) return null;
-  const bare = { ...block, text: block.text.slice(offset) };
-  const plain = withBlock(document, bare);
-  return { document: withKind(plain, bare, kind, /x/i.test(typed)), selection: caret(id, 0) };
 }
 
 /** Puts in what may be several blocks. The first goes on with the text before the caret, the last with that after. */
@@ -392,7 +350,8 @@ export function insertPieces(selected: Draft, pieces: readonly Piece[]): Draft {
   const index = indexOf(document, id);
   const takesKind = !block.text.length && block.kind === 'paragraph';
   const text = block.text.slice(0, offset).concat(first.text);
-  const head: TextBlock = { ...block, ...(takesKind && first), text };
+  const { depth: _, ...own } = first;
+  const head: TextBlock = { ...block, ...(takesKind && own), text };
   const tail = block.text.slice(offset);
   if (!others.length)
     return {
@@ -406,19 +365,4 @@ export function insertPieces(selected: Draft, pieces: readonly Piece[]): Draft {
     document: withBlocks(document, document.blocks.toSpliced(index, 1, head, ...placed, end)),
     selection: caret(last.id, last.text.length),
   };
-}
-
-/** What is selected, as blocks by themselves. */
-export function selectedPieces(draft: Draft): Piece[] {
-  if (isCollapsed(draft.selection)) return [];
-  const { from, to } = ordered(draft);
-  return selectedBlocks(draft).map(({ id, kind, text, checked }) => {
-    const finish = id === to.block ? to.offset : text.length;
-    const begin = id === from.block ? from.offset : 0;
-    return {
-      kind: kind === 'callout' ? 'quote' : kind,
-      text: text.slice(begin, finish),
-      ...(checked !== undefined && { checked }),
-    };
-  });
 }
