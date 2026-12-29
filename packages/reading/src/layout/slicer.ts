@@ -1,6 +1,7 @@
 import type { Steps } from '@turner/typeset';
 
-export type Urgency = 'now' | 'soon';
+/** `at once` is without a pause, for what takes less than a frame and has to be in the next one. */
+export type Urgency = 'at once' | 'now' | 'soon';
 
 interface Job {
   steps: Steps<unknown>;
@@ -26,6 +27,7 @@ export class Slicer {
   }
 
   run<T>(steps: Steps<T>, urgency: Urgency, signal?: AbortSignal): Promise<T> {
+    if (urgency === 'at once') return finish(steps, signal);
     return new Promise((resolve, reject) => {
       const job = { steps, resolve, reject, signal } as unknown as Job;
       if (urgency === 'now') this.#now.push(job);
@@ -69,6 +71,14 @@ export class Slicer {
       if (at >= 0) jobs.splice(at, 1);
     }
   }
+}
+
+async function finish<T>(steps: Steps<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  let step;
+  do step = steps.next();
+  while (!step.done);
+  return step.value;
 }
 
 /** Length of a frame at 60 Hz, ms. */

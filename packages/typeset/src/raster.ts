@@ -1,4 +1,5 @@
 import type {
+  DisplayItem,
   ImageItem,
   LaidOutBook,
   PageImage,
@@ -13,6 +14,15 @@ import { finish, type Steps } from './steps.ts';
 import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
 
 export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/**
+ * For drawing pages on. They are sent to the graphics card as textures, a strip at a time: from a canvas that is there
+ * already each strip would first have to be read back.
+ */
+export const CONTEXT: CanvasRenderingContext2DSettings = {
+  alpha: false,
+  willReadFrequently: true,
+};
 
 /** Decoded pictures kept at hand: those of a few spreads. */
 const MAX_IMAGES = 12;
@@ -94,11 +104,11 @@ export class PagePainter {
     }
   }
 
-  #picture(ctx: Context2D, item: ImageItem, k: number): void {
+  #picture(ctx: Context2D, item: ImageItem, k: number, rows: number): void {
     const { x, y, width, height } = item;
-    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.setTransform(k, 0, 0, k, 0, -rows);
     const image = this.#decoded.get(item.src);
-    if (!image) return this.#absence(ctx, item, k);
+    if (!image) return this.#absence(ctx, item, k, rows);
     // Ink on paper can only darken it. The picture keeps its proportions within the box.
     const scale = Math.min(width / image.width, height / image.height);
     const w = image.width * scale;
@@ -113,13 +123,13 @@ export class PagePainter {
   }
 
   /** In place of a picture that is gone: what it showed, if the book says, on a faint wash. */
-  #absence(ctx: Context2D, { x, y, width, height, alt }: ImageItem, k: number): void {
+  #absence(ctx: Context2D, { x, y, width, height, alt }: ImageItem, k: number, rows: number): void {
     ctx.fillStyle = this.#ink.muted;
     ctx.globalAlpha = 0.09;
     ctx.fillRect(x, y, width, height);
     ctx.globalAlpha = 1;
     const size = 9.5;
-    ctx.setTransform(1, 0, 0, 1, x * k, y * k);
+    ctx.setTransform(1, 0, 0, 1, x * k, y * k - rows);
     ctx.font = cssFont({ family: 'serif', italic: true }, size * k);
     ctx.textBaseline = 'middle';
     const room = (width - 2 * size) * k;
@@ -142,10 +152,10 @@ export class PagePainter {
     });
   }
 
-  #systemText(ctx: Context2D, item: SystemTextItem, k: number): void {
+  #systemText(ctx: Context2D, item: SystemTextItem, k: number, rows: number): void {
     const text = item.text.replace(/\s+$/, '').replace(/\u00ad$/, '-');
     // At full size rather than under a scale, so that hinting suits the pixels.
-    ctx.setTransform(1, 0, 0, 1, item.x * k, item.y * k);
+    ctx.setTransform(1, 0, 0, 1, item.x * k, item.y * k - rows);
     ctx.font = cssFont(item, item.size * k);
     ctx.textBaseline = 'alphabetic';
     const width = ctx.measureText(text).width;
@@ -155,9 +165,15 @@ export class PagePainter {
   }
 
   /** From edge to edge, as paper is ruled before it is cut. */
-  #rule(ctx: Context2D, { kind, first, spacing }: Ruling, book: LaidOutBook, k: number): void {
+  #rule(
+    ctx: Context2D,
+    { kind, first, spacing }: Ruling,
+    book: LaidOutBook,
+    k: number,
+    rows: number,
+  ): void {
     const { width, height } = book.trim;
-    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.setTransform(k, 0, 0, k, 0, -rows);
     ctx.fillStyle = this.#ink.ruling;
     // The head and foot of the page are left free.
     const last = Math.floor((height - 0.9 * spacing - first) / spacing);
@@ -186,37 +202,54 @@ export class PagePainter {
     finish(this.drawSteps(ctx, book, pageIndex, widthPx));
   }
 
-  /** `draw`, a run of glyphs at a time. Leave the context alone until it has finished. */
-  *drawSteps(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): Steps<void> {
+  /**
+   * `draw`, a run of glyphs at a time. Leave the context alone until it has finished. With `rows`, only what lies between
+   * these two of the picture's rows is drawn, beginning at the origin.
+   */
+  *drawSteps(
+    ctx: Context2D,
+    book: LaidOutBook,
+    pageIndex: number,
+    widthPx: number,
+    rows?: { top: number; bottom: number },
+  ): Steps<void> {
     const page = book.pages[pageIndex];
     if (!page && !(pageIndex >= book.pages.length)) throw new RangeError(`No page ${pageIndex}`);
-    const { ink, ruling } = book as TypesetBook;
-    this.#ink = { ...defaultInk, ...ink, ...this.#asked };
+    const { ink: own, ruling } = book as TypesetBook;
+    const ink = (this.#ink = { ...defaultInk, ...own, ...this.#asked });
     const k = widthPx / book.trim.width;
+    const { top, bottom } = rows ?? { top: 0, bottom: Math.round(book.trim.height * k) };
+    const isIn = (item: DisplayItem): boolean => {
+      if (!rows || !('size' in item)) return true;
+      const reach = 2 * REACH * item.size * k;
+      return item.y * k + reach > top && item.y * k - reach < bottom;
+    };
+    const items = (page?.items ?? []).filter(isIn);
+
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = this.#ink.paper;
-    ctx.fillRect(0, 0, widthPx, Math.round(book.trim.height * k));
+    ctx.fillStyle = ink.paper;
+    ctx.fillRect(0, 0, widthPx, bottom - top);
 
-    if (ruling && isRuled(page?.kind ?? 'blank')) this.#rule(ctx, ruling, book, k);
+    if (ruling && isRuled(page?.kind ?? 'blank')) this.#rule(ctx, ruling, book, k, top);
 
-    for (const item of page?.items ?? []) {
+    for (const item of items) {
       yield;
       if (item.type === 'link') continue;
       if (item.type === 'image') {
-        this.#picture(ctx, item, k);
+        this.#picture(ctx, item, k, top);
         continue;
       }
-      ctx.fillStyle = this.#ink[item.color ?? 'text'];
-      if (item.type === 'system-text') this.#systemText(ctx, item, k);
+      ctx.fillStyle = ink[item.color ?? 'text'];
+      if (item.type === 'system-text') this.#systemText(ctx, item, k, top);
       else if (item.type === 'rule') {
-        ctx.setTransform(k, 0, 0, k, 0, 0);
+        ctx.setTransform(k, 0, 0, k, 0, -top);
         ctx.fillRect(item.x, item.y, item.width, item.height);
       } else if (item.type === 'path') {
         let path = this.#paths.get(item.d);
         if (!path) this.#paths.set(item.d, (path = new Path2D(item.d)));
         const s = item.scale * k;
-        ctx.setTransform(s, 0, 0, s, item.x * k, item.y * k);
+        ctx.setTransform(s, 0, 0, s, item.x * k, item.y * k - top);
         ctx.fill(path);
       } else {
         const s = (item.size / this.#faces.get(item.font)!.unitsPerEm) * k;
@@ -224,7 +257,8 @@ export class PagePainter {
         for (let i = 0; i < item.glyphs.length; i++) {
           const path = this.#glyph(item.font, item.glyphs[i]!);
           if (!path) continue;
-          ctx.setTransform(sx, 0, 0, -s, item.xs[i]! * k, (item.y - (item.dys?.[i] ?? 0)) * k);
+          const y = (item.y - (item.dys?.[i] ?? 0)) * k - top;
+          ctx.setTransform(sx, 0, 0, -s, item.xs[i]! * k, y);
           ctx.fill(path);
         }
       }
@@ -232,6 +266,9 @@ export class PagePainter {
     ctx.restore();
   }
 }
+
+/** Enough for the tallest letters and deepest descenders of a line, as a multiple of the size of its type. */
+export const REACH = 1.3;
 
 export interface PageRasterizerOptions {
   loadFont: FontLoader;
@@ -252,8 +289,7 @@ export async function createPageRasterizer(
     aspect,
     async rasterize(pageIndex, widthPx) {
       const canvas = createCanvas(widthPx, Math.round(widthPx * aspect));
-      // Pages are uploaded as textures and never read back.
-      const ctx = canvas.getContext('2d', { alpha: false }) as Context2D | null;
+      const ctx = canvas.getContext('2d', CONTEXT) as Context2D | null;
       if (!ctx) throw new Error('No 2D canvas context');
       await painter.prepare(book, pageIndex);
       painter.draw(ctx, book, pageIndex, widthPx);

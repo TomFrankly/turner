@@ -1,4 +1,4 @@
-import type { DisplayItem } from '@turner/core';
+import type { DisplayItem, GlyphRun } from '@turner/core';
 import { graphemes, IDEOGRAPH } from './fallback.ts';
 import type { Hyphenator } from './hyphenate.ts';
 import {
@@ -91,6 +91,8 @@ export class Paragraph {
   readonly #sites: Site[] = [];
   readonly #fragments = new Map<number, Fragment>();
   readonly #final: boolean;
+  /** Lines as they were drawn last, and their stops, once `keepLines` has been called. */
+  #kept: { drawn: Map<string, GlyphRun[]>; stops: Map<string, LineStops> } | undefined;
 
   private constructor(
     runs: StyledRun[],
@@ -123,6 +125,14 @@ export class Paragraph {
     const paragraph = new Paragraph(runs, shape, shaper, final);
     yield* paragraph.#break(hyphenator, steady);
     return paragraph;
+  }
+
+  /**
+   * Has lines remembered as they are drawn, for a text that is being edited: the same lines are then asked for again and
+   * again, at other heights. What `draw` and `stops` return is shared from then on, and not to be changed.
+   */
+  keepLines(): void {
+    this.#kept ??= { drawn: new Map(), stops: new Map() };
   }
 
   *#break(hyphenator: Hyphenator | null, steady?: Steady): Steps<void> {
@@ -464,6 +474,21 @@ export class Paragraph {
 
   /** Draws a line with the left edge of the column at `x` and the baseline at `y`. */
   draw(count: number, line: number, x: number, y: number): DisplayItem[] {
+    const kept = this.#kept?.drawn;
+    const key = kept && `${count} ${line} ${x}`;
+    const known = kept?.get(key!);
+    if (known) return known.map((run) => ({ ...run, y: round(y) }));
+    const items = this.#draw(count, line, x, y);
+    // Nothing else is as easily moved.
+    if (
+      kept &&
+      items.every((item): item is GlyphRun => item.type === 'glyphs' && item.y === round(y))
+    )
+      kept.set(key!, items);
+    return items;
+  }
+
+  #draw(count: number, line: number, x: number, y: number): DisplayItem[] {
     const arranged = this.#arrange(count, line, x);
     if (!arranged) return [];
     const { pieces, scaleX, endsText } = arranged;
@@ -478,6 +503,15 @@ export class Paragraph {
 
   /** Where a caret can stand on a line. Offsets are in the text of the paragraph. */
   stops(count: number, line: number, x: number): LineStops {
+    const kept = this.#kept?.stops;
+    if (!kept) return this.#stops(count, line, x);
+    const key = `${count} ${line} ${x}`;
+    let stops = kept.get(key);
+    if (!stops) kept.set(key, (stops = this.#stops(count, line, x)));
+    return stops;
+  }
+
+  #stops(count: number, line: number, x: number): LineStops {
     const { text } = this;
     const left = x + this.shape.left(line);
     const arranged = this.#arrange(count, line, x);

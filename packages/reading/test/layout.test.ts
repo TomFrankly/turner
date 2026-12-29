@@ -2,6 +2,7 @@ import type { GlyphRun, Page } from '@turner/core';
 import { describe, expect, it } from 'vitest';
 import { finish } from '@turner/typeset';
 import { fingerprint } from '../src/layout/cache.ts';
+import { difference } from '../src/layout/engine.ts';
 import { Folios, sectionAt } from '../src/layout/folios.ts';
 import { pageText } from '../src/layout/page-text.ts';
 
@@ -94,5 +95,55 @@ describe('fingerprint', () => {
 
   it('keeps the parts apart', () => {
     expect(finish(fingerprint('ab', 'c'))).not.toBe(finish(fingerprint('a', 'bc')));
+  });
+});
+
+describe('difference', () => {
+  const run = (text: string, y: number): GlyphRun => ({
+    type: 'glyphs',
+    font: 'roman',
+    size: 10,
+    y,
+    glyphs: [...text].map((c) => c.charCodeAt(0)),
+    xs: [...text].map((_, i) => i * 5),
+    text,
+  });
+  const page = (...items: Page['items']): Page => ({ index: 1, kind: 'body', folio: null, items });
+  const [head, foot] = [run('head', 20), run('12', 380)];
+
+  it('is nothing between pages that look the same', () => {
+    const before = page(head, run('one', 100), foot);
+    expect(difference(before, before, 400)).toBeNull();
+    expect(difference(before, structuredClone(before), 400)).toBeNull();
+    expect(difference(undefined, page(), 400)).toBeNull();
+  });
+
+  it('spans the lines that were pushed down, and neither those above nor the foot', () => {
+    const before = page(head, run('one', 100), run('two', 120), run('three', 140), foot);
+    const after = page(head, run('one', 100), run('two', 140), run('three', 160), foot);
+    const { from, to } = difference(before, after, 400)!;
+    expect(from * 400).toBeCloseTo(120 - 13);
+    expect(to * 400).toBeCloseTo(160 + 13);
+  });
+
+  it('includes what has gone, and takes in the whole page if there is nothing else to go by', () => {
+    const { from, to } = difference(page(head, run('one', 100)), page(head), 400)!;
+    expect(from * 400).toBeCloseTo(87);
+    expect(to * 400).toBeCloseTo(113);
+    const mark = { type: 'path', d: 'M0 0a5 5 0 0 1 9 9', x: 1, y: 100, scale: 1 } as const;
+    expect(difference(page(head), page(head, mark), 400)).toEqual({ from: 0, to: 1 });
+  });
+
+  it('spans the curves of a mark', () => {
+    const mark = { type: 'path', d: 'M0,0C3,-4.5 5,6 9,.5Z', x: 1, y: 100, scale: 2 } as const;
+    const { from, to } = difference(page(head), page(head, mark), 400)!;
+    expect(from * 400).toBeCloseTo(100 - 9 - 2);
+    expect(to * 400).toBeCloseTo(100 + 12 + 2);
+  });
+
+  it('sees letters that change without moving, and colours', () => {
+    const one = run('one', 100);
+    expect(difference(page(one), page({ ...one, glyphs: [1, 2, 3] }), 400)).not.toBeNull();
+    expect(difference(page(one), page({ ...one, color: 'muted' }), 400)).not.toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import type { Book, DisplayItem, LaidOutBook, LinkItem, Page, PageImage } from '@turner/core';
 import {
+  CONTEXT,
   createTypesetter,
   fetchImage,
   measureImages,
@@ -8,6 +9,7 @@ import {
   type FontLoader,
   type ImageLoader,
   type LiveLayout,
+  REACH,
   type Steps,
   withPersonalFonts,
 } from '@turner/typeset';
@@ -95,7 +97,8 @@ export class LayoutEngine implements LayoutCalls {
     const top = Math.max(0, Math.floor(from * height));
     const bottom = Math.min(height, Math.ceil(to * height));
     const drawing = draw(book, painter, pageIndex, widthPx, { top, bottom });
-    const image = await this.#slicer.run(drawing, 'now', abort.signal);
+    // Asked for by someone who is writing, and done in less than a frame.
+    const image = await this.#slicer.run(drawing, 'at once', abort.signal);
     return { image, y: top };
   }
 
@@ -262,16 +265,9 @@ function* draw(
     canvas.width = width;
     canvas.height = height;
   }
-  // Pages are uploaded as textures and never read back.
-  const context = canvas.getContext('2d', { alpha: false }) as Context2D | null;
+  const context = canvas.getContext('2d', CONTEXT) as Context2D | null;
   if (!context) throw new Error('The browser offers no canvas to draw pages on.');
-  if (top > 0) {
-    // The painter places everything from the head of the page.
-    const place = context.setTransform.bind(context) as (...matrix: number[]) => void;
-    context.setTransform = ((a: number, b: number, c: number, d: number, e: number, f: number) =>
-      place(a, b, c, d, e, f - top)) as Context2D['setTransform'];
-  }
-  yield* painter.drawSteps(context, book, pageIndex, width);
+  yield* painter.drawSteps(context, book, pageIndex, width, { top, bottom: top + height });
   // A bitmap can be sent between threads, and its memory given back as soon as it is done with.
   return 'transferToImageBitmap' in canvas ? canvas.transferToImageBitmap() : canvas;
 }
@@ -279,31 +275,62 @@ function* draw(
 const heightOf = ({ trim }: LaidOutBook, widthPx: number): number =>
   Math.round((Math.round(widthPx) * trim.height) / trim.width);
 
-/** Enough for the tallest letters and deepest descenders of a line, as a multiple of the size of its type. */
-const REACH = 1.3;
-
 /** Where two versions of a page differ, as fractions of its height; null if nowhere. */
-function difference(
+export function difference(
   before: Page | undefined,
   after: Page | undefined,
   height: number,
 ): { from: number; to: number } | null {
-  const old = new Map((before?.items ?? []).map((item) => [JSON.stringify(item), item]));
+  const [old, now] = [before?.items ?? [], after?.items ?? []];
+  if (old === now) return null;
+  // Items come in the order of the text, and an edit is in one place: all but a stretch of them stay as they are.
+  let start = 0;
+  let [oldEnd, nowEnd] = [old.length, now.length];
+  while (start < oldEnd && start < nowEnd && isSame(old[start]!, now[start]!)) start++;
+  while (oldEnd > start && nowEnd > start && isSame(old[oldEnd - 1]!, now[nowEnd - 1]!)) {
+    oldEnd--;
+    nowEnd--;
+  }
   let [from, to] = [Infinity, -Infinity];
-  const include = (item: DisplayItem) => {
-    if (item.type === 'link') return;
-    if (item.type === 'path') [from, to] = [0, height];
-    const [above, below] =
-      'height' in item ? [2, item.height + 2] : [REACH * sizeOf(item), REACH * sizeOf(item)];
+  for (const item of [...old.slice(start, oldEnd), ...now.slice(start, nowEnd)]) {
+    if (item.type === 'link') continue;
+    const [above, below] = reachOf(item) ?? [height, height];
     from = Math.min(from, item.y - above);
     to = Math.max(to, item.y + below);
-  };
-  for (const item of after?.items ?? []) if (!old.delete(JSON.stringify(item))) include(item);
-  for (const item of old.values()) include(item);
+  }
   return from < to ? { from: Math.max(0, from / height), to: Math.min(1, to / height) } : null;
 }
 
-const sizeOf = (item: DisplayItem): number => ('size' in item ? item.size : 0);
+function isSame(a: DisplayItem, b: DisplayItem): boolean {
+  if (a === b) return true;
+  if (a.type !== 'glyphs' || b.type !== 'glyphs')
+    return a.type === b.type && JSON.stringify(a) === JSON.stringify(b);
+  return (
+    a.y === b.y &&
+    a.font === b.font &&
+    a.size === b.size &&
+    a.color === b.color &&
+    a.scaleX === b.scaleX &&
+    areEqual(a.xs, b.xs) &&
+    areEqual(a.glyphs, b.glyphs) &&
+    areEqual(a.dys ?? [], b.dys ?? [])
+  );
+}
+
+const areEqual = (a: number[], b: number[]): boolean =>
+  a === b || (a.length === b.length && a.every((n, i) => n === b[i]));
+
+/** How far an item reaches above and below its `y`, or a little more; undefined if that cannot be told. */
+function reachOf(item: DisplayItem): [above: number, below: number] | undefined {
+  if (item.type !== 'path')
+    return 'height' in item ? [2, item.height + 2] : [REACH * item.size, REACH * item.size];
+  // With these commands all numbers are pairs of coordinates, and curves stay within their control points.
+  if (/[^MLCQZ\d\s,.e-]/.test(item.d)) return undefined;
+  const numbers = (item.d.match(/-?(\d+\.?\d*|\.\d+)(e-?\d+)?/g) ?? []).map(Number);
+  const ys = numbers.filter((_, i) => i % 2 === 1);
+  if (ys.length === 0) return undefined;
+  return [2 - Math.min(...ys) * item.scale, 2 + Math.max(...ys) * item.scale];
+}
 
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   const response = await fetch(url, { signal });

@@ -123,6 +123,7 @@ export class LayoutMemory {
   #remember(key: string, paragraph: Paragraph): Remembered {
     const stamp = `¶${this.#count++}`;
     this.#names.set(paragraph, { key, stamp });
+    paragraph.keepLines();
     return { paragraph, stamp };
   }
 

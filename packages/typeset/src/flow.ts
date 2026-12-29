@@ -971,7 +971,7 @@ export class FlowBuilder {
           top: round(y - above),
           height: round(above + below),
           baseline: round(y),
-          offsets: offsets.map((offset) => at + offset),
+          offsets: at === 0 ? offsets : offsets.map((offset) => at + offset),
           xs,
           ...(ends ? { ends } : {}),
         };
@@ -1093,12 +1093,14 @@ export class FlowBuilder {
         const found = text.line(paragraph, count, line, x, y);
         if (line > 0) return found;
         const before = Array.from({ length: initial.taken }, (_, i) => i);
-        found.offsets.unshift(...before);
-        found.xs.unshift(...before.map(() => round(x)));
-        found.ends?.unshift(
-          ...before.map((i) => (i < initial.taken - 1 ? x : found.xs.at(i + 1)!)),
-        );
-        return found;
+        const xs = [...before.map(() => round(x)), ...found.xs];
+        const ends = before.map((i) => (i < initial.taken - 1 ? x : xs[i + 1]!));
+        return {
+          ...found,
+          offsets: [...before, ...found.offsets],
+          xs,
+          ...(found.ends && { ends: [...ends, ...found.ends] }),
+        };
       },
     };
     const block = paragraph.bestCount >= initial.lines ? textBlock(set, start, carets) : null;

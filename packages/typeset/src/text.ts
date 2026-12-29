@@ -103,6 +103,7 @@ export class TextShaper {
   readonly #faces: Map<string, Face>;
   readonly #hasStrong: boolean;
   readonly #measureText: MeasureText;
+  readonly #extents = new Map<string, { above: number; below: number }>();
 
   constructor(
     style: BookStyle,
@@ -357,6 +358,13 @@ export class TextShaper {
 
   /** Height above the baseline and depth below it of a caret in this style. */
   extent({ face: name, size }: TextStyle): { above: number; below: number } {
+    const key = `${name} ${size}`;
+    let extent = this.#extents.get(key);
+    if (!extent) this.#extents.set(key, (extent = this.#extentOf(name, size)));
+    return extent;
+  }
+
+  #extentOf(name: FaceName, size: number): { above: number; below: number } {
     const face = this.face(name);
     const [ascender, descender] = ['d', 'p'].map((c) => {
       const glyph = face.shape(c, '').glyphs[0];

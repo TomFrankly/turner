@@ -46,6 +46,24 @@ describe('a layout that is edited', () => {
     expect(live.layout).toEqual(typesetter.layout(book));
   });
 
+  it('has the places for the caret that a new layout would have, wherever lines have moved to', async () => {
+    let book = identified(notes);
+    const { typesetter, live } = await edit(book);
+    const ids = [...texts(book).keys()];
+    for (const at of [3, 0, 8, 1, 5]) {
+      book = edited(
+        book,
+        ids[at]!,
+        insert(2, ' a line or two more of it, to push the others down'),
+      );
+      live.update(book, { writing: ids[at]! });
+    }
+    live.update(book);
+    const afresh = typesetter.edit(book);
+    expect(live.carets).toEqual(afresh.carets);
+    expect(live.layout).toEqual(afresh.layout);
+  });
+
   it('says which pages have changed, and hands back the others as they were', async () => {
     const book = longNote(2000);
     const { live } = await edit(book);

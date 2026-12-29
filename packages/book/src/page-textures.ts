@@ -42,7 +42,7 @@ interface Band {
 }
 
 const CONCURRENCY = 2;
-/** Changes that take more than this share of a page are drawn as a whole new picture. */
+/** Out of view, changes that take more than this share of a page are drawn as a whole new picture, a little at a time. */
 const PATCH_BELOW = 0.35;
 /** Changed pages that are not in view are drawn again when there has been no change for so long, ms. */
 const CALM = 400;
@@ -145,13 +145,13 @@ export class PageTextures {
   /** Goes on with uploading what is waiting. Call once per frame, with the renderer when known. */
   pump(renderer: WebGLRenderer | null): void {
     if (this.stale.size > 0) this.pull();
+    // All in one frame, as a line may go from one of the pages in view to the other.
+    for (const upload of this.uploads.filter(({ row }) => row !== undefined)) {
+      this.uploads.splice(this.uploads.indexOf(upload), 1);
+      this.applyPatch(renderer, upload.key, upload.texture, upload.row!);
+    }
     const [next] = this.uploads;
     if (!next) return;
-    if (next.row !== undefined) {
-      this.uploads.shift();
-      this.applyPatch(renderer, next.key, next.texture, next.row);
-      return;
-    }
     if (renderer) {
       this.upload ??= uploadInStrips(renderer, next.texture);
       const until = performance.now() + BUDGET;
@@ -213,7 +213,7 @@ export class PageTextures {
   private nextStale(): number | undefined {
     if (this.stale.size === 0) return undefined;
     const calm = performance.now() - this.changed > CALM;
-    const inView = new Set(this.wanted.slice(0, 2).map((key) => key >> 1));
+    const inView = this.inView();
     const ready = [...this.stale.keys()].filter(
       (key) =>
         !this.running.has(key) &&
@@ -224,9 +224,16 @@ export class PageTextures {
     return ready.sort((a, b) => urgency(a) - urgency(b))[0];
   }
 
+  private inView(): Set<number> {
+    return new Set(this.wanted.slice(0, 2).map((key) => key >> 1));
+  }
+
   private pull(): void {
-    while (!this.disposed && this.running.size < CONCURRENCY) {
-      const key = this.nextStale() ?? this.nextKey();
+    while (!this.disposed) {
+      const stale = this.nextStale();
+      const isUrgent = stale !== undefined && this.inView().has(stale >> 1);
+      if (!isUrgent && this.running.size >= CONCURRENCY) return;
+      const key = stale ?? this.nextKey();
       if (key === undefined) return;
       this.running.add(key);
       void this.load(key);
@@ -239,7 +246,10 @@ export class PageTextures {
     this.stale.delete(key);
     try {
       const { rasterizer } = this;
-      if (band && band.to - band.from < PATCH_BELOW && 'patch' in rasterizer) {
+      // In view a change has to be seen at once, whatever its size, unless there is nothing to be kept.
+      const most = this.inView().has(key >> 1) ? 1 : PATCH_BELOW;
+      const isPatch = band && band.to - band.from < most;
+      if (isPatch && 'patch' in rasterizer) {
         const patching = rasterizer as PatchingRasterizer;
         const { image, y } = await patching.patch(key >> 1, width, band.from, band.to);
         if (this.disposed) return close(image);

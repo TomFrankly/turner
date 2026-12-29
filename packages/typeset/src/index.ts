@@ -40,7 +40,7 @@ export type {
   TextRect,
 } from './carets.ts';
 export type { LayoutChange, LiveLayout, UpdateOptions } from './live.ts';
-export { createPageRasterizer, PagePainter } from './raster.ts';
+export { CONTEXT, createPageRasterizer, PagePainter, REACH } from './raster.ts';
 export type { Context2D, PageRasterizerOptions } from './raster.ts';
 export { defaultInk, type PageInk } from './ink.ts';
 export type { Paper, Ruling, TypesetBook } from './paper.ts';
