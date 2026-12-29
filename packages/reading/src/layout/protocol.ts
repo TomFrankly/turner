@@ -1,5 +1,5 @@
 import type { Book, LaidOutBook, LinkItem, PageImage } from '@turner/core';
-import type { StyleOverrides } from '@turner/typeset';
+import type { PersonalFont, StyleOverrides } from '@turner/typeset';
 import type { PageCarets } from '@turner/typeset/carets';
 import type { LayoutSummary } from './folios.ts';
 
@@ -11,6 +11,8 @@ export interface OpenRequest {
   style?: StyleOverrides | undefined;
   /** The finished layout of this text in this style, or the URL of its JSON, if there is one. */
   layout?: LaidOutBook | string | undefined;
+  /** A font that `style` names and that is not bundled. */
+  font?: Pick<PersonalFont, 'file' | 'data'> | undefined;
   /** Pictures come from the page's own loader rather than straight from their URLs. */
   picturesFromPage?: boolean;
 }

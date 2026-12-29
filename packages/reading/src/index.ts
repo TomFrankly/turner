@@ -24,9 +24,11 @@ export {
   readTypeChoices,
   stepOf,
   TYPE_OPTIONS,
+  type Letters,
   type TypeChoices,
   type TypeOption,
 } from './type-choices.ts';
+export { ownHand, type OwnHand } from './own-hand.ts';
 export { memory, type Place } from './memory.ts';
 export {
   LayoutService,

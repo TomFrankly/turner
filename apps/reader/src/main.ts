@@ -7,6 +7,7 @@ import {
   jacketSize,
   LayoutService,
   openText,
+  ownHand,
   readTypeChoices,
   requireWebAssembly,
   type JacketSize,
@@ -61,6 +62,8 @@ async function begin(): Promise<void> {
   // All three start at once; the desk does not wait for the text.
   const layouts = new LayoutService();
   const type = readTypeChoices();
+  if (type.typeface === 'personal') await ownHand.load();
+  else void ownHand.load();
   const layout = openText(layouts, manifest, type);
   const spec = manifest.cover && (await loadJacketSpec(manifest.cover));
   const coverFor = (size: JacketSize) =>

@@ -50,6 +50,7 @@ import {
 } from './pose.ts';
 import type { ReadingText } from './source.ts';
 import type { ReadingStudio } from './studio.ts';
+import { ownHand } from './own-hand.ts';
 import { isStandard, readingStyle, type TypeChoices } from './type-choices.ts';
 import { DeskStage, type ReadingHost, type ReadingStage } from './stage.ts';
 
@@ -1200,11 +1201,12 @@ export function openText(
   const { id, book, loadImage } = text;
   if (book === undefined) return NO_TEXT;
   const designed = isStandard(type);
-  const style = styleOf(text, designed ? undefined : readingStyle(type));
+  const hand = type.typeface === 'personal' ? ownHand.current : undefined;
+  const style = styleOf(text, designed ? undefined : readingStyle(type, hand));
   // A finished layout is of the book as designed.
   const layout = designed ? text.layout : undefined;
   const words = typeof book === 'function' ? book() : book;
-  return layouts.open({ bookId: id, book: words, style, layout }, loadImage);
+  return layouts.open({ bookId: id, book: words, style, layout, font: hand }, loadImage);
 }
 
 /** Of a book that nobody can open. */

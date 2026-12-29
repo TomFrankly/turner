@@ -6,6 +6,7 @@ import {
   type ReadingChoices,
 } from '@turner/typeset/reading';
 import { memory } from './memory.ts';
+import { ownHand } from './own-hand.ts';
 
 /** How a reader likes their type. What is left out is as the book was designed. */
 export type TypeChoices = ReadingChoices;
@@ -23,6 +24,8 @@ export interface TypeOption {
 
 const steps = (names: Record<string, string>) =>
   Object.entries(names).map(([value, name]) => ({ value, name }));
+
+const FACES = typefaces.map(({ id, name }) => ({ value: id, name }));
 
 export const TYPE_OPTIONS: readonly TypeOption[] = [
   {
@@ -56,7 +59,10 @@ export const TYPE_OPTIONS: readonly TypeOption[] = [
   {
     key: 'typeface',
     label: 'Face',
-    steps: typefaces.map(({ id, name }) => ({ value: id, name })),
+    get steps() {
+      const own = ownHand.current;
+      return own ? [...FACES, { value: 'personal', name: own.name }] : FACES;
+    },
     standard: 0,
     round: true,
   },
@@ -64,6 +70,13 @@ export const TYPE_OPTIONS: readonly TypeOption[] = [
     key: 'align',
     label: 'Edges',
     steps: steps({ auto: 'Standard', justified: 'Straight', ragged: 'Ragged' }),
+    standard: 0,
+    round: true,
+  },
+  {
+    key: 'paper',
+    label: 'Paper',
+    steps: steps({ plain: 'Plain', ruled: 'Ruled', dotted: 'Dotted' }),
     standard: 0,
     round: true,
   },
@@ -92,23 +105,42 @@ export function changeType(choices: TypeChoices, key: TypeOption['key'], by: num
   return { ...choices, [key]: option.steps[step]!.value };
 }
 
-/** The reader's choices, which hold for every book. */
-export function readTypeChoices(): TypeChoices {
-  const kept = memory.recall<unknown>('type');
-  if (typeof kept !== 'object' || kept === null) return {};
+/** What notes are written in and on need not be what novels are printed in and on. */
+export type Letters = 'print' | 'notes';
+const NOTES = 'type:notes';
+
+/** The reader's choices, which hold for every book, but for the typeface and paper of notes. */
+export function readTypeChoices(letters: Letters = 'print'): TypeChoices {
+  const kept = { ...objectAt('type') };
+  if (letters === 'notes') {
+    delete kept.typeface;
+    delete kept.paper;
+    Object.assign(kept, objectAt(NOTES));
+  }
   const choices: TypeChoices = {};
   // Only what makes sense today, whatever was written by another version.
   for (const option of TYPE_OPTIONS) {
-    const step = stepOf(kept as TypeChoices, option);
+    const step = stepOf(kept, option);
     if (step !== option.standard)
       Object.assign(choices, { [option.key]: option.steps[step]!.value });
   }
-  if ('hyphenation' in kept && kept.hyphenation === false) choices.hyphenation = false;
+  // Whether that typeface is still here may not be known yet.
+  if (kept.typeface === 'personal') choices.typeface = 'personal';
+  if (kept.hyphenation === false) choices.hyphenation = false;
   return choices;
 }
 
-export function keepTypeChoices(choices: TypeChoices): void {
-  memory.keep('type', choices);
+export function keepTypeChoices(choices: TypeChoices, letters: Letters = 'print'): void {
+  if (letters === 'print') return memory.keep('type', choices);
+  const { typeface, paper, ...rest } = choices;
+  const print = objectAt('type');
+  memory.keep(NOTES, { typeface, paper });
+  memory.keep('type', { ...rest, typeface: print.typeface, paper: print.paper });
+}
+
+function objectAt(name: string): TypeChoices {
+  const kept = memory.recall<unknown>(name);
+  return typeof kept === 'object' && kept !== null ? kept : {};
 }
 
 export { readingStyle };

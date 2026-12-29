@@ -5,10 +5,11 @@ import {
   measureImages,
   PagePainter,
   type Context2D,
+  type FontLoader,
   type ImageLoader,
   type LiveLayout,
   type Steps,
-  type StyleOverrides,
+  withPersonalFonts,
 } from '@turner/typeset';
 import { fingerprint, readCachedLayout, writeCachedLayout } from './cache.ts';
 import { summarize, type LayoutSummary } from './folios.ts';
@@ -114,7 +115,7 @@ export class LayoutEngine implements LayoutCalls {
     const painterFor = (after: LaidOutBook): PagePainter | Promise<PagePainter> => {
       const known = new Set(before.fonts.map(({ key }) => key));
       if (after.fonts.every(({ key }) => known.has(key))) return painter;
-      return PagePainter.forBook(after, loadFont, undefined, entry.loadPicture);
+      return PagePainter.forBook(after, fontsFor(request), undefined, entry.loadPicture);
     };
     if (entry.live) {
       const { layout: after, carets, changedPages } = entry.live.update(book, { writing });
@@ -129,7 +130,7 @@ export class LayoutEngine implements LayoutCalls {
     const { style = {} } = request;
     // Without saying which book it is for, all faces are loaded: any may be wanted by what is yet to be written.
     const typesetter = await createTypesetter({
-      loadFont,
+      loadFont: fontsFor(request),
       style,
       languages: [book.meta.language ?? 'en'],
     });
@@ -197,7 +198,8 @@ export class LayoutEngine implements LayoutCalls {
         ? await fetchJson<LaidOutBook>(request.layout, signal)
         : (request.layout ?? (await this.#layOut(request, loadImage, signal)));
     signal.throwIfAborted();
-    return { book, painter: await PagePainter.forBook(book, loadFont, undefined, loadImage) };
+    const painter = await PagePainter.forBook(book, fontsFor(request), undefined, loadImage);
+    return { book, painter };
   }
 
   async #layOut(
@@ -213,7 +215,7 @@ export class LayoutEngine implements LayoutCalls {
     const typeset = async () => {
       const book = await measureImages(JSON.parse(source) as Book, loadImage);
       signal.throwIfAborted();
-      return this.#typeset(book, style, signal);
+      return this.#typeset(book, request, signal);
     };
     if (!VERSION) return typeset();
 
@@ -228,11 +230,15 @@ export class LayoutEngine implements LayoutCalls {
     return layout;
   }
 
-  async #typeset(book: Book, style: StyleOverrides, signal: AbortSignal): Promise<LaidOutBook> {
-    const typesetter = await createTypesetter({ loadFont, style, book });
+  async #typeset(book: Book, request: OpenRequest, signal: AbortSignal): Promise<LaidOutBook> {
+    const { style = {} } = request;
+    const typesetter = await createTypesetter({ loadFont: fontsFor(request), style, book });
     return this.#slicer.run(typesetter.layoutSteps(book), 'soon', signal);
   }
 }
+
+const fontsFor = ({ font }: OpenRequest): FontLoader =>
+  font ? withPersonalFonts(loadFont, [font]) : loadFont;
 
 function picturesIn({ pages }: LaidOutBook): number {
   let count = 0;
