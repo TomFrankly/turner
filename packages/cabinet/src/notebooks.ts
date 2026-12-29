@@ -10,6 +10,7 @@ import {
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Quaternion,
   type Texture,
@@ -133,7 +134,8 @@ function coil(turns: number = COIL.holes, around = 12, sides = 5): BufferGeometr
 
 /** @param sheltered they hang in a folder, where light comes from above only */
 function coverMaterial(sheltered: boolean): MeshStandardMaterial {
-  const material = new MeshStandardMaterial({ roughness: 0.42 });
+  // Matt sheet, as the covers of a `BookObject` are.
+  const material = new MeshPhysicalMaterial({ roughness: 0.52, specularIntensity: 0.4 });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -228,7 +230,7 @@ export class Notebooks extends Group {
     geometry.setAttribute('cell', this.cells);
     geometry.setAttribute('ink', this.inks);
     const plastic = coverMaterial(sheltered);
-    const wire = new MeshStandardMaterial({ roughness: 0.3 });
+    const wire = new MeshStandardMaterial({ roughness: 0.52 });
     this.materials = [plastic, wire];
     this.covers = new InstancedMesh(geometry, plastic, capacity);
     this.coils = new InstancedMesh(sheltered ? coil(4, 10, 4) : coil(), wire, capacity);
