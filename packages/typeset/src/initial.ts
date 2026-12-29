@@ -2,6 +2,9 @@ import type { DisplayItem, Inline } from '@turner/core';
 import type { Face } from './fonts.ts';
 import type { StyledRun, TextShaper } from './text.ts';
 
+/** Indents beside the initials that have been needed. Tracing an outline takes a millisecond. */
+const shapes = new WeakMap<Face, Map<string, number[]>>();
+
 /** A drop initial, sized to sit exactly on the grid. */
 export interface Initial {
   /** Rows of text beside it. */
@@ -112,22 +115,30 @@ export function makeInitial(
   // The stem, not the serif, should look flush with the column.
   const x0 = -(box.xMin + 0.012 * face.unitsPerEm) * scale;
   const alone = /^[\s\u00a0]/.test(text.slice(match[0].length));
-  const path = face.outline(glyph);
-  const xHeight = 0.42 * fontSize;
-  const widest = x0 + box.xMax * scale;
-  const indents: number[] = [];
-  for (let row = 0; row < depth; row++) {
-    // Heights above the initial's own baseline that this row's letters occupy.
-    const baseline = (depth - 1 - row) * leading;
-    const top = baseline + (row === 0 ? capTop : xHeight + 0.24 * fontSize);
-    const ink = x0 + inkRight(path, (baseline - 0.12 * fontSize) / scale, top / scale) * scale;
-    // The first row may tuck in beside an A or an L, but not so far as to look detached.
-    const edge = Math.max(ink, widest - 1.1 * fontSize);
-    const gap = row === 0 ? (alone ? 0.36 : 0.26) : 0.3;
-    indents.push(edge + gap * fontSize);
+  const key = [letter.toUpperCase(), alone, size, depth, leading, fontSize, capTop].join(' ');
+  const known = shapes.get(face) ?? new Map<string, number[]>();
+  shapes.set(face, known);
+  let indents = known.get(key);
+  if (!indents) {
+    const path = face.outline(glyph);
+    const xHeight = 0.42 * fontSize;
+    const widest = x0 + box.xMax * scale;
+    indents = [];
+    for (let row = 0; row < depth; row++) {
+      // Heights above the initial's own baseline that this row's letters occupy.
+      const baseline = (depth - 1 - row) * leading;
+      const top = baseline + (row === 0 ? capTop : xHeight + 0.24 * fontSize);
+      const ink = x0 + inkRight(path, (baseline - 0.12 * fontSize) / scale, top / scale) * scale;
+      // The first row may tuck in beside an A or an L, but not so far as to look detached.
+      const edge = Math.max(ink, widest - 1.1 * fontSize);
+      const gap = row === 0 ? (alone ? 0.36 : 0.26) : 0.3;
+      indents.push(edge + gap * fontSize);
+    }
+    // The other rows share one edge, never going back under an overhang such as a T's.
+    indents.fill(Math.max(...indents), 1);
+
+    known.set(key, indents);
   }
-  // The other rows share one edge, never going back under an overhang such as a T's.
-  indents.fill(Math.max(...indents), 1);
 
   const skip = match[0].length;
   const lead = leadInLength(text.slice(skip, equation));

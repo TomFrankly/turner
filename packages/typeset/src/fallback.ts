@@ -12,9 +12,14 @@ export const cssFont = ({ family, bold, italic }: SystemFont, px: number): strin
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
+/** Letters and marks that never join with others. The segmenter is slow. */
+const SINGLE = /^[ -~\xa0-\xff\u2010-\u2026]*$/;
+
 /** Characters as readers count them: an accented letter, a flag or a family is one. */
 export const graphemes = (text: string): string[] =>
-  Array.from(segmenter.segment(text), ({ segment }) => segment);
+  SINGLE.test(text)
+    ? text.split('')
+    : Array.from(segmenter.segment(text), ({ segment }) => segment);
 
 /** Han, kana and their punctuation: text without spaces that may be divided almost anywhere. */
 export const IDEOGRAPH =

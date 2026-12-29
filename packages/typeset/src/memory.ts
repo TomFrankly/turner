@@ -53,8 +53,9 @@ class Shelf<T> {
 }
 
 interface SectionPlan {
-  /** What each block looked like and how it was set. */
-  blocks: string[];
+  /** What each block looked like, and in how many lines it was set. */
+  looks: string[];
+  lines: (number | undefined)[];
   planned: PlannedPage[];
 }
 
@@ -74,13 +75,14 @@ export class LayoutMemory {
   /** How each paragraph was set last. */
   #last = new Map<string, Kept>();
   #next = new Map<string, Kept>();
-  readonly #keys = new WeakMap<Paragraph, string>();
+  readonly #names = new WeakMap<Paragraph, { key: string; stamp: string }>();
   readonly #plans = new Map<string, SectionPlan>();
   #count = 0;
 
   /** Call after each layout. */
   turn(): void {
-    this.#paragraphs.turn();
+    // How paragraphs are set at rest is wanted again when the writing stops.
+    if (this.writing === undefined) this.#paragraphs.turn();
     this.#pages.turn();
     this.#made.turn();
     this.#last = this.#next;
@@ -113,8 +115,9 @@ export class LayoutMemory {
   }
 
   #remember(key: string, paragraph: Paragraph): Remembered {
-    this.#keys.set(paragraph, key);
-    return { paragraph, stamp: `¶${this.#count++}` };
+    const stamp = `¶${this.#count++}`;
+    this.#names.set(paragraph, { key, stamp });
+    return { paragraph, stamp };
   }
 
   /** The plan of a section made last time, as far as its blocks are still the same. */
@@ -125,20 +128,32 @@ export class LayoutMemory {
     const plan = this.#plans.get(section);
     if (!plan) return { planned: [], same: 0 };
     let same = 0;
-    while (same < blocks.length && plan.blocks[same] === lookOf(blocks[same]!)) same++;
-    if (same === blocks.length && same === plan.blocks.length) same = Infinity;
-    return { planned: plan.planned, same };
+    const { looks, lines } = plan;
+    // The options of a block may have become fewer, but have to include the one it was set in.
+    const options: number[] = [];
+    for (; same < blocks.length && looks[same] === lookOf(blocks[same]!); same++) {
+      const option = blocks[same]!.options.findIndex((o) => o.lines === lines[same]);
+      if (option < 0 && lines[same] !== undefined) break;
+      options.push(option);
+    }
+    if (same === blocks.length && same === looks.length) same = Infinity;
+    const planned = plan.planned.map((page) => ({
+      ...page,
+      placements: page.placements.map((p) => ({ ...p, option: options[p.block] ?? p.option })),
+    }));
+    return { planned, same };
   }
 
   keepPlan(section: string, blocks: readonly FlowBlock[], planned: PlannedPage[]): void {
-    this.#plans.set(section, { blocks: blocks.map(lookOf), planned });
+    const lines: (number | undefined)[] = blocks.map(() => undefined);
+    this.#plans.set(section, { looks: blocks.map(lookOf), lines, planned });
     for (const { placements } of planned) {
       for (const { block, option } of placements) {
-        const { source, paragraph, stamp, options } = blocks[block]!;
+        const { source, paragraph, options } = blocks[block]!;
+        lines[block] = options[option]!.lines;
         if (!source || !paragraph) continue;
-        const key = this.#keys.get(paragraph)!;
         const count = options[option]!.lines;
-        this.#next.set(nameOf(source), { key, paragraph, stamp: stamp!, count });
+        this.#next.set(nameOf(source), { ...this.#names.get(paragraph)!, paragraph, count });
       }
     }
   }
@@ -160,8 +175,10 @@ export class LayoutMemory {
 const nameOf = ({ block, piece }: Source): string => `${piece} ${block}`;
 
 /** Everything about a block that decides where it and the blocks after it are placed. */
-const lookOf = ({ kind, stamp, shift, options, keepWithNext }: FlowBlock): string =>
-  `${kind} ${stamp ?? ''} ${shift ?? 0} ${options.map((o) => o.lines).join()} ${keepWithNext ?? ''}`;
+const lookOf = ({ kind, stamp, shift, options, keepWithNext }: FlowBlock): string => {
+  const space = kind === 'space' ? options[0]!.lines : '';
+  return `${kind} ${stamp ?? ''} ${shift ?? 0} ${space} ${keepWithNext ?? ''}`;
+};
 
 /** Where the lines start that an edit has left alone. */
 function standing({ paragraph, count }: Kept, text: string): number[] {
