@@ -33,20 +33,36 @@ export interface Section {
   label?: string;
   /** Descriptive title, when the section has one beyond its ordinal. */
   title?: string;
+  /** Of the source block that `label` and `title` are from. See `SourceBlock`. */
+  headingId?: string;
   blocks: Block[];
 }
 
-export type Block =
+/** Where a block comes from, in books that can be edited. See `edit.ts`. */
+export interface SourceBlock {
+  /**
+   * The source block that this is all of, including what is nested in it. New text can be put after it. A list item, quote
+   * or callout begins with its own text, as a paragraph that has the same id. `editable`, on a paragraph or heading, says
+   * that its words may be changed; other blocks are to be left as they are.
+   */
+  id?: string;
+}
+
+export type Block = SourceBlock & BlockContent;
+
+type BlockContent =
   | {
       type: 'paragraph';
       inlines: Inline[];
       /** Continues the thought before a quote or verse; no indent. */ continuation?: boolean;
+      editable?: true;
     }
-  | { type: 'heading'; level: 1 | 2 | 3; inlines: Inline[] }
+  | { type: 'heading'; level: 1 | 2 | 3; inlines: Inline[]; editable?: true }
   | { type: 'quote'; blocks: Block[]; variant?: 'letter' | 'extract' | 'inscription' }
   | { type: 'verse'; lines: VerseLine[] }
   | { type: 'attribution'; inlines: Inline[] }
   | { type: 'break'; /** Printed ornament, if any; otherwise blank space. */ ornament?: string }
+  /** Has no id itself; its items do. */
   | ListBlock
   | CodeBlock
   | ImageBlock
@@ -65,7 +81,7 @@ export interface ListBlock {
   items: ListItem[];
 }
 
-export interface ListItem {
+export interface ListItem extends SourceBlock {
   /** Usually a paragraph, then any nested lists or other blocks. */
   blocks: Block[];
   /** For `todo` lists. */
@@ -132,4 +148,9 @@ export interface Inline {
   link?: string;
   /** TeX source of an inline equation, of which `text` is a readable form. */
   equation?: string;
+  /**
+   * `text` only stands for something of another kind, such as a mention. It can be kept or deleted as a whole. So can an
+   * `equation`.
+   */
+  atom?: true;
 }
