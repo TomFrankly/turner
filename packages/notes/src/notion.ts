@@ -39,6 +39,7 @@ export interface NotionMention {
   type?: string;
   date?: NotionDate | null;
   user?: NotionUser;
+  page?: { id?: string };
   link_preview?: { url?: string };
   link_mention?: { href?: string; title?: string };
   custom_emoji?: { name?: string };
@@ -98,6 +99,8 @@ export interface BlockBody {
   list_start_index?: number;
   has_column_header?: boolean;
   has_row_header?: boolean;
+  table_width?: number;
+  merged_cells?: readonly unknown[];
   cells?: readonly (readonly NotionRichText[])[];
   synced_from?: { block_id?: string } | null;
   block_type?: string;

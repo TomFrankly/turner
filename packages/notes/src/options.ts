@@ -88,4 +88,9 @@ export interface NoteOptions {
   labels?: Partial<Labels>;
   /** Names the block that each part of the book is from, and says which text can be changed. See `SourceBlock`. */
   editable?: boolean;
+  /**
+   * Whether a block has comments, or may have. They would be lost if it were made again, so readers cannot move it, nor
+   * change what is written as a whole, such as the rows of a table.
+   */
+  isCommented?: (id: string) => boolean;
 }

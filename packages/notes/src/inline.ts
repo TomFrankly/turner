@@ -1,4 +1,4 @@
-import { isAtom, type Block, type Inline, type InlineStyle } from '@turner/core';
+import { isAtom, type Block, type Inline, type InlineStyle, type Mention } from '@turner/core';
 import { collapseInlines, plainText, sameStyles, typographicInlines } from '@turner/prose';
 import { dateInWords } from './date.ts';
 import { groupLines, readGroup } from './lines.ts';
@@ -150,6 +150,14 @@ function mentionText(mention: NotionMention, plain: string, language: string): s
   return plain;
 }
 
+function mentionIn(mention: NotionMention | undefined): Mention | undefined {
+  if (mention?.type === 'page' && mention.page?.id) return { type: 'page', id: mention.page.id };
+  const { start, end, time_zone: timeZone } = (mention?.type === 'date' && mention.date) || {};
+  return start
+    ? { type: 'date', start, ...(end && { end }), ...(timeZone && { timeZone }) }
+    : undefined;
+}
+
 /** Rich text as runs, before `polish`. */
 export function rawInlines(items: readonly NotionRichText[], reading: Reading): Inline[] {
   const runs = items.flatMap((item): Inline[] => {
@@ -168,7 +176,10 @@ export function rawInlines(items: readonly NotionRichText[], reading: Reading): 
       return equation ? [{ ...run(texToText(equation)), equation }] : [];
     }
     const text = wordsOf(item, reading);
-    if (isMention && reading.atoms) return text.trim() ? [{ ...run(text), atom: true }] : [];
+    if (isMention && reading.atoms) {
+      const mention = mentionIn(item.mention);
+      return text.trim() ? [{ ...run(text), atom: true, ...(mention && { mention }) }] : [];
+    }
     const lines = text.split(/\r\n|[\n\r\v\u2028]/);
     return lines.map((line, i) => ({
       ...run(line),

@@ -276,7 +276,7 @@ describe('text', () => {
     await change(
       type('b1', 'First half.'),
       {
-        ...(add('x', 'b1', '') as Extract<BookEdit, { type: 'insert' }>),
+        ...(add('x', 'b1', '') as Extract<BookEdit, { type: 'insert'; inlines: Inline[] }>),
         inlines: [...tail, ...says(' ').concat(second)],
       },
       { type: 'delete', id: 'b2', base: second },

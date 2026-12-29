@@ -1,6 +1,7 @@
 import {
   copyId,
   fold,
+  hasWords,
   flatText,
   pendingBatches,
   planEdits,
@@ -11,7 +12,7 @@ import {
   type EditPlan,
   type Inline,
   type Insert,
-  type TextKind,
+  type BlockKind,
 } from '@turner/core';
 import { commentedBlocks, hasText, isWritten, replacements, type Replacement } from './anchors.ts';
 import { isOwnContent } from './convert.ts';
@@ -163,7 +164,7 @@ class Run {
       const from = this.#original(this.#find(id)?.block, known);
       if (from) this.#taken.push(...takenFrom(from, inlines));
     }
-    for (const [id, known] of deletes) {
+    for (const [id, { known }] of deletes) {
       const from = this.#original(this.#find(id)?.block, known);
       if (from) this.#taken.push(...takenFrom(from, []));
     }
@@ -192,7 +193,7 @@ class Run {
       return found ? 1 + depth(found.parent) : 0;
     };
     const deletes = [...this.#plan.deletes].sort(([a], [b]) => depth(b) - depth(a));
-    for (const [id, known] of deletes) await this.#delete(id, known);
+    for (const [id, { known }] of deletes) await this.#delete(id, known);
   }
 
   async #write(id: string, { known, inlines }: { known: Inline[][]; inlines: Inline[] }) {
@@ -285,7 +286,7 @@ class Run {
   }
 
   /** Notion cannot change the type of a block, so another takes its place. */
-  async #convert(id: string, kind: TextKind): Promise<void> {
+  async #convert(id: string, kind: BlockKind): Promise<void> {
     const { ledger, pen, reading } = this.#context;
     const found = this.#find(id);
     const block = found && (await pen.read(found.block.id!));
@@ -347,7 +348,9 @@ class Run {
   /** Adds the new blocks, those that follow each other at once. */
   async #insert(): Promise<void> {
     const { ledger } = this.#context;
-    const waiting = [...this.#plan.inserts];
+    const waiting = this.#plan.steps.flatMap((step) =>
+      step.type === 'insert' && hasWords(step) ? [step] : [],
+    );
     while (waiting.length > 0) {
       // One that comes after another new block has to wait for that.
       const isNew = (id: string | null) => waiting.some((insert) => insert.id === id);
@@ -488,7 +491,7 @@ class Run {
     return ids.every((id) => id !== undefined) ? ids : [];
   }
 
-  #typeOf(kind: TextKind): string {
+  #typeOf(kind: BlockKind): string {
     const level = /^heading([123])$/.exec(kind)?.[1];
     if (!level) return TYPES[kind as keyof typeof TYPES];
     return this.#page.headings?.[Number(level) as 1 | 2 | 3] ?? `heading_${level}`;
@@ -537,6 +540,7 @@ const TYPES = {
   number: 'numbered_list_item',
   todo: 'to_do',
   quote: 'quote',
+  callout: 'callout',
 };
 const TYPES_OF_TEXT = new Set([
   ...Object.values(TYPES),

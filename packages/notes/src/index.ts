@@ -1,8 +1,9 @@
 import type { Book, BookMeta } from '@turner/core';
 import { Converter } from './convert.ts';
-import { oneLine } from './inline.ts';
+import { asBlock, canEdit } from './edit-text.ts';
+import { inlinesOf, oneLine } from './inline.ts';
 import { markdownDocument, type MarkdownOptions } from './markdown.ts';
-import type { NotionBlock, NotionPage } from './notion.ts';
+import { bodyOf, richText, type NotionBlock, type NotionPage } from './notion.ts';
 import { takeDivision } from './numbering.ts';
 import { ENGLISH, type NoteOptions } from './options.ts';
 import { metaFrom, readPage, type PropertyNames } from './properties.ts';
@@ -45,7 +46,10 @@ export function notionToBook(
   options: PageOptions = {},
 ): Book {
   const known = source.page ? pageMeta(source.page, options) : {};
-  return makeBook(source.blocks, { ...known, ...defined(overrides) }, options);
+  const book = makeBook(source.blocks, { ...known, ...defined(overrides) }, options);
+  if (!options.editable) return book;
+  const title = source.page && editableTitle(source.page, book.meta.language, options);
+  return { ...book, writing: { ...(title && { title }) } };
 }
 
 /** Makes a book of Markdown: CommonMark, GitHub's additions, or Notion's own dialect. */
@@ -57,6 +61,17 @@ export function markdownToBook(
   const page = options.page ? pageMeta(options.page, options) : {};
   const { blocks, meta } = markdownDocument(markdown, options);
   return makeBook(blocks, { ...meta, ...page, ...defined(overrides) }, options);
+}
+
+/** The title of a page as readers can change it, if they can. */
+function editableTitle(page: NotionPage, language: string, options: NoteOptions) {
+  const property = Object.values(page.properties ?? {}).find(({ type }) => type === 'title');
+  if (!property) return undefined;
+  const { linkedPage } = { ...ENGLISH, ...options.labels };
+  const reading = { language, atoms: true, ...(options.ownContentOnly && { linkedPage }) };
+  const block = asBlock((property as { title?: unknown }).title);
+  const inlines = inlinesOf(richText(bodyOf(block).rich_text), reading);
+  return canEdit(block, inlines, reading) ? inlines : undefined;
 }
 
 function pageMeta(page: NotionPage, options: PageOptions): Partial<BookMeta> {
@@ -79,7 +94,7 @@ function makeBook(
     items = items.slice(1);
   }
   const { title, author, ...rest } = known;
-  const sections = makeSections(items, options.chapters ?? 'auto');
+  const sections = makeSections(items, options.chapters ?? 'auto', options.editable);
   const division = takeDivision(sections);
   return {
     meta: {

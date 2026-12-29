@@ -1,13 +1,15 @@
-import type { Block, Book, Inline, ListBlock, ListItem, Section } from './book.ts';
+import type { Block, Book, Inline, ListBlock, ListItem, Section, TableBlock } from './book.ts';
 import {
   copyId,
+  hasWords,
+  partId,
   pendingBatches,
   planEdits,
   resolveId,
+  type BlockKind,
   type EditBatch,
   type EditPlan,
   type Insert,
-  type TextKind,
 } from './edit.ts';
 import { sameWords } from './fold.ts';
 
@@ -29,143 +31,255 @@ export function withEdits(book: Book, batches: readonly EditBatch[]): Book {
   const byClient = new Map<string, EditBatch[]>();
   for (const batch of pendingBatches(batches, ledger))
     byClient.set(batch.client, [...(byClient.get(batch.client) ?? []), batch]);
-  let { sections } = book;
+  let edited = book;
   for (const [client, own] of byClient) {
     const plan = planEdits(
       own.flatMap(({ edits }) => edits),
       (id) => resolveId(ledger, client, id),
     );
-    sections = new Replay(plan, client).sections(sections);
+    edited = titled(edited, plan.title);
+    edited = { ...edited, sections: new Replay(edited.sections, plan, client).sections() };
   }
-  return { ...book, sections };
+  return edited;
+}
+
+function titled(book: Book, change: EditPlan['title']): Book {
+  const { title } = book.writing ?? {};
+  if (!title || !change?.known.some((known) => sameWords(known, title))) return book;
+  const words = change.inlines.map(({ text }) => text).join('');
+  return {
+    ...book,
+    meta: { ...book.meta, title: words.trim() || book.meta.title },
+    writing: { ...book.writing, title: change.inlines },
+  };
+}
+
+/** A block or list item with what is inside it. */
+interface Node {
+  entry: Entry;
+  id?: string;
+  /** Its own words, if readers can change them. */
+  text?: Text;
+  inside: Node[];
 }
 
 class Replay {
   readonly #plan: EditPlan;
   readonly #client: string;
-  /** By what they come after; `null` for the first place in the text. */
-  readonly #after = new Map<string | null, Insert[]>();
-  /** By what they are the first in. */
-  readonly #first = new Map<string, Insert[]>();
-  readonly #texts: EditPlan['texts'];
+  readonly #sections: { section: Section; nodes: Node[] }[];
 
-  constructor(plan: EditPlan, client: string) {
+  constructor(sections: readonly Section[], plan: EditPlan, client: string) {
     this.#plan = plan;
     this.#client = client;
-    this.#texts = new Map(plan.texts);
-    for (const insert of plan.inserts) {
-      const isFirst = insert.after === null && insert.parent !== null;
-      const map: Map<string | null, Insert[]> = isFirst ? this.#first : this.#after;
-      const key = isFirst ? insert.parent! : insert.after;
-      // The last to be put after a block is next to it.
-      map.set(key, [insert, ...(map.get(key) ?? [])]);
+    this.#sections = sections.map((section) => ({ section, nodes: open(section.blocks) }));
+  }
+
+  sections(): Section[] {
+    const { steps, texts, codes, captions, cells, rows, rowDeletes, ticks, kinds } = this.#plan;
+    for (const step of steps) {
+      if (step.type === 'insert') this.#place(nodeOf(made(step)), step.after, step.parent);
+      else this.#move(step.id, step.after, step.parent);
     }
+    for (const [id, { known, inlines }] of texts) {
+      const node = this.#find(id)?.node;
+      if (node?.text && isKnown(known, node.text.inlines)) node.text = { ...node.text, inlines };
+      else this.#copy(id, words((node && kindOf(node.entry)) ?? 'paragraph', inlines));
+    }
+    for (const [id, { known, text, language }] of codes) {
+      const block = this.#block(id, 'code');
+      if (block && known.includes(block.text)) {
+        block.text = text;
+        if (language !== undefined) block.language = language;
+      } else if (text !== '')
+        this.#copy(id, { block: { type: 'code', text, ...(language && { language }) } });
+    }
+    for (const [id, { known, inlines }] of captions) {
+      const block = this.#block(id, 'image') ?? this.#block(id, 'code');
+      if (block && isKnown(known, block.caption ?? [])) {
+        if (inlines.length > 0) block.caption = inlines;
+        else delete block.caption;
+      } else this.#copy(id, words('paragraph', inlines), partId(id, 'caption'));
+    }
+    for (const row of rows) {
+      const table = this.#block(row.table, 'table');
+      if (!table?.rowSources) continue;
+      const at = row.after === null ? 0 : indexOfRow(table, row.after) + 1 || table.rows.length;
+      table.rows.splice(at, 0, row.cells);
+      table.rowSources.splice(at, 0, { id: row.id, editable: true });
+    }
+    for (const [id, changes] of cells) this.#writeCells(id, changes);
+    for (const [id, { table: tableId, known }] of rowDeletes) {
+      const table = this.#block(tableId, 'table');
+      const at = table ? indexOfRow(table, id) : -1;
+      if (!table || at < 0 || table.rows.length < 2) continue;
+      if (!table.rows[at]!.every((cell, i) => isKnown(known[i] ?? [[]], cell))) continue;
+      table.rows.splice(at, 1);
+      table.rowSources!.splice(at, 1);
+    }
+    for (const [id, checked] of ticks) {
+      const entry = this.#find(id)?.node.entry;
+      if (entry && isLoose(entry) && entry.list.marker === 'todo') entry.item.checked = checked;
+    }
+    this.#delete();
+    for (const [id, kind] of kinds) {
+      const node = this.#find(id)?.node;
+      if (!node?.text || node.inside.length > 0 || !kindOf(node.entry)) continue;
+      const { entry } = node;
+      const checked = isLoose(entry) && entry.item.checked;
+      Object.assign(node, nodeOf(words(kind, node.text.inlines, id, checked || undefined)));
+    }
+    return this.#sections.map(({ section, nodes }) => ({ ...section, blocks: close(nodes) }));
   }
 
-  sections(sections: readonly Section[]): Section[] {
-    const out = sections.map((section, i) => {
-      const before = i === 0 ? this.#take(this.#after, null) : [];
-      const start = section.headingId ? this.#take(this.#after, section.headingId) : [];
-      return {
-        ...section,
-        blocks: pack([...before, ...start, ...this.#entries(section.blocks)]),
-      };
-    });
-    // Whatever has lost its place goes to the end.
-    const rest: Entry[] = [];
-    for (const map of [this.#first, this.#after] as Map<string | null, Insert[]>[])
-      for (const key of [...map.keys()]) rest.push(...this.#take(map, key));
-    for (const [id, { inlines }] of this.#texts)
-      if (inlines.length > 0) rest.push(entry('paragraph', inlines, copyId(this.#client, id)));
-    const last = out.at(-1);
-    if (last) last.blocks = pack([...unpack(last.blocks), ...rest]);
-    else if (rest.length > 0) out.push({ id: 'section-1', kind: 'chapter', blocks: pack(rest) });
-    return out;
-  }
-
-  #take<K>(map: Map<K, Insert[]>, key: K): Entry[] {
-    const inserts = map.get(key) ?? [];
-    map.delete(key);
-    return inserts.flatMap(({ id, kind, inlines, checked }) => [
-      ...this.#inside(entry(kind, inlines, id, checked)),
-      ...this.#take(this.#after, id),
-    ]);
-  }
-
-  /** An entry that was just made, with what goes into it. */
-  #inside(made: Entry): Entry[] {
-    const holder = isLoose(made) ? made.item : made.block;
-    if (holder.id && 'blocks' in holder)
-      holder.blocks = pack([...unpack(holder.blocks), ...this.#take(this.#first, holder.id)]);
-    return [made];
-  }
-
-  #entries(blocks: readonly Block[]): Entry[] {
-    return unpack(blocks).flatMap((found): Entry[] => {
-      const id = isLoose(found) ? found.item.id : found.block.id;
-      const changed = this.#changed(found, id);
-      return id === undefined ? changed : [...changed, ...this.#take(this.#after, id)];
-    });
-  }
-
-  #changed(found: Entry, id: string | undefined): Entry[] {
-    const holder = isLoose(found) ? found.item : found.block;
-    const own = 'blocks' in holder ? holder.blocks[0] : holder;
-    const text = id !== undefined && own?.id === id && isText(own) ? own : undefined;
-    let inside: Block[] = [];
-    if ('blocks' in holder)
-      inside = pack([
-        ...(id === undefined ? [] : this.#take(this.#first, id)),
-        ...this.#entries(text ? holder.blocks.slice(1) : holder.blocks),
-      ]);
-
-    const isKnown = (known: readonly Inline[][] | undefined): boolean =>
-      text !== undefined && (known?.some((inlines) => sameWords(inlines, text.inlines)) ?? false);
-    const deleted = id === undefined ? undefined : this.#plan.deletes.get(id);
-    if (inside.length === 0 && (isKnown(deleted) || (deleted && isDivider(holder)))) return [];
-
-    let inlines = text?.inlines;
-    const copy: Entry[] = [];
-    const change = id === undefined ? undefined : this.#texts.get(id);
-    if (change) {
-      this.#texts.delete(id!);
-      if (isKnown(change.known)) ({ inlines } = change);
-      else if (change.inlines.length > 0) {
-        const kind = kindOf(found) ?? 'paragraph';
-        copy.push(entry(kind, change.inlines, copyId(this.#client, id!)));
+  #delete(): void {
+    const left = new Map(this.#plan.deletes);
+    // What is inside others goes before them.
+    for (let before = -1; before !== left.size;) {
+      before = left.size;
+      for (const [id, { known, seen }] of left) {
+        const found = this.#find(id);
+        if (!found || found.node.inside.length > 0) continue;
+        const { node, siblings } = found;
+        if (canDelete(node, known, seen)) siblings.splice(siblings.indexOf(node), 1);
+        left.delete(id);
       }
     }
-    const kind = id === undefined ? undefined : this.#plan.kinds.get(id);
-    const checked = id === undefined ? undefined : this.#plan.ticks.get(id);
-    if (kind && text && inside.length === 0 && kindOf(found))
-      return [entry(kind, inlines!, id!, checked), ...copy];
+  }
 
-    const first = text ? [{ ...text, inlines: inlines! } as Block] : [];
-    if (isLoose(found)) {
-      const item = { ...found.item, blocks: [...first, ...inside] };
-      if (checked !== undefined && found.list.marker === 'todo') item.checked = checked;
-      return [{ ...found, item }, ...copy];
+  #writeCells(id: string, changes: ReadonlyMap<number, { known: Inline[][]; inlines: Inline[] }>) {
+    for (const node of this.#all()) {
+      const table = 'block' in node.entry ? node.entry.block : undefined;
+      const at = table?.type === 'table' ? indexOfRow(table, id) : -1;
+      if (table?.type !== 'table' || at < 0) continue;
+      const row = (table.rows[at] = [...table.rows[at]!]);
+      for (const [column, { known, inlines }] of changes) {
+        if (isKnown(known, row[column] ?? [])) {
+          while (row.length < column) row.push([]);
+          row[column] = inlines;
+        } else this.#copy(node.id!, words('paragraph', inlines), partId(id, column));
+      }
+      return;
     }
-    if ('blocks' in found.block)
-      return [{ block: { ...found.block, blocks: [...first, ...inside] } }, ...copy];
-    return [{ block: first[0] ?? found.block }, ...copy];
+    for (const [column, { inlines }] of changes)
+      this.#copy(id, words('paragraph', inlines), partId(id, column));
+  }
+
+  *#all(nodes?: readonly Node[]): Generator<Node> {
+    for (const node of nodes ?? this.#sections.flatMap(({ nodes }) => nodes)) {
+      yield node;
+      yield* this.#all(node.inside);
+    }
+  }
+
+  #find(id: string): { node: Node; siblings: Node[] } | undefined {
+    const within = (siblings: Node[]): { node: Node; siblings: Node[] } | undefined => {
+      for (const node of siblings) {
+        const found = node.id === id ? { node, siblings } : within(node.inside);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    for (const { nodes } of this.#sections) {
+      const found = within(nodes);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /** The block with this id, if it is of this type. It can be changed. */
+  #block<T extends Block['type']>(id: string, type: T): Extract<Block, { type: T }> | undefined {
+    const entry = this.#find(id)?.node.entry;
+    const isIt = entry && !isLoose(entry) && entry.block.type === type;
+    return isIt ? (entry.block as Extract<Block, { type: T }>) : undefined;
+  }
+
+  #place(node: Node, after: string | null, parent: string | null): void {
+    const previous = after === null ? undefined : this.#find(after);
+    if (previous) {
+      previous.siblings.splice(previous.siblings.indexOf(previous.node) + 1, 0, node);
+      return;
+    }
+    if (after === null) {
+      const holder = parent === null ? this.#sections[0]?.nodes : this.#find(parent)?.node.inside;
+      if (holder) return void holder.unshift(node);
+    }
+    const headed = this.#sections.find(({ section }) => section.headingId === after);
+    if (after !== null && headed) return void headed.nodes.unshift(node);
+    // Whatever has lost its place goes to the end.
+    if (this.#sections.length === 0)
+      this.#sections.push({ section: { id: 'section-1', kind: 'chapter', blocks: [] }, nodes: [] });
+    this.#sections.at(-1)!.nodes.push(node);
+  }
+
+  #move(id: string, after: string | null, parent: string | null): void {
+    const found = this.#find(id);
+    const entry = found?.node.entry;
+    if (!entry || !isLoose(entry) || !entry.item.movable) return;
+    const targets = [after, parent].filter((target) => target !== null);
+    if (targets.some((target) => [...this.#all([found.node])].some(({ id }) => id === target)))
+      return;
+    const { siblings, node } = found;
+    siblings.splice(siblings.indexOf(node), 1);
+    // It goes on from the list that it comes to.
+    node.entry = { item: entry.item, list: { marker: entry.list.marker } };
+    this.#place(node, after, parent);
+  }
+
+  /** Puts the reader's version beside a block. */
+  #copy(id: string, entry: Entry, name = id): void {
+    const node = nodeOf(entry);
+    if (node.text?.inlines.length === 0) return;
+    const copy = copyId(this.#client, name);
+    if (node.text) node.text.id = copy;
+    if (isLoose(entry)) entry.item.id = copy;
+    else entry.block.id = copy;
+    this.#place({ ...node, id: copy }, this.#find(id) ? id : '', null);
   }
 }
 
 type Text = Extract<Block, { type: 'paragraph' | 'heading' }>;
 const isText = (block: Block): block is Text =>
   (block.type === 'paragraph' || block.type === 'heading') && block.editable === true;
-const isDivider = (holder: Block | ListItem): boolean =>
-  'type' in holder && holder.type === 'divider';
 
-function kindOf(found: Entry): TextKind | undefined {
+const isKnown = (known: readonly (readonly Inline[])[], text: readonly Inline[]): boolean =>
+  known.some((inlines) => sameWords(inlines, text));
+
+function canDelete(node: Node, known: readonly Inline[][], seen: string | undefined): boolean {
+  if (node.text) return isKnown(known, node.text.inlines);
+  if (isLoose(node.entry)) return false;
+  const { block } = node.entry;
+  if (block.type === 'code')
+    return block.editable === true && known.some((text) => text[0]?.text === block.text);
+  if (block.type === 'image')
+    return (
+      block.removable !== undefined &&
+      block.removable === seen &&
+      isKnown(known, block.caption ?? [])
+    );
+  return block.type === 'divider';
+}
+
+const indexOfRow = (table: TableBlock, id: string): number =>
+  table.rowSources?.findIndex((row) => row.id === id) ?? -1;
+
+function kindOf(found: Entry): BlockKind | undefined {
   if (isLoose(found)) return found.list.marker;
   const { block } = found;
-  if (block.type === 'paragraph' || block.type === 'quote') return block.type;
+  if (block.type === 'paragraph' || block.type === 'quote' || block.type === 'callout')
+    return block.type;
   return block.type === 'heading' ? `heading${block.level}` : undefined;
 }
 
-function entry(kind: TextKind, inlines: Inline[], id: string, checked = false): Entry {
+function made(insert: Insert): Entry {
+  const { id } = insert;
+  if (hasWords(insert)) return words(insert.kind, insert.inlines, id, insert.checked);
+  if (insert.kind === 'divider') return { block: { type: 'divider', id } };
+  const { text, language } = insert;
+  const about = { id, editable: true, captionEditable: true } as const;
+  return { block: { type: 'code', text, ...(language && { language }), ...about } };
+}
+
+function words(kind: BlockKind, inlines: Inline[], id = '', checked = false): Entry {
   const text: Block = { type: 'paragraph', id, editable: true, inlines };
   switch (kind) {
     case 'paragraph':
@@ -177,14 +291,47 @@ function entry(kind: TextKind, inlines: Inline[], id: string, checked = false): 
       return { block: { type: 'heading', level, id, editable: true, inlines } };
     }
     case 'quote':
-      return { block: { type: 'quote', id, blocks: [text] } };
+    case 'callout':
+      return { block: { type: kind, id, blocks: [text] } };
     default:
       return {
-        item: { id, blocks: [text], ...(kind === 'todo' && { checked }) },
+        item: { id, blocks: [text], movable: true, ...(kind === 'todo' && { checked }) },
         list: { marker: kind },
       };
   }
 }
+
+function nodeOf(entry: Entry): Node {
+  const holder = isLoose(entry) ? entry.item : entry.block;
+  const id = holder.id === undefined ? {} : { id: holder.id };
+  if (!('blocks' in holder)) {
+    const own = { ...holder } as Block;
+    if (own.type === 'table') {
+      own.rows = [...own.rows];
+      if (own.rowSources) own.rowSources = [...own.rowSources];
+    }
+    return { entry: { block: own }, ...id, ...(isText(own) && { text: own }), inside: [] };
+  }
+  const [first] = holder.blocks;
+  const isOwn = first && holder.id !== undefined && first.id === holder.id && isText(first);
+  const inside = open(isOwn ? holder.blocks.slice(1) : holder.blocks);
+  const own = isLoose(entry)
+    ? { item: { ...entry.item }, list: entry.list }
+    : { block: { ...entry.block } };
+  return { entry: own, ...id, ...(isOwn && { text: { ...first } }), inside };
+}
+
+const open = (blocks: readonly Block[]): Node[] => unpack(blocks).map(nodeOf);
+
+const close = (nodes: readonly Node[]): Block[] =>
+  pack(
+    nodes.map(({ entry, text, inside }): Entry => {
+      const blocks = [...(text ? [text] : []), ...close(inside)];
+      if (isLoose(entry)) return { ...entry, item: { ...entry.item, blocks } };
+      if ('blocks' in entry.block) return { block: { ...entry.block, blocks } };
+      return { block: text ?? entry.block };
+    }),
+  );
 
 const unpack = (blocks: readonly Block[]): Entry[] =>
   blocks.flatMap((block): Entry[] =>

@@ -4,38 +4,64 @@ import type { Block, Inline } from './book.ts';
 export type TextKind =
   'paragraph' | 'heading1' | 'heading2' | 'heading3' | 'bullet' | 'number' | 'todo' | 'quote';
 
+/** What can be put in or made of a block of text. */
+export type BlockKind = TextKind | 'callout';
+
+/** Where a block goes. */
+interface Target {
+  /** The block of the same parent that it follows, or `null` for the first place. */
+  after: string | null;
+  /** The list item, quote or callout that it is in, or `null`. */
+  parent: string | null;
+}
+
+/** What a new block is. */
+export type NewBlock =
+  | { kind: BlockKind; inlines: Inline[]; checked?: boolean }
+  | { kind: 'divider'; inlines?: undefined; checked?: undefined }
+  /** `language` is one of `CODE_LANGUAGES`. */
+  | {
+      kind: 'code';
+      text: string;
+      language?: string;
+      inlines?: undefined;
+      checked?: undefined;
+    };
+
 /**
  * One change that a reader made to a book whose blocks have ids. What it changes is named by those ids, and it says what
- * was there before, so that nothing is overwritten that the reader has not seen.
+ * was there before, so that nothing is overwritten that the reader has not seen. `base` is always what this change was
+ * made to: as published, or as it was in the edit before.
  */
 export type BookEdit =
-  | {
-      type: 'text';
-      id: string;
-      /** The text that this change was made to: as published, or as it was in the edit before. */
-      base: Inline[];
-      inlines: Inline[];
-    }
-  | { type: 'kind'; id: string; base: TextKind; kind: TextKind }
+  | { type: 'text'; id: string; base: Inline[]; inlines: Inline[] }
+  | { type: 'kind'; id: string; base: BlockKind; kind: BlockKind }
   | { type: 'tick'; id: string; checked: boolean }
-  | {
-      type: 'insert';
-      /** Made up by the reader's side, beginning with `NEW_ID`. Later edits may use it, also once the source has its own. */
-      id: string;
-      /** The block of the same parent that it follows, or `null` for the first place. */
-      after: string | null;
-      /** The list item, quote or callout that it is in, or `null`. */
-      parent: string | null;
-      kind: TextKind;
-      inlines: Inline[];
-      checked?: boolean;
-    }
+  /** `id` is made up by the reader's side, beginning with `NEW_ID`. Later edits may use it, also once the source has its own. */
+  | ({ type: 'insert'; id: string } & Target & NewBlock)
+  /** Puts a `movable` item elsewhere, with all that is in it. It keeps its id. */
+  | ({ type: 'move'; id: string } & Target)
   | {
       type: 'delete';
       id: string;
-      /** The text that was deleted. A block without text of its own has none. */
+      /** The words that were deleted: those of a text, code as one inline, the caption of a picture, or none. */
       base: Inline[];
-    };
+      /** What `removable` said of a picture. */
+      seen?: string;
+    }
+  /** The title of the whole book, on one line. `base` is what `Book.writing` said. */
+  | { type: 'title'; id: typeof TITLE_ID; base: Inline[]; inlines: Inline[] }
+  /** Only `text`, or `language` as well. */
+  | { type: 'code'; id: string; base: string; text: string; language?: string }
+  /** Of a picture or code. Without inlines it is taken away. */
+  | { type: 'caption'; id: string; base: Inline[]; inlines: Inline[] }
+  /** One cell of a table. `id` is that of the row, from `rowSources`. */
+  | { type: 'cell'; id: string; column: number; base: Inline[]; inlines: Inline[] }
+  /** `id` begins with `NEW_ID`. `after` is a row, or `null` for the first place. */
+  | { type: 'insert-row'; id: string; table: string; after: string | null; cells: Inline[][] }
+  | { type: 'delete-row'; id: string; table: string; base: Inline[][] };
+
+export const TITLE_ID = 'title';
 
 export const NEW_ID = 'new-';
 
@@ -84,6 +110,9 @@ export interface EditLedger {
 /** The ID under which a reader's version of a block is put beside the block, if that was changed in the source meanwhile. */
 export const copyId = (client: string, id: string): string => `${NEW_ID}${client}/${id}`;
 
+/** What stands for part of a block where only blocks have IDs: its `caption`, or the column of a row. */
+export const partId = (id: string, part: 'caption' | number): string => `${id}/${part}`;
+
 /** The block that a client means. */
 export function resolveId(ledger: EditLedger, client: string, id: string): string {
   let found = id;
@@ -118,54 +147,204 @@ export function pendingBatches(batches: readonly EditBatch[], ledger: EditLedger
 }
 
 export type Insert = Extract<BookEdit, { type: 'insert' }>;
+export type Move = Extract<BookEdit, { type: 'move' }>;
+export type RowInsert = Extract<BookEdit, { type: 'insert-row' }>;
+
+/** `known`: every text that the reader has seen or written there. */
+export interface Change<T = Inline[]> {
+  known: T[];
+  inlines: T;
+}
 
 /** What a series of edits by one client comes to. */
 export interface EditPlan {
-  /** `known`: every text that the reader has seen or written in the block. */
-  texts: Map<string, { known: Inline[][]; inlines: Inline[] }>;
-  kinds: Map<string, TextKind>;
+  title?: Change;
+  texts: Map<string, Change>;
+  codes: Map<string, { known: string[]; text: string; language?: string }>;
+  captions: Map<string, Change>;
+  kinds: Map<string, BlockKind>;
   ticks: Map<string, boolean>;
-  inserts: Insert[];
-  deletes: Map<string, Inline[][]>;
+  /** One after another, as each may refer to those before. They come before all else. */
+  steps: (Insert | Move)[];
+  deletes: Map<string, { known: Inline[][]; seen?: string }>;
+  /** By row, then column. */
+  cells: Map<string, Map<number, Change>>;
+  rows: RowInsert[];
+  rowDeletes: Map<string, { table: string; known: Inline[][][] }>;
 }
 
+export const hasWords = <T extends NewBlock>(
+  block: T,
+): block is T & { kind: BlockKind; inlines: Inline[] } => block.inlines !== undefined;
+
+const changed = (before: Change | undefined, base: Inline[], inlines: Inline[]): Change => ({
+  known: [...(before?.known ?? []), base, inlines],
+  inlines,
+});
+
 export function planEdits(edits: readonly BookEdit[], resolve: (id: string) => string): EditPlan {
-  const texts: EditPlan['texts'] = new Map();
-  const kinds: EditPlan['kinds'] = new Map();
-  const ticks: EditPlan['ticks'] = new Map();
-  const deletes: EditPlan['deletes'] = new Map();
-  let inserts: Insert[] = [];
+  const plan: EditPlan = {
+    texts: new Map(),
+    codes: new Map(),
+    captions: new Map(),
+    kinds: new Map(),
+    ticks: new Map(),
+    steps: [],
+    deletes: new Map(),
+    cells: new Map(),
+    rows: [],
+    rowDeletes: new Map(),
+  };
+  const resolved = (id: string | null) => (id === null ? null : resolve(id));
   for (const edit of edits) {
     const id = resolve(edit.id);
-    if (edit.type === 'insert') {
-      // Resolved to another ID, it has been carried out.
-      if (id !== edit.id || inserts.some((insert) => insert.id === id)) continue;
-      const after = edit.after === null ? null : resolve(edit.after);
-      const parent = edit.parent === null ? null : resolve(edit.parent);
-      inserts.push({ ...edit, after, parent });
-      continue;
-    }
-    const added = inserts.find((insert) => insert.id === id);
-    if (added && edit.type === 'text') added.inlines = edit.inlines;
-    else if (added && edit.type === 'kind') added.kind = edit.kind;
-    else if (added && edit.type === 'tick') added.checked = edit.checked;
-    else if (added) {
-      inserts = inserts.filter((insert) => insert !== added);
-      for (const insert of inserts) {
-        if (insert.after === id) insert.after = added.after;
-        if (insert.parent !== id) continue;
-        insert.parent = added.parent;
-        insert.after ??= added.after;
+    switch (edit.type) {
+      case 'title':
+        plan.title = changed(plan.title, edit.base, edit.inlines);
+        break;
+      case 'insert':
+        // Resolved to another ID, it has been carried out.
+        if (id === edit.id && !plan.steps.some((step) => step.id === id))
+          plan.steps.push({ ...edit, after: resolved(edit.after), parent: resolved(edit.parent) });
+        break;
+      case 'insert-row': {
+        if (id !== edit.id || plan.rows.some((row) => row.id === id)) break;
+        const [table, after] = [resolve(edit.table), resolved(edit.after)];
+        plan.rows.push({ ...edit, table, after, cells: [...edit.cells] });
+        break;
       }
-    } else if (edit.type === 'text') {
-      const known = texts.get(id)?.known ?? [];
-      texts.set(id, { known: [...known, edit.base, edit.inlines], inlines: edit.inlines });
-    } else if (edit.type === 'kind') kinds.set(id, edit.kind);
-    else if (edit.type === 'tick') ticks.set(id, edit.checked);
-    else deletes.set(id, [...(texts.get(id)?.known ?? []), edit.base]);
+      case 'cell': {
+        const added = plan.rows.find((row) => row.id === id);
+        if (added) {
+          while (added.cells.length < edit.column) added.cells.push([]);
+          added.cells[edit.column] = edit.inlines;
+          break;
+        }
+        const copy = resolve(partId(id, edit.column));
+        if (copy !== partId(id, edit.column)) {
+          plan.texts.set(copy, changed(plan.texts.get(copy), edit.base, edit.inlines));
+          break;
+        }
+        const row = plan.cells.get(id) ?? new Map<number, Change>();
+        row.set(edit.column, changed(row.get(edit.column), edit.base, edit.inlines));
+        plan.cells.set(id, row);
+        break;
+      }
+      case 'delete-row': {
+        const added = plan.rows.find((row) => row.id === id);
+        if (added) {
+          plan.rows = plan.rows.filter((row) => row !== added);
+          for (const row of plan.rows) if (row.after === id) row.after = added.after;
+          break;
+        }
+        const cells = plan.cells.get(id);
+        const known = edit.base.map((base, i) => [...(cells?.get(i)?.known ?? []), base]);
+        plan.rowDeletes.set(id, { table: resolve(edit.table), known });
+        plan.cells.delete(id);
+        break;
+      }
+      case 'move':
+        planMove(plan, { ...edit, id, after: resolved(edit.after), parent: resolved(edit.parent) });
+        break;
+      default:
+        if (edit.type === 'caption' && resolve(partId(id, 'caption')) !== partId(id, 'caption'))
+          planChange(plan, { ...edit, type: 'text' }, resolve(partId(id, 'caption')));
+        else planChange(plan, edit, id);
+    }
   }
-  for (const id of deletes.keys()) for (const map of [texts, kinds, ticks]) map.delete(id);
-  return { texts, kinds, ticks, inserts, deletes };
+  const { texts, codes, captions, kinds, ticks, deletes } = plan;
+  for (const id of deletes.keys())
+    for (const map of [texts, codes, captions, kinds, ticks]) map.delete(id);
+  return plan;
+}
+
+const isInsert = (step: Insert | Move): step is Insert => step.type === 'insert';
+
+/** Lets what follows a block follow the one before it instead. */
+function closeUp(steps: readonly (Insert | Move)[], { id, after, parent }: Insert | Move): void {
+  for (const step of steps) if (step.after === id) Object.assign(step, { after, parent });
+}
+
+function planMove(plan: EditPlan, move: Move): void {
+  const { steps } = plan;
+  const before = steps.findLast((step) => step.id === move.id);
+  if (before && isInsert(before)) {
+    // It goes there in the first place, and what is in it comes after it.
+    const family = new Set([move.id]);
+    for (const step of steps) if (family.has(step.parent ?? '')) family.add(step.id);
+    const others = steps.filter(({ id }) => !family.has(id));
+    closeUp(others, before);
+    Object.assign(before, { after: move.after, parent: move.parent });
+    plan.steps = [...others, ...steps.filter(({ id }) => family.has(id))];
+    return;
+  }
+  const isPassed = steps.some(({ after }) => after === move.id);
+  if (before && !isPassed) steps.splice(steps.indexOf(before), 1);
+  steps.push(move);
+}
+
+function planChange(
+  plan: EditPlan,
+  edit: Extract<BookEdit, { type: 'text' | 'code' | 'caption' | 'kind' | 'tick' | 'delete' }>,
+  id: string,
+): void {
+  const { texts, codes, captions, kinds, ticks, deletes } = plan;
+  const added = plan.steps.filter(isInsert).find((step) => step.id === id);
+  if (added) {
+    if (edit.type === 'text' && hasWords(added)) added.inlines = edit.inlines;
+    else if (edit.type === 'kind' && hasWords(added)) added.kind = edit.kind;
+    else if (edit.type === 'tick' && hasWords(added)) added.checked = edit.checked;
+    else if (edit.type === 'code' && added.kind === 'code') {
+      added.text = edit.text;
+      if (edit.language !== undefined) added.language = edit.language;
+    } else if (edit.type === 'delete') {
+      plan.steps = plan.steps.filter((step) => step !== added);
+      closeUp(plan.steps, added);
+      for (const step of plan.steps) {
+        if (step.parent !== id) continue;
+        step.parent = added.parent;
+        step.after ??= added.after;
+      }
+    } else if (edit.type === 'caption')
+      captions.set(id, changed(captions.get(id), edit.base, edit.inlines));
+    return;
+  }
+  switch (edit.type) {
+    case 'text':
+      texts.set(id, changed(texts.get(id), edit.base, edit.inlines));
+      break;
+    case 'caption':
+      captions.set(id, changed(captions.get(id), edit.base, edit.inlines));
+      break;
+    case 'code': {
+      const before = codes.get(id);
+      const language = edit.language ?? before?.language;
+      codes.set(id, {
+        known: [...(before?.known ?? []), edit.base, edit.text],
+        text: edit.text,
+        ...(language !== undefined && { language }),
+      });
+      break;
+    }
+    case 'kind':
+      kinds.set(id, edit.kind);
+      break;
+    case 'tick':
+      ticks.set(id, edit.checked);
+      break;
+    case 'delete': {
+      const move = plan.steps.findLast((step) => step.id === id);
+      if (move) closeUp(plan.steps, move);
+      plan.steps = plan.steps.filter((step) => step.id !== id);
+      const known = [
+        ...(texts.get(id)?.known ?? []),
+        ...(captions.get(id)?.known ?? []),
+        ...(codes.get(id)?.known ?? []).map((text) => [{ text }]),
+        edit.base,
+      ];
+      deletes.set(id, { known, ...(edit.seen !== undefined && { seen: edit.seen }) });
+    }
+  }
 }
 
 const FORM = 1;
@@ -203,6 +382,14 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value !== '__proto__' && value.length < 300;
+const isMention = (value: unknown): boolean =>
+  isObject(value) &&
+  (value.type === 'page'
+    ? isId(value.id)
+    : value.type === 'date' &&
+      typeof value.start === 'string' &&
+      (value.end === undefined || typeof value.end === 'string') &&
+      (value.timeZone === undefined || typeof value.timeZone === 'string'));
 const isInlines = (value: unknown): value is Inline[] =>
   Array.isArray(value) &&
   value.every(
@@ -211,8 +398,13 @@ const isInlines = (value: unknown): value is Inline[] =>
       typeof run.text === 'string' &&
       (run.link === undefined || typeof run.link === 'string') &&
       (run.equation === undefined || typeof run.equation === 'string') &&
+      (run.mention === undefined || isMention(run.mention)) &&
       (run.styles === undefined || Array.isArray(run.styles)),
   );
+const isCells = (value: unknown): value is Inline[][] =>
+  Array.isArray(value) && value.length <= 100 && value.every(isInlines);
+const isPlace = (value: unknown): boolean => value === null || isId(value);
+const isLanguage = (value: unknown): boolean => value === undefined || typeof value === 'string';
 const KINDS: readonly unknown[] = [
   'paragraph',
   'heading1',
@@ -222,7 +414,8 @@ const KINDS: readonly unknown[] = [
   'number',
   'todo',
   'quote',
-] satisfies TextKind[];
+  'callout',
+] satisfies BlockKind[];
 
 function isBatch(value: unknown): value is EditBatch {
   if (!isObject(value) || !isId(value.client) || !Number.isSafeInteger(value.seq)) return false;
@@ -234,7 +427,15 @@ function isEdit(value: unknown): value is BookEdit {
   if (!isObject(value) || !isId(value.id)) return false;
   switch (value.type) {
     case 'text':
+    case 'title':
+    case 'caption':
       return isInlines(value.base) && isInlines(value.inlines);
+    case 'code':
+      return (
+        typeof value.base === 'string' &&
+        typeof value.text === 'string' &&
+        isLanguage(value.language)
+      );
     case 'kind':
       return KINDS.includes(value.kind);
     case 'tick':
@@ -242,13 +443,33 @@ function isEdit(value: unknown): value is BookEdit {
     case 'insert':
       return (
         value.id.startsWith(NEW_ID) &&
-        (value.after === null || isId(value.after)) &&
-        (value.parent === null || isId(value.parent)) &&
-        KINDS.includes(value.kind) &&
+        isPlace(value.after) &&
+        isPlace(value.parent) &&
+        (value.kind === 'divider' ||
+          (value.kind === 'code' && typeof value.text === 'string' && isLanguage(value.language)) ||
+          (KINDS.includes(value.kind) && isInlines(value.inlines)))
+      );
+    case 'move':
+      return isPlace(value.after) && isPlace(value.parent);
+    case 'delete':
+      return isInlines(value.base) && (value.seen === undefined || typeof value.seen === 'string');
+    case 'cell':
+      return (
+        Number.isSafeInteger(value.column) &&
+        (value.column as number) >= 0 &&
+        (value.column as number) < 100 &&
+        isInlines(value.base) &&
         isInlines(value.inlines)
       );
-    case 'delete':
-      return isInlines(value.base);
+    case 'insert-row':
+      return (
+        value.id.startsWith(NEW_ID) &&
+        isId(value.table) &&
+        isPlace(value.after) &&
+        isCells(value.cells)
+      );
+    case 'delete-row':
+      return isId(value.table) && isCells(value.base);
     default:
       return false;
   }

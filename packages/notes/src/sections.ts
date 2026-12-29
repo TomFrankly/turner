@@ -72,6 +72,8 @@ function deserveChapters(groups: { heading?: Heading; items: FlowItem[] }[]): bo
 export function makeSections(
   items: readonly FlowItem[],
   chapters: 'auto' | 'always' | 'never',
+  /** Keeps rules that divide nothing, as readers may have put them there and go on writing after them. */
+  withRules = false,
 ): Section[] {
   const levels = new Set(items.filter(isMain).map((h) => h.level));
   const top = levels.has(1) || !levels.has(2) ? 1 : 2;
@@ -90,17 +92,20 @@ export function makeSections(
     if (titled > 0 && areParts && levels.has(1) && levels.has(2)) {
       const either = divide(items, (h) => startsAt(1)(h) || startsAt(2)(h));
       const inner = either.filter((g) => g.heading?.level === 2);
-      if (inner.length > 1 && (always || deserveChapters(inner))) return build(either, 2, true);
+      if (inner.length > 1 && (always || deserveChapters(inner)))
+        return build(either, 2, true, withRules);
     }
-    if (titled > 0 && (always || deserveChapters(groups))) return build(groups, top, false);
+    if (titled > 0 && (always || deserveChapters(groups)))
+      return build(groups, top, false, withRules);
   }
-  return build([{ items: [...items] }], 0, false);
+  return build([{ items: [...items] }], 0, false, withRules);
 }
 
 function build(
   groups: { heading?: Heading; items: FlowItem[] }[],
   top: number,
   hasParts: boolean,
+  withRules: boolean,
 ): Section[] {
   const base = Math.max(1, top);
   const isOwn = (h: Heading): boolean =>
@@ -146,7 +151,7 @@ function build(
       kind,
       ...(heading && readHeading(plainText(heading.inlines))),
       ...(heading?.id && { headingId: heading.id }),
-      blocks: trimRules(blocks),
+      blocks: withRules ? blocks : trimRules(blocks),
     };
   });
   return nameKinds(sections, isBook);

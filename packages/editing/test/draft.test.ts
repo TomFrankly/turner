@@ -337,7 +337,8 @@ class Source {
       block.kind = edit.kind;
       if (edit.kind === 'todo') block.checked = false;
       else delete block.checked;
-    } else block.checked = edit.checked;
+    } else if (edit.type === 'tick') block.checked = edit.checked;
+    else throw new Error(`Not expected: ${edit.type}`);
   }
 
   #index(id: string): number {

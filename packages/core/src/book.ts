@@ -26,6 +26,14 @@ export interface Book {
   sections: Section[];
   /** Which of its readers' edits are in it. */
   edits?: EditLedger;
+  /**
+   * Given if the source takes everything that `BookEdit` can say. Without it, only blocks marked `editable` can be changed, and
+   * only texts put in, as in books made before.
+   */
+  writing?: {
+    /** The title, if readers can change it. */
+    title?: Inline[];
+  };
 }
 
 export type SectionKind = 'dedication' | 'epigraph' | 'preface' | 'part' | 'chapter' | 'appendix';
@@ -50,6 +58,13 @@ export interface SourceBlock {
    * that its words may be changed; other blocks are to be left as they are.
    */
   id?: string;
+}
+
+/** What `editable` and the like say of blocks that are more than text. All of it is missing where readers cannot write. */
+interface Captioned {
+  caption?: Inline[];
+  /** Whether readers can write the caption, also where there is none yet. */
+  captionEditable?: true;
 }
 
 export type Block = SourceBlock & BlockContent;
@@ -90,17 +105,19 @@ export interface ListItem extends SourceBlock {
   blocks: Block[];
   /** For `todo` lists. */
   checked?: boolean;
+  /** Whether readers can put it, with all that is in it, somewhere else. */
+  movable?: true;
 }
 
-export interface CodeBlock {
+export interface CodeBlock extends Captioned {
   type: 'code';
   /** Source text, with its own line breaks and indentation. */
   text: string;
   language?: string;
-  caption?: Inline[];
+  editable?: true;
 }
 
-export interface ImageBlock {
+export interface ImageBlock extends Captioned {
   type: 'image';
   /** What the typesetter hands to its image loader: a URL, or any key the loader understands. */
   src: string;
@@ -108,7 +125,8 @@ export interface ImageBlock {
   width?: number;
   height?: number;
   alt?: string;
-  caption?: Inline[];
+  /** Says that readers can delete it, and which picture they are deleting: another in its place has another. */
+  removable?: string;
 }
 
 export interface TableBlock {
@@ -118,6 +136,8 @@ export interface TableBlock {
   headerRow?: boolean;
   headerColumn?: boolean;
   caption?: Inline[];
+  /** What each of the rows is from. Readers can add rows wherever this is given, and change and delete the editable. */
+  rowSources?: { id: string; editable?: true }[];
 }
 
 export interface EquationBlock {
@@ -157,4 +177,15 @@ export interface Inline {
    * `equation`.
    */
   atom?: true;
+  /** What an atom mentions, where that is known. Its `text` is only what a reader sees until the source has its own words. */
+  mention?: Mention;
 }
+
+export type Mention =
+  /**
+   * `2026-02-24`, or `2026-02-24T16:30` with a time, after which may be seconds and an offset. Otherwise it is that of the
+   * clocks in `timeZone`, an IANA name. `end` is of the same form.
+   */
+  | { type: 'date'; start: string; end?: string; timeZone?: string }
+  /** Another page of the source, by its ID. The title is missing from `text` where not every reader may know it. */
+  | { type: 'page'; id: string };

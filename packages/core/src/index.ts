@@ -1,4 +1,5 @@
 export * from './book.ts';
+export * from './code.ts';
 export * from './edit.ts';
 export * from './fold.ts';
 export * from './layout.ts';

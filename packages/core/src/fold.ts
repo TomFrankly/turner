@@ -74,10 +74,22 @@ export function fold(source: string): Folded {
 const wordsOfAtom = (run: Inline): string =>
   run.equation !== undefined ? `=${run.equation}` : run.text.replace(/\s+/g, ' ').trim();
 
+/** What a mention is of. Sources give the same time in several forms, all of which begin alike. */
+export function mentionKey({ mention }: Inline): string | undefined {
+  if (mention?.type === 'page') return `page ${mention.id.replaceAll('-', '').toLowerCase()}`;
+  const time = (text = '') => text.slice(0, 16);
+  return mention && `date ${time(mention.start)} ${time(mention.end)}`;
+}
+
+export function isSameAtom(a: Inline, b: Inline): boolean {
+  const [x, y] = [mentionKey(a), mentionKey(b)];
+  // Books made before mentions said what they are of have only the words.
+  return x !== undefined && y !== undefined ? x === y : wordsOfAtom(a) === wordsOfAtom(b);
+}
+
 /** Whether two texts say the same, whatever their styles, links and typography. */
 export function sameWords(a: readonly Inline[], b: readonly Inline[]): boolean {
   if (fold(flatText(a)).text !== fold(flatText(b)).text) return false;
-  const x = a.filter(isAtom).map(wordsOfAtom);
-  const y = b.filter(isAtom).map(wordsOfAtom);
-  return x.length === y.length && x.every((words, i) => words === y[i]);
+  const [x, y] = [a.filter(isAtom), b.filter(isAtom)];
+  return x.length === y.length && x.every((run, i) => isSameAtom(run, y[i]!));
 }

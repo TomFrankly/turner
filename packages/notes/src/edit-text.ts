@@ -3,6 +3,8 @@ import {
   flatText,
   fold,
   isAtom,
+  isSameAtom,
+  mentionKey,
   sameWords,
   type Folded,
   type Inline,
@@ -45,7 +47,7 @@ const isSolid = (item: NotionRichText): boolean =>
   isMention(item) || item.type === 'equation' || Boolean(item.equation);
 
 /** Whether the text of a block can be written again without losing any of it. */
-function canRewrite(items: readonly NotionRichText[]): boolean {
+export function canRewrite(items: readonly NotionRichText[]): boolean {
   if (items.length > MOST_ITEMS || items.filter(isMention).length > MOST_MENTIONS) return false;
   return items.every((item) => {
     if (isMention(item)) return MENTIONS.has(item.mention?.type ?? '');
@@ -70,6 +72,51 @@ export function canEdit(block: NotionBlock, inlines: readonly Inline[], reading:
     sameWords(inlines, wordsIn(items, reading))
   );
 }
+
+/** Some rich text of a block that is not its own text, such as a caption or a cell, as if it were a block. */
+export const asBlock = (items: unknown, id?: string): NotionBlock =>
+  ({
+    ...(id && { id }),
+    type: 'paragraph',
+    paragraph: { rich_text: richText(items) },
+  }) as NotionBlock;
+
+/** Whether readers can change code. It has no typography, and nothing in it but characters. */
+export function canEditCode(items: readonly NotionRichText[]): boolean {
+  const length = items.reduce((sum, { text }) => sum + (text?.content?.length ?? 0), 0);
+  return length <= LONGEST && canRewrite(items) && !items.some(isSolid);
+}
+
+export const codeOf = (items: unknown): string =>
+  richText(items)
+    .map((item) => item.text?.content ?? '')
+    .join('')
+    .replace(/\r\n?/g, '\n');
+
+/** Rich text for code that has been changed. What it looks like stays where it is the same. */
+export function writeCode(
+  items: readonly NotionRichText[],
+  text: string,
+): Record<string, unknown>[] {
+  const before = items.flatMap(piecesOf);
+  const isSame = (at: number, i: number) => before.at(at)?.text === text.at(i);
+  const most = Math.min(before.length, text.length);
+  let head = 0;
+  while (head < most && isSame(head, head)) head++;
+  let tail = 0;
+  while (tail < most - head && isSame(-1 - tail, -1 - tail)) tail++;
+  const { annotations = {} } = before[head - 1] ?? before[head] ?? {};
+  const added = text.slice(head, text.length - tail).split('');
+  return joined([
+    ...before.slice(0, head),
+    ...added.map((text) => ({ text, annotations })),
+    ...before.slice(before.length - tail),
+  ]);
+}
+
+/** Rich text that the API returned as it takes it. */
+export const asRequest = (items: readonly NotionRichText[]): Record<string, unknown>[] =>
+  joined(items.flatMap(piecesOf));
 
 const wordsIn = (items: readonly NotionRichText[], reading: Reading): Inline[] =>
   rawInlines(items, { ...reading, atoms: true });
@@ -174,7 +221,7 @@ function tokensOf(text: string, folded: Folded, looks: readonly Look[]): Token[]
     const run = looks[start]!.run;
     const key =
       text[start] === ATOM && isAtom(run)
-        ? `${ATOM}${run.equation ?? ''} ${run.text}`
+        ? `${ATOM}${run.equation ?? ''} ${mentionKey(run) ?? run.text}`
         : text.slice(start, folded.at[to] ?? text.length).trimEnd() || text[start]!;
     tokens.push({ from, to, key });
     from = to;
@@ -275,6 +322,8 @@ export function writeText(
   inlines: readonly Inline[],
   from?: Original,
   taken: readonly Taken[] = [],
+  /** Whether mentions that a reader put in become mentions, and not only words. */
+  withMentions = true,
 ): Record<string, unknown>[] {
   const text = flatText(inlines);
   const target = looks(inlines);
@@ -344,7 +393,7 @@ export function writeText(
       const { run } = target[i]!;
       const mention = isAtom(run) && text[i] === ATOM ? mentionFor(run) : undefined;
       if (mention) out.push(restyled(mention.piece, mention.run, run));
-      else out.push(...written(run, text[i]!, like ?? out.at(-1)));
+      else out.push(...written(run, text[i]!, like ?? out.at(-1), withMentions));
     }
   };
 
@@ -353,7 +402,7 @@ export function writeText(
       if (old.baseFold.text[i] !== ATOM) continue;
       const was = old.base[old.baseFold.at[i]!]!.run;
       const is = target[folded.at[at + i - start]!]!.run;
-      if (was.text !== is.text || was.equation !== is.equation) return false;
+      if (!isSameAtom(was, is)) return false;
     }
     return true;
   };
@@ -362,7 +411,7 @@ export function writeText(
     for (const { from: old, start, end } of taken)
       for (let i = start; i < end; i++) {
         const was = old.base[old.baseFold.at[i]!]!.run;
-        if (old.baseFold.text[i] === ATOM && was.text === run.text && was.equation === run.equation)
+        if (old.baseFold.text[i] === ATOM && isSameAtom(was, run))
           return { piece: old.source[old.sourceFold.at[i]!]!, run: was };
       }
     return undefined;
@@ -392,7 +441,12 @@ export function writeText(
 }
 
 /** What a reader wrote that is not from the source. It goes on in the colour of what is before it. */
-function written(run: Inline, unit: string, before: Piece | undefined): Piece[] {
+function written(
+  run: Inline,
+  unit: string,
+  before: Piece | undefined,
+  withMentions = true,
+): Piece[] {
   if (run.equation !== undefined) {
     if (unit === '\n') return [{ text: unit, annotations: {} }];
     const solid = { type: 'equation', equation: { expression: run.equation } };
@@ -402,12 +456,37 @@ function written(run: Inline, unit: string, before: Piece | undefined): Piece[] 
   const { color = 'default' } = before?.annotations ?? {};
   if (before && !before.solid && isGround(color) === Boolean(run.styles?.includes('highlight')))
     annotations.color = color;
+  const mention = withMentions && unit === ATOM ? mentionOf(run) : undefined;
+  if (mention) return [{ text: ATOM, annotations, solid: { type: 'mention', mention } }];
   // A mention that is not known here is only its words.
   const text = unit === ATOM && isAtom(run) ? run.text : unit;
   const link = safeLink(run.link);
   return text
     .split('')
     .map((unit) => ({ text: unit, annotations, ...(link && isWritable(link) && { link }) }));
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+/** A mention as the API takes it, if it makes sense. */
+function mentionOf({ mention }: Inline): Record<string, unknown> | undefined {
+  if (mention?.type === 'page')
+    return /^[\w-]+$/.test(mention.id) ? { type: 'page', page: { id: mention.id } } : undefined;
+  if (!mention) return undefined;
+  const { start, end, timeZone } = mention;
+  const isDate = (text: string) =>
+    (DAY.test(text) || TIME.test(text)) &&
+    new Date(`${text.slice(0, 10)}T00:00Z`).toJSON()?.startsWith(text.slice(0, 10));
+  if (!isDate(start)) return undefined;
+  const isTimed = TIME.test(start);
+  // Both have a time or neither has, and a time zone says nothing of a day, nor of a time with an offset.
+  const isRange = end !== undefined && isDate(end) && TIME.test(end) === isTimed && end >= start;
+  const isLocal = isTimed && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(start);
+  return {
+    type: 'date',
+    date: { start, ...(isRange && { end }), ...(isLocal && timeZone && { time_zone: timeZone }) },
+  };
 }
 
 const isGround = (color: string): boolean => /_(?:background|bg)$/.test(color);

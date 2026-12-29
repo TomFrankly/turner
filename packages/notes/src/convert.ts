@@ -1,6 +1,6 @@
-import type { Block, Inline, ListBlock, ListItem } from '@turner/core';
+import type { Block, Inline, ListBlock, ListItem, TableBlock } from '@turner/core';
 import { dateInWords } from './date.ts';
-import { canEdit } from './edit-text.ts';
+import { asBlock, canEdit, canEditCode } from './edit-text.ts';
 import {
   inlinesOf,
   isTemporary,
@@ -23,6 +23,7 @@ import {
   type NotionRichText,
 } from './notion.ts';
 import type { DropReason, Labels, NoteOptions } from './options.ts';
+import { canRebuild } from './rebuild.ts';
 import { texToText } from './tex.ts';
 
 /** The top level of a page: what may start a chapter, and what stands between. */
@@ -128,6 +129,25 @@ export class Converter {
 
   #idOf(block: NotionBlock, place: Place): { id?: string } {
     return this.#options.editable && block.id && !place.foreign ? { id: block.id } : {};
+  }
+
+  #isCommented = (id: string): boolean => this.#options.isCommented?.(id) ?? false;
+
+  /** Whether readers can change something that is written with all the rest of the block. */
+  #canWrite(block: NotionBlock, place: Place): boolean {
+    const { id } = this.#idOf(block, place);
+    return id !== undefined && !this.#isCommented(id);
+  }
+
+  #captionOf(block: NotionBlock, place: Place): { caption?: Inline[]; captionEditable?: true } {
+    const { caption: items } = bodyOf(block);
+    const caption = this.#text(items);
+    const isEditable =
+      this.#canWrite(block, place) && canEdit(asBlock(items), caption, this.#reading);
+    return {
+      ...(caption.length > 0 && { caption }),
+      ...(isEditable && { captionEditable: true }),
+    };
   }
 
   /** Names the block that its own text is from, and says whether that can be changed. */
@@ -240,6 +260,8 @@ export class Converter {
           ...this.#idOf(block, place),
           blocks: contents,
           ...(marker === 'todo' && { checked: body.checked === true }),
+          ...(this.#idOf(block, place).id &&
+            canRebuild(block, this.#isCommented) && { movable: true as const }),
         },
       ];
     });
@@ -379,11 +401,13 @@ export class Converter {
         const caption = this.#text(body.caption);
         if (text.trim() === '') return line(caption);
         const language = body.language;
+        const isEditable = this.#canWrite(block, place) && canEditCode(richText(body.rich_text));
         return single({
           type: 'code',
           text,
           ...(language && !/^(plain ?text|txt|text)$/i.test(language) && { language }),
-          ...(caption.length > 0 && { caption }),
+          ...(isEditable && { editable: true }),
+          ...this.#captionOf(block, place),
         });
       }
 
@@ -393,13 +417,13 @@ export class Converter {
       }
 
       case 'table':
-        return this.#table(block, body);
+        return this.#table(block, body, place);
 
       case 'divider':
         return single({ type: 'divider' });
 
       case 'image':
-        return this.#image(block, body);
+        return this.#image(block, body, place);
 
       case 'video':
       case 'audio':
@@ -481,13 +505,21 @@ export class Converter {
     return this.#flow(childrenOf(original), { ...place, copying, foreign: true });
   }
 
-  #table(block: NotionBlock, body: BlockBody): FlowItem[] {
+  #table(block: NotionBlock, body: BlockBody, place: Place): FlowItem[] {
     const rows: Inline[][][] = [];
+    const rowSources: NonNullable<TableBlock['rowSources']> = [];
+    // Cells that others cover are given as empty.
+    const isWritable = this.#canWrite(block, place) && !body.merged_cells?.length;
     for (const row of this.#children(block)) {
       if (isTrashed(row)) this.#drop('trashed', this.#words(row), row);
       else if (row.type === 'table_row') {
         const cells = bodyOf(row).cells;
-        rows.push(Array.isArray(cells) ? cells.map((cell) => this.#text(cell)) : []);
+        const words = Array.isArray(cells) ? cells.map((cell) => this.#text(cell)) : [];
+        rows.push(words);
+        const isEditable =
+          this.#canWrite(row, place) &&
+          words.every((cell, i) => canEdit(asBlock(cells![i]), cell, this.#reading));
+        rowSources.push({ id: row.id ?? '', ...(isEditable && { editable: true }) });
       } else this.#drop('malformed', this.#words(row), row);
     }
     if (rows.every((row) => row.every((cell) => cell.length === 0))) return [];
@@ -500,13 +532,14 @@ export class Converter {
           rows,
           ...(body.has_column_header && { headerRow: true }),
           ...(body.has_row_header && { headerColumn: true }),
+          ...(isWritable && rowSources.every(({ id }) => id) && { rowSources }),
           ...(caption.length > 0 && { caption }),
         },
       },
     ];
   }
 
-  #image(block: NotionBlock, body: BlockBody): FlowItem[] {
+  #image(block: NotionBlock, body: BlockBody, place: Place): FlowItem[] {
     const url = urlOf(body as NotionFile);
     const caption = this.#text(body.caption);
     const alt = body.alt ?? '';
@@ -528,7 +561,8 @@ export class Converter {
           type: 'image',
           ...(typeof source === 'string' ? { src: source } : source),
           ...(alt && { alt }),
-          ...(caption.length > 0 && { caption }),
+          ...this.#captionOf(block, place),
+          ...(this.#idOf(block, place).id && { removable: pictureKey(body as NotionFile) }),
         },
       },
     ];
@@ -710,7 +744,19 @@ const isTrashed = (block: NotionBlock): boolean =>
 
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-function urlOf(file: NotionFile): string | undefined {
+/** Tells one picture from another. An address that Notion signs is another each time, but for the path. */
+export function pictureKey(picture: NotionFile): string {
+  const url = urlOf(picture) ?? '';
+  const text = picture.file ? url.replace(/[?#].*$/s, '') : url;
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 2654435761);
+    b = Math.imul(b ^ text.charCodeAt(i), 1597334677);
+  }
+  return [a, b].map((part) => (part >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+export function urlOf(file: NotionFile): string | undefined {
   return file.external?.url ?? file.file?.url;
 }
 
