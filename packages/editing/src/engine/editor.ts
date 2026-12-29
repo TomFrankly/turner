@@ -21,7 +21,7 @@ import {
   toggle,
   undo,
 } from '@parasolui/editor';
-import type { InlineStyle } from '@turner/core';
+import type { Inline, InlineStyle } from '@turner/core';
 import type { TextPosition } from '@turner/typeset/carets';
 import { isListKind, takesAll, temporaryId } from '../document.ts';
 import { type Draft, insertPieces, insertText, removeSelected } from '../draft.ts';
@@ -29,6 +29,7 @@ import { RichText } from '../rich-text.ts';
 import { Bridge, styleOf } from './bridge.ts';
 import { become, settling } from './changes.ts';
 import { KINDS, offered } from './kinds.ts';
+import type { Mentioning } from './mention.ts';
 import { readPaste } from './paste.ts';
 
 /** What the editor asks of the page it is written on. */
@@ -197,6 +198,28 @@ export class Editor {
 
   setLink(address: string): void {
     setLink(this.view, address);
+  }
+
+  /** The language of the book. */
+  get language(): string {
+    return this.#frame.lang;
+  }
+
+  get takesMentions(): boolean {
+    const { schema, selection } = this.view.state;
+    return Boolean(schema.cached.takesAll) && selection.$from.parent.type.name !== 'title';
+  }
+
+  /** Puts a mention where the words are that asked for it, and a space behind it unless there is one. */
+  mention({ from, to }: { from: number; to: number }, { text, mention }: Mentioning): void {
+    const { state } = this.view;
+    const run: Inline = { text, atom: true, mention };
+    const next = state.doc.textBetween(to, state.doc.resolve(to).end(), undefined, ' ');
+    const made = [state.schema.nodes.sealed!.create({ run })];
+    if (!/^\s/.test(next)) made.push(state.schema.text(' '));
+    const transaction = state.tr.replaceWith(from, to, made);
+    transaction.setSelection(TextSelection.create(transaction.doc, from + 2));
+    this.view.dispatch(atomic(transaction, 'Mention'));
   }
 
   undo(): void {

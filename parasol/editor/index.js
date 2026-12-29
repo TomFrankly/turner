@@ -18,6 +18,7 @@ export { link, linkAround, safeHref, setLink } from './src/extensions/link/index
 export { list } from './src/extensions/list/index.ts';
 export { marks, toggle } from './src/extensions/marks/index.ts';
 export { markActive, menus, runSlash, slashMatches } from './src/extensions/menus/index.ts';
+export { dateHits, loadNaturalDates } from './src/extensions/mention/core.ts';
 export { paragraph } from './src/extensions/paragraph/index.ts';
 export { looksLikeMarkdown } from './src/extensions/paste/detect.ts';
 export { externalHtml } from './src/extensions/paste/external-html.ts';

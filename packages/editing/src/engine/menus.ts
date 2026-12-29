@@ -2,13 +2,13 @@ import {
   type MenuState,
   runSlash,
   safeHref,
-  type SlashItem,
   slashMatches,
   type SlashState,
 } from '@parasolui/editor';
-import type { InlineStyle } from '@turner/core';
+import type { BookIcon, InlineStyle } from '@turner/core';
 import type { Editor } from './editor.ts';
 import { dress } from './look.ts';
+import { dateMention, dateRows, type Known, loadNaturalDates, noteRows } from './mention.ts';
 
 /** Where something is in the window, px. */
 export interface Anchor {
@@ -20,6 +20,18 @@ export interface Anchor {
 export interface MenuHost {
   /** Where a position of the editor's document is seen, or null while its page is not. */
   anchorOf(position: number): Anchor | null;
+  /** The notes that can be mentioned. */
+  notes(): readonly Known[];
+}
+
+interface Row {
+  id: string;
+  label: string;
+  hint?: string;
+  icon?: Known['icon'];
+  /** The first of another sort. */
+  apart?: boolean;
+  pick(slash: SlashState): void;
 }
 
 const STYLES: [InlineStyle, string, string][] = [
@@ -45,12 +57,15 @@ export class Menus {
   readonly #element = element('div', 'turner-writing-menu');
   readonly #id = `turner-writing-menu-${++menus}`;
   #state: MenuState = { bar: null, slash: null };
-  #items: SlashItem[] = [];
+  #rows: Row[] = [];
   #chosen = 0;
   #query: string | undefined;
   /** What is in the element now. */
-  #shown: 'slash' | 'bar' | 'link' | null = null;
-  #asking = false;
+  #shown: 'slash' | 'bar' | 'link' | 'date' | null = null;
+  #learned = false;
+  #asking: 'link' | 'date' | null = null;
+  /** What the date that is asked for replaces. */
+  #dated: { from: number; to: number } | null = null;
   /** What the element was last made of: made again under a finger, a button would not be pressed. */
   #content = '';
 
@@ -81,19 +96,64 @@ export class Menus {
   update(state: MenuState): void {
     this.#state = state;
     const { slash } = state;
-    const query = slash?.kind === 'block' ? slash.query : undefined;
+    const query = slash ? slash.kind + slash.query : undefined;
     if (query !== this.#query) this.#chosen = 0;
     this.#query = query;
-    this.#items =
-      slash?.kind === 'block' ? slashMatches(this.#editor.view.state, slash.query, slash) : [];
+    this.#rows = !slash ? [] : slash.kind === 'block' ? this.#kinds(slash) : this.#mentions(slash);
     this.show();
+  }
+
+  #kinds({ query, from, to }: SlashState): Row[] {
+    const { view } = this.#editor;
+    return slashMatches(view.state, query, { from, to }).map((item) => ({
+      id: item.id,
+      label: item.label,
+      hint: item.hint,
+      pick: (slash) => void runSlash(view, slash, item),
+    }));
+  }
+
+  #mentions({ query, trigger }: SlashState): Row[] {
+    const editor = this.#editor;
+    if (!editor.takesMentions) return [];
+    const rows: Row[] = [];
+    if (trigger === '@') {
+      this.#learnDates();
+      for (const { start, ...row } of dateRows(query))
+        rows.push({
+          ...row,
+          pick: (at) => editor.mention(at, dateMention(start, editor.language)),
+        });
+      if (/^(pick|date|calendar|$)/.test(query))
+        rows.push({ id: 'pick', label: 'Pick a date', pick: (at) => this.#askForDate(at) });
+    }
+    const dates = rows.length;
+    for (const { id, title, icon } of noteRows(this.#host.notes(), query))
+      rows.push({
+        id: `note:${id}`,
+        label: title.trim(),
+        icon,
+        apart: dates > 0 && rows.length === dates,
+        pick: (at) => editor.mention(at, { text: title.trim(), mention: { type: 'page', id } }),
+      });
+    return rows;
+  }
+
+  /** Fetches what reads phrases, and looks again at the one there is. Without it, plain dates still do. */
+  #learnDates(): void {
+    if (this.#learned) return;
+    this.#learned = true;
+    loadNaturalDates().then(
+      () => this.#element.isConnected && !this.#asking && this.update(this.#state),
+      () => (this.#learned = false),
+    );
   }
 
   /** While the list is open, it has the keys that choose from it, also when these are quicker than the page. */
   key(event: KeyboardEvent): boolean {
     const { slash } = this.#state;
     if (!this.open || !slash || event.ctrlKey || event.metaKey || event.altKey) return false;
-    const count = this.#items.length;
+    const count = this.#rows.length;
     switch (event.key) {
       case 'ArrowDown':
       case 'ArrowUp':
@@ -102,7 +162,7 @@ export class Menus {
         return true;
       case 'Enter':
       case 'Tab':
-        this.#pick(this.#items[this.#chosen]!, slash);
+        this.#rows[this.#chosen]!.pick(slash);
         return true;
     }
     return false;
@@ -110,11 +170,25 @@ export class Menus {
 
   /** Whether Escape is to close the list rather than the writing. */
   get open(): boolean {
-    return this.#items.length > 0 && !this.#asking;
+    return this.#rows.length > 0 && !this.#asking;
   }
 
   askForLink(): void {
-    this.#asking = true;
+    this.#ask('link');
+  }
+
+  #askForDate({ from, to }: SlashState): void {
+    this.#dated = { from, to };
+    this.#ask('date');
+    try {
+      this.#element.querySelector('input')?.showPicker();
+    } catch {
+      // The browser wants another press for it. The field can be typed in meanwhile.
+    }
+  }
+
+  #ask(what: 'link' | 'date'): void {
+    this.#asking = what;
     this.#content = '';
     this.show();
     const field = this.#element.querySelector('input');
@@ -126,8 +200,9 @@ export class Menus {
   show(): void {
     const { slash, bar } = this.#state;
     const { from, to, empty } = this.#editor.view.state.selection;
-    const wanted = this.#asking ? 'link' : this.#items.length > 0 ? 'slash' : bar ? 'bar' : null;
-    const [begin, end] = wanted === 'slash' ? [slash!.from, slash!.to] : [from, to];
+    const wanted = this.#asking ?? (this.#rows.length > 0 ? 'slash' : bar ? 'bar' : null);
+    const words = wanted === 'slash' ? slash! : wanted === 'date' ? this.#dated! : { from, to };
+    const [begin, end] = [words.from, words.to];
     const start = wanted && this.#host.anchorOf(begin);
     const finish = wanted && this.#host.anchorOf(end);
     const at = start ?? finish;
@@ -140,6 +215,7 @@ export class Menus {
     }
     if (wanted === 'slash') this.#drawList(slash!);
     else if (wanted === 'link') this.#drawLink();
+    else if (wanted === 'date') this.#drawDate();
     else this.#drawBar(empty);
     this.#shown = wanted;
     menu.hidden = false;
@@ -174,15 +250,21 @@ export class Menus {
   }
 
   #drawList(slash: SlashState): void {
-    if (!this.#isNew(`list ${this.#items.map(({ id }) => id)}`)) return this.#mark();
-    const rows = this.#items.map((item, i) => {
-      const row = element('div', 'row');
+    if (!this.#isNew(`list ${this.#rows.map(({ id, label }) => id + label)}`)) return this.#mark();
+    const rows = this.#rows.map(({ label, hint, icon, apart, pick }, i) => {
+      const row = element('div', apart ? 'row apart' : 'row');
       row.id = `${this.#id}-${i}`;
       row.setAttribute('role', 'option');
-      const hint = element('kbd', '');
-      hint.textContent = item.hint;
-      row.append(item.label, hint);
-      row.addEventListener('click', () => this.#pick(item, this.#state.slash ?? slash));
+      const name = element('span', 'name');
+      if (icon) name.append(iconOf(icon), ' ');
+      name.append(label);
+      row.append(name);
+      if (hint) {
+        const aside = element('kbd', '');
+        aside.textContent = hint;
+        row.append(aside);
+      }
+      row.addEventListener('click', () => pick(this.#state.slash ?? slash));
       row.addEventListener('pointermove', () => {
         if (this.#chosen === i) return;
         this.#chosen = i;
@@ -192,7 +274,7 @@ export class Menus {
     });
     this.#element.className = 'turner-writing-menu list';
     this.#element.setAttribute('role', 'listbox');
-    this.#element.setAttribute('aria-label', 'Turn into');
+    this.#element.setAttribute('aria-label', slash.kind === 'mention' ? 'Mention' : 'Turn into');
     this.#element.replaceChildren(...rows);
     this.#mark();
   }
@@ -215,10 +297,6 @@ export class Menus {
       field.removeAttribute('aria-controls');
       field.removeAttribute('aria-activedescendant');
     }
-  }
-
-  #pick(item: SlashItem, slash: SlashState): void {
-    runSlash(this.#editor.view, slash, item);
   }
 
   #drawBar(onlyLink: boolean): void {
@@ -269,11 +347,6 @@ export class Menus {
     field.placeholder = 'Paste or type an address';
     field.setAttribute('aria-label', 'Address of the link');
     field.value = this.#editor.link ?? '';
-    const finish = () => {
-      this.#asking = false;
-      this.#editor.focus();
-      this.show();
-    };
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const typed = field.value.trim();
@@ -282,28 +355,70 @@ export class Menus {
         field.setAttribute('aria-invalid', 'true');
         return;
       }
-      this.#asking = false;
       this.#editor.setLink(address);
-      finish();
+      this.#answered();
     });
-    field.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      finish();
-    });
-    field.addEventListener('blur', () => {
-      if (!this.#asking) return;
-      this.#asking = false;
-      this.show();
-    });
-    form.append(field);
     const set = button('Set', 'Set the link', () => form.requestSubmit());
-    form.append(set);
+    this.#listenTo(field);
+    form.append(field, set);
     this.#element.className = 'turner-writing-menu bar';
     this.#element.setAttribute('role', 'dialog');
     this.#element.setAttribute('aria-label', 'Link');
     this.#element.replaceChildren(form);
   }
+
+  #drawDate(): void {
+    if (!this.#isNew('date')) return;
+    const form = element('form', 'date');
+    const field = element('input', '');
+    field.type = 'date';
+    field.required = true;
+    field.value = dateRows('today')[0]!.start;
+    field.setAttribute('aria-label', 'Date to mention');
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(field.value)) return;
+      const place = this.#dated!;
+      this.#answered();
+      this.#editor.mention(place, dateMention(field.value, this.#editor.language));
+    });
+    this.#listenTo(field);
+    form.append(
+      field,
+      button('Set', 'Mention the date', () => form.requestSubmit()),
+    );
+    this.#element.className = 'turner-writing-menu bar';
+    this.#element.setAttribute('role', 'dialog');
+    this.#element.setAttribute('aria-label', 'Date');
+    this.#element.replaceChildren(form);
+  }
+
+  #answered(): void {
+    this.#asking = null;
+    this.#editor.focus();
+    this.show();
+  }
+
+  #listenTo(field: HTMLInputElement): void {
+    field.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      this.#answered();
+    });
+    field.addEventListener('blur', () => {
+      if (!this.#asking) return;
+      this.#asking = null;
+      this.show();
+    });
+  }
+}
+
+function iconOf(icon: BookIcon): Node | string {
+  if ('emoji' in icon) return icon.emoji;
+  const picture = element('img', '');
+  picture.alt = '';
+  picture.src = icon.url;
+  return picture;
 }
 
 function button(sign: string, label: string, act: () => void): HTMLButtonElement {

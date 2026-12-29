@@ -98,6 +98,8 @@ export interface Extension {
 
 export interface SlashState {
   kind: 'block' | 'mention';
+  /** What opened the list of a mention. After brackets it is of pages alone. */
+  trigger?: '@' | '[[';
   query: string;
   /** Where the `/` is, and where what was typed after it ends. */
   from: number;
@@ -167,6 +169,10 @@ export function slashMatches(
   range?: { from: number; to: number } | null,
 ): SlashItem[];
 export function runSlash(view: EditorView, slash: SlashState, item: SlashItem): unknown;
+/** Days and times for what is typed after `@`. The ids are `date:` and `now`, `today`, `2026-02-24` or `2026-02-24T16:30`. */
+export function dateHits(query: string, now?: Date): { id: string; label: string; hint?: string }[];
+/** Once it is loaded, `dateHits` also reads phrases such as "next friday". */
+export function loadNaturalDates(): Promise<void>;
 export function looksLikeMarkdown(text: string): boolean;
 export function textToBlocks(text: string, schema: Schema): Node[] | null;
 export function nodesFromHtml(view: EditorView, html: string): Node[];

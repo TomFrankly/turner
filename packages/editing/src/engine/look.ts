@@ -33,6 +33,21 @@ const LOOK = `
   background: var(--gilt, #cfa85a);
 }
 .turner-writing-menu kbd { font: inherit; opacity: 0.65; }
+.turner-writing-menu .row.apart { position: relative; margin-top: 0.6rem; }
+.turner-writing-menu .row.apart::before {
+  content: '';
+  position: absolute;
+  inset: -0.3rem 0.7rem auto;
+  border-top: 1px solid color-mix(in srgb, var(--gilt, #cfa85a) 35%, transparent);
+}
+.turner-writing-menu .name {
+  max-width: 17rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turner-writing-menu .name img { width: 1.1em; height: 1.1em; object-fit: cover; vertical-align: -0.2em; }
+.turner-writing-menu input[type='date'] { width: 11rem; color-scheme: dark; }
 .turner-writing-menu.bar { display: flex; align-items: center; padding: 0.15rem 0.3rem; }
 .turner-writing-menu.bar[hidden] { display: none; }
 .turner-writing-menu form { display: flex; align-items: center; }

@@ -45,7 +45,7 @@ import {
   type Unit,
 } from './draft.ts';
 import { EditLog } from './edits.ts';
-import type { Anchor, Editor, End, Handles, Menus } from './engine/index.ts';
+import type { Anchor, Editor, End, Handles, Known, Menus } from './engine/index.ts';
 import { FirstField } from './first-field.ts';
 import { wordAt } from './rich-text.ts';
 
@@ -61,6 +61,8 @@ export interface WriterOptions {
    * could not have the focus. The menus take their colours from it.
    */
   parent?: Node;
+  /** The other notes, which can be mentioned after `@` or `[[`. Asked for whenever the list changes. */
+  notes?: () => readonly Known[];
 }
 
 /** Changes are handed over after a rest of this length, ms. */
@@ -196,7 +198,10 @@ export class Writer extends EventTarget implements PageWriter {
       askForLink: () => this.#menus?.askForLink(),
     });
     this.#editor = editor;
-    this.#menus = new Menus(this.#parent, editor, { anchorOf: (at) => this.#anchorOf(at) });
+    this.#menus = new Menus(this.#parent, editor, {
+      anchorOf: (at) => this.#anchorOf(at),
+      notes: () => this.#options.notes?.() ?? [],
+    });
     this.#handles = new Handles(this.#parent, {
       drag: (end, x, y) => this.#dragEnd(end, x, y),
       release: () => this.release(),
