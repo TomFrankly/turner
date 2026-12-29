@@ -46,7 +46,8 @@ function listen(engine: LayoutEngine): void {
     try {
       const call = engine[method] as (...args: unknown[]) => ReturnType<LayoutCalls[typeof method]>;
       const result = await call.apply(engine, args);
-      send({ id, result }, result instanceof ImageBitmap ? [result] : []);
+      const image = result && 'image' in result ? result.image : result;
+      send({ id, result }, image instanceof ImageBitmap ? [image] : []);
     } catch (error) {
       send({ id, error: describe(error) });
     }

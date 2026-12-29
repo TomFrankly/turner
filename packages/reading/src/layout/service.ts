@@ -1,9 +1,11 @@
+import type { PatchingRasterizer } from '@turner/book';
 import type { Book, LinkItem, PageRasterizer } from '@turner/core';
 import type { ImageLoader } from '@turner/typeset';
 import type { LayoutEngine } from './engine.ts';
 import type { LayoutSummary } from './folios.ts';
 import {
   LISTENING,
+  type EditResult,
   type LayoutCalls,
   type Method,
   type OpenRequest,
@@ -24,7 +26,9 @@ export type LayoutThread = 'auto' | 'worker' | 'main';
 export interface Layout {
   readonly ready: Promise<LayoutSummary>;
   /** The caller states the size it has built the book for; pages beyond it are never asked for. */
-  rasterizer(pageCount: number, aspect: number): PageRasterizer;
+  rasterizer(pageCount: number, aspect: number): PageRasterizer & Partial<PatchingRasterizer>;
+  /** Sets a changed text in place of the present one; see `LayoutCalls`. The pages are drawn anew from then on. */
+  edit(book: Book, writing?: string): Promise<EditResult>;
   /** The words on each page, for assistive technology. */
   read(pageIndices: number[]): Promise<string[]>;
   /** The parts of each page that lead somewhere, in points. */
@@ -112,7 +116,10 @@ export class LayoutService {
         aspect,
         rasterize: async (pageIndex, widthPx) =>
           (await drawn).calls.rasterize(id, pageIndex, widthPx),
+        patch: async (pageIndex, widthPx, from, to) =>
+          (await drawn).calls.patch(id, pageIndex, widthPx, from, to),
       }),
+      edit: async (book, writing) => (await opened).calls.edit(id, book, writing),
       read: async (pageIndices) => (await opened).calls.read(id, pageIndices),
       links: async (pageIndices) => (await opened).calls.links(id, pageIndices),
       close: () => {
@@ -207,6 +214,14 @@ class WorkerCalls implements LayoutCalls {
 
   rasterize(...args: Parameters<LayoutCalls['rasterize']>) {
     return this.#ask('rasterize', args);
+  }
+
+  patch(...args: Parameters<LayoutCalls['patch']>) {
+    return this.#ask('patch', args);
+  }
+
+  edit(...args: Parameters<LayoutCalls['edit']>) {
+    return this.#ask('edit', args);
   }
 
   read(...args: Parameters<LayoutCalls['read']>) {

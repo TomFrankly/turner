@@ -32,6 +32,14 @@ export class History {
     this.#group = null;
   }
 
+  get canUndo(): boolean {
+    return this.#past.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.#future.length > 0;
+  }
+
   undo(now: Draft): Draft | null {
     return this.#swap(this.#past, this.#future, now);
   }

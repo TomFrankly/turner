@@ -163,6 +163,15 @@ export class RichText {
     return this.replace(from, to, changed);
   }
 
+  get isPlain(): boolean {
+    return this.spans.every(({ marks }) => sameMarks(marks, PLAIN));
+  }
+
+  linked(link: string): RichText {
+    const spans = this.spans.map(({ length, marks }) => ({ length, marks: { ...marks, link } }));
+    return new RichText(this.text, spans);
+  }
+
   /** The nearest offset in this direction that is not within an atom. */
   clear(offset: number, direction: -1 | 1): number {
     let at = 0;

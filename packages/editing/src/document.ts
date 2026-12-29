@@ -115,7 +115,9 @@ export function documentOf(book: Book): Document {
         });
       return;
     }
-    blocks.push({ ...place, id: id ?? UNNAMED + blocks.length, kind: 'solid', block });
+    // The last piece of a text that became several has the id of the whole, which may have been seen already.
+    const own = id && !blocks.some((other) => other.id === id) ? id : UNNAMED + blocks.length;
+    blocks.push({ ...place, id: own, kind: 'solid', block });
   };
 
   for (const { blocks: own } of book.sections) {

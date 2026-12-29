@@ -26,6 +26,8 @@ export interface ReadingText {
    * must not change size when it is taken down. The page follows its shape.
    */
   binding?: (leafCount?: number) => BookDimensions;
+  /** The reader may write in it: it is bound with some empty leaves at the end. */
+  writable?: boolean;
   /** The finished layout in this style, or the URL of its JSON, which saves setting the text. */
   layout?: LaidOutBook | string;
 }

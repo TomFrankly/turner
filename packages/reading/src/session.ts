@@ -9,10 +9,11 @@ import {
   type JacketArt,
   type NotebookArt,
   type PageContact,
+  type PageMarks,
   PaperSheet,
   type PageTexturesOptions,
 } from '@turner/book';
-import type { BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
+import type { Book, BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
 import { anchorOfPage, pageOfAnchor } from '@turner/typeset/places';
 import {
   type BookExtent,
@@ -32,6 +33,7 @@ import {
 } from './dimensions.ts';
 import { Flight } from './flight.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
+import type { EditResult } from './layout/protocol.ts';
 import { LayoutService, type Layout } from './layout/service.ts';
 import { memory } from './memory.ts';
 import { PageGestures } from './page-gestures.ts';
@@ -60,6 +62,11 @@ const NEAR = 2;
 const SECOND_THOUGHTS = 250;
 /** A cover this near to shut no longer keeps the book from being carried off. */
 const NEARLY_SHUT = 0.04;
+/** Empty leaves that a book to be written in has at its end, at least, and in how many at a time they are added. */
+const SPARE_LEAVES = 10;
+const QUIRE = 8;
+/** More are bound in when no more than this many are left. */
+const FEW_LEAVES = 3;
 /** How long before it has quite arrived a book in the air may begin to open, s. */
 const OVERLAP = 0.22;
 
@@ -110,6 +117,8 @@ export interface ReadingEvents {
   phase: { phase: BookPhase };
   /** Another page is being read; null when the book has been shut. */
   place: { page: number | null };
+  /** The open book lies still, with other pages in view than when it last did. */
+  rest: object;
   /** `motion` is reused between events; copy what you keep. */
   motion: { motion: BookMotion };
   /** A page has come down on a stack. `contact` is reused between events too. */
@@ -127,6 +136,15 @@ export interface JourneyOptions {
   after?: number;
   /** The place away is the reader's hand before the camera, and not a shelf to be drawn from. */
   hand?: boolean;
+}
+
+/** What takes the clicks on the pages, and is told what becomes of them, while the text is being written. */
+export interface PageWriter {
+  /** Whether a click at this place is for the writer. Others turn the page. */
+  takes(at: PagePlace): boolean;
+  press(at: PagePlace): void;
+  /** The text has been set anew, in another type: it is to be handed to `setText` again. */
+  reset(): void;
 }
 
 interface Volume {
@@ -184,6 +202,13 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Another setting of the text, bound and waiting for its pages to be drawn. */
   #proof: { volume: Volume; summary: LayoutSummary; page: number } | undefined;
   #restyling = 0;
+  /** The text as it has been written since the book was opened. */
+  #written: Book | undefined;
+  #writer: PageWriter | null = null;
+  #marks: readonly PageMarks[] = [];
+  #thickening = false;
+  readonly #lift = new Spring(0);
+  #rested: string | null = null;
   /** The book as its text has turned out to be, to be put in place of the first in the next step. */
   #asked: number | undefined;
   /** The side that the reader has asked for by its number. */
@@ -220,7 +245,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       advance: (direction) => this.advance(direction),
       tap: (x, y) => {
         const link = this.#interaction.linkAt(x, y);
-        if (link) this.#follow(link);
+        if (link && this.#writer?.takes(link)) this.#writer.press(link);
+        else if (link) this.#follow(link);
         return link !== null;
       },
     });
@@ -397,6 +423,74 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     });
   }
 
+  /** Gives the clicks on the pages to a writer, or takes them back. */
+  set writer(writer: PageWriter | null) {
+    this.#writer = writer;
+    if (!writer) this.setMarks([]);
+  }
+
+  /** The caret and the selected text. */
+  setMarks(marks: readonly PageMarks[]): void {
+    this.#marks = marks;
+    this.book.setMarks(marks);
+  }
+
+  /** Whether the reader sees this page, lying still. */
+  shows(page: number): boolean {
+    const { phase, settled, leftPage, rightPage } = this.book.state;
+    if (phase !== 'open' || !settled) return false;
+    return this.singlePage ? page === this.page : page === leftPage || page === rightPage;
+  }
+
+  /**
+   * Sets the text as it now is, in the present type, and has the pages that it changes drawn anew. One call at a
+   * time. `writing` is the block with the caret in it.
+   */
+  async setText(book: Book, writing?: string): Promise<EditResult> {
+    this.#written = book;
+    const { layout } = this.#volume;
+    await layout.ready;
+    const result = await layout.edit(book, writing);
+    if (this.#disposed || layout !== this.#volume.layout) return result;
+    const { summary, changed } = result;
+    const former = this.#summary?.pageCount ?? 0;
+    const books = [this.book];
+    if (this.#proof?.volume.layout === layout) books.push(this.#proof.volume.book);
+    for (const book of books) {
+      for (const { page, band } of changed) if (band) book.redraw(page, band.from, band.to);
+      for (let page = summary.pageCount; page < former; page++) book.redraw(page);
+    }
+    this.#summary = summary;
+    this.#folios = new Folios(summary.folios);
+    if (summary.pageCount !== former) this.#announceLayout();
+    void this.#readLinks();
+    void this.#thicken();
+    return result;
+  }
+
+  /**
+   * How far the whole picture is shifted up, px, as when a keyboard covers the lower part of the window and the line
+   * being written with it. It gets there gradually.
+   */
+  get lift(): number {
+    return this.#lift.value;
+  }
+
+  set lift(pixels: number) {
+    this.#lift.goal = pixels;
+  }
+
+  /** Where a place on an open page is in the window, px; null if the page is not there to see. */
+  placeInWindow({ page, x, y }: PagePlace): { x: number; y: number } | null {
+    if (!this.shows(page)) return null;
+    this.stage.camera.updateMatrixWorld();
+    this.book.updateWorldMatrix(true, true);
+    const place = this.book.placeOnPage(page, x, y, new Vector3())?.project(this.stage.camera);
+    if (!place) return null;
+    const { left, top, width, height } = this.#options.host.element.getBoundingClientRect();
+    return { x: left + ((place.x + 1) / 2) * width, y: top + ((1 - place.y) / 2) * height };
+  }
+
   /** Looks closer, or sits back again. */
   changeView(): void {
     if (this.#phase === 'open' || this.#phase === 'opening') {
@@ -426,13 +520,13 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const stale = () => this.#disposed || turn !== this.#restyling;
     await new Promise((resolve) => setTimeout(resolve, SECOND_THOUGHTS));
     if (stale()) return;
-    const layout = openText(this.#layouts, this.text, type);
+    const layout = openText(this.#layouts, this.#presentText, type);
     try {
       // The first setting may itself still be in progress.
       const summary = await layout.ready;
       await this.ready;
       // The same paper, more or less of it.
-      const dimensions = bookDimensions(this.text, summary.pageCount, isStandard(type));
+      const dimensions = this.#dimensionsFor(summary.pageCount, type);
       const cover = await this.#options.coverFor?.(jacketSize(dimensions));
       if (stale()) return layout.close();
       this.#cover = cover ?? this.#cover;
@@ -465,6 +559,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       this.#swap();
       if (words) this.#anchor = { page: this.page, pageCount: this.pageCount, words };
       this.#announcePlace();
+      this.#writer?.reset();
     } catch (error) {
       layout.close();
       if (!stale()) throw error;
@@ -524,6 +619,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   resize(): void {
     this.#aspect = this.#measure();
     this.stage.resize();
+    if (this.#lift.value !== 0) this.#applyLift();
     const { views } = this.stage;
     // Another shape may call for another view; the same view keeps the reader's own zoom.
     if (views && views.view !== 'desk' && views.view !== this.#view) this.#lookAtBook();
@@ -550,6 +646,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const landed = flight?.step(dt) ?? false;
     if (still) flight?.finish();
     this.#stepStage(dt);
+    this.#stepLift(dt);
     if (this.#journey) this.#placeInFlight(this.#journey);
     else this.#stepTurn(dt, still);
     if (landed) {
@@ -566,6 +663,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#interaction.enabled = this.#isHere && !this.#eager && !this.#sealed;
     if (this.stage.views) this.stage.views.controls.enabled = !this.#interaction.active;
     this.#checkWaiting();
+    this.#watchRest();
     return presentable;
   }
 
@@ -577,6 +675,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   dispose(): void {
     this.#disposed = true;
+    if (this.#lift.value !== 0) this.stage.camera.clearViewOffset();
     this.#journey?.finished(false);
     this.#journey = undefined;
     this.#checkWaiting();
@@ -633,10 +732,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const asked = this.#options.startAt?.(this.#folios);
     const recalled = memory.recallPlace(this.text.id, summary.pageCount, summary.starts);
     const wasOpen = this.book.state.phase !== 'closed';
-    const dimensions = bookDimensions(this.text, summary.pageCount, isStandard(this.#type));
+    const dimensions = this.#dimensionsFor(summary.pageCount, this.#type);
     const page = asked ?? recalled;
     // The closed book looks the same from outside wherever its marker lies.
-    if (this.pageCount !== summary.pageCount) revise(dimensions, page ?? 0);
+    if (this.pageCount !== dimensions.leafCount * 2 && this.pageCount !== summary.pageCount)
+      revise(dimensions, page ?? 0);
     else if (
       (!wasOpen || this.#isOpenFromTheStart) &&
       page !== undefined &&
@@ -645,6 +745,57 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       revise(dimensions, page);
     if (!this.#revised) this.#present(asked);
     else this.#asked = asked;
+  }
+
+  /** The book that so many pages make, with some to spare if it is to be written in. */
+  #dimensionsFor(pageCount: number, type: TypeChoices): BookDimensions {
+    const pages = this.text.writable
+      ? 2 * QUIRE * Math.ceil((pageCount / 2 + SPARE_LEAVES) / QUIRE)
+      : pageCount;
+    return bookDimensions(this.text, pages, isStandard(type));
+  }
+
+  get #presentText(): ReadingText {
+    if (!this.#written) return this.text;
+    const { layout: _, ...text } = this.text;
+    return { ...text, book: this.#written };
+  }
+
+  /** Binds more leaves in when the text has come near the end, unseen: the pages stay as they are. */
+  async #thicken(): Promise<void> {
+    const needed = this.#summary!.pageCount;
+    if (this.#thickening || this.#proof || needed <= this.pageCount - 2 * FEW_LEAVES) return;
+    this.#thickening = true;
+    const turn = this.#restyling;
+    const stale = () => this.#disposed || turn !== this.#restyling;
+    try {
+      const dimensions = this.#dimensionsFor(needed, this.#type);
+      this.#cover = (await this.#options.coverFor?.(jacketSize(dimensions))) ?? this.#cover;
+      while (!stale()) {
+        const { page } = this;
+        const volume = this.#bind(this.#volume.layout, dimensions, page, true);
+        volume.book.visible = false;
+        this.stage.anchor.add(volume.book);
+        this.#proof = { volume, summary: this.#summary!, page };
+        const moved = () => this.page >> 1 !== page >> 1 || this.#phase !== 'open';
+        await this.#until(
+          () => stale() || moved() || (volume.book.sharp && volume.book.legible && this.#canSwap()),
+        );
+        if (stale()) return;
+        if (!moved()) {
+          this.#proof = undefined;
+          // On a page by itself, the side in view stays the same too.
+          this.#replace(volume, this.page);
+          this.#lookAtBook();
+          return;
+        }
+        this.#dropProof();
+        if (this.#phase === 'closed') return;
+        await this.#until(() => stale() || this.#canSwap() || this.#phase === 'closed');
+      }
+    } finally {
+      this.#thickening = false;
+    }
   }
 
   #putRevised(): void {
@@ -711,13 +862,18 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     book.addEventListener('contact', ({ contact }) =>
       this.dispatchEvent({ type: 'contact', contact }),
     );
+    if (this.#marks.length > 0) book.setMarks(this.#marks);
     this.stage.anchor.add(book);
     book.visible = true;
     this.stage.views?.setBookExtent(extentOf(book.dimensions));
     const { element } = this.#options.host;
     const interaction = new BookInteraction(book, this.stage.camera, element, {
       onActiveChange: (active) => this.dispatchEvent({ type: 'hold', active }),
-      links: { has: (at) => this.#linkAt(at) !== undefined, follow: (at) => this.#follow(at) },
+      links: {
+        has: (at) => this.#writer?.takes(at) || this.#linkAt(at) !== undefined,
+        follow: (at) => (this.#writer?.takes(at) ? this.#writer.press(at) : this.#follow(at)),
+        cursor: (at) => (this.#writer?.takes(at) ? 'text' : 'pointer'),
+      },
     });
     return [volume, interaction];
   }
@@ -979,6 +1135,32 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#arrived();
   }
 
+  #stepLift(dt: number): void {
+    const lift = this.#lift;
+    if (lift.value === lift.goal) return;
+    lift.step(dt, 14);
+    if (this.#stillness.matches || Math.abs(lift.value - lift.goal) < 0.25) lift.snap();
+    this.#applyLift();
+  }
+
+  #applyLift(): void {
+    const { clientWidth, clientHeight } = this.#options.host.element;
+    const { camera } = this.stage;
+    const { value } = this.#lift;
+    if (value === 0) camera.clearViewOffset();
+    else camera.setViewOffset(clientWidth, clientHeight, 0, value, clientWidth, clientHeight);
+    this.book.needsRender = true;
+  }
+
+  /** Tells when the open book has come to rest with other pages, or another page, in view. */
+  #watchRest(): void {
+    const { phase, settled, spread } = this.book.state;
+    const rest = phase === 'open' && settled ? `${spread} ${this.#side}` : null;
+    if (rest === this.#rested) return;
+    this.#rested = rest;
+    if (rest) this.dispatchEvent({ type: 'rest' });
+  }
+
   #stepStage(dt: number): void {
     const { book } = this;
     const flight = this.#journey?.flight;
@@ -1016,6 +1198,7 @@ const NO_TEXT: Layout = {
     aspect,
     rasterize: () => new Promise<never>(() => {}),
   }),
+  edit: () => new Promise<never>(() => {}),
   read: async (pages) => pages.map(() => ''),
   links: async (pages) => pages.map(() => []),
   close: () => {},

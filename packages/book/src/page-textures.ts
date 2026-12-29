@@ -5,6 +5,7 @@ import {
   LinearMipmapLinearFilter,
   SRGBColorSpace,
   Texture,
+  Vector2,
   type WebGLRenderer,
 } from 'three';
 import { LruCache } from './lru-cache.ts';
@@ -21,7 +22,30 @@ export interface PageTexturesOptions {
   draftCapacity: number;
 }
 
+/** A rasterizer that can also draw a part of a page, for pages whose content changes. */
+export interface PatchingRasterizer extends PageRasterizer {
+  /**
+   * Draws the page as it is now, but only from `from` to `to`, fractions of its height, or a little more. `y` is the
+   * row at which the picture belongs in one of the whole page of this width.
+   */
+  patch(
+    page: number,
+    widthPx: number,
+    from: number,
+    to: number,
+  ): Promise<{ image: CanvasImageSource; y: number }>;
+}
+
+interface Band {
+  from: number;
+  to: number;
+}
+
 const CONCURRENCY = 2;
+/** Changes that take more than this share of a page are drawn as a whole new picture. */
+const PATCH_BELOW = 0.35;
+/** Changed pages that are not in view are drawn again when there has been no change for so long, ms. */
+const CALM = 400;
 /** Time that uploads may take in one frame, ms. */
 const BUDGET = 3;
 
@@ -43,7 +67,10 @@ export class PageTextures {
   private readonly wantedSet = new Set<number>();
   private readonly running = new Set<number>();
   private readonly failed = new Set<number>();
-  private readonly uploads: { key: number; texture: Texture }[] = [];
+  private readonly uploads: { key: number; texture: Texture; row?: number }[] = [];
+  /** Parts of pictures at hand, or on their way, that are out of date. */
+  private readonly stale = new Map<number, Band>();
+  private changed = -Infinity;
   private readonly onFirstImage: (image: CanvasImageSource) => void;
   private upload: Preparation | undefined;
   private seenImage = false;
@@ -68,7 +95,31 @@ export class PageTextures {
 
   /** True once everything wanted is ready. */
   get complete(): boolean {
-    return this.uploads.length === 0 && this.running.size === 0 && this.nextKey() === undefined;
+    return (
+      this.uploads.length === 0 &&
+      this.running.size === 0 &&
+      this.stale.size === 0 &&
+      this.nextKey() === undefined
+    );
+  }
+
+  /**
+   * The page has changed between these fractions of its height. What there is of it stays in use until the new is
+   * at hand.
+   */
+  redraw(page: number, from = 0, to = 1): void {
+    this.changed = performance.now();
+    for (const tier of ['fine', 'draft'] as const) {
+      const key = keyOf(page, tier);
+      this.failed.delete(key);
+      if (!this.has(key)) continue;
+      const band = this.stale.get(key);
+      this.stale.set(key, {
+        from: Math.min(from, band?.from ?? 1),
+        to: Math.max(to, band?.to ?? 0),
+      });
+    }
+    this.pull();
   }
 
   best(page: number): Texture | undefined {
@@ -93,8 +144,14 @@ export class PageTextures {
 
   /** Goes on with uploading what is waiting. Call once per frame, with the renderer when known. */
   pump(renderer: WebGLRenderer | null): void {
+    if (this.stale.size > 0) this.pull();
     const [next] = this.uploads;
     if (!next) return;
+    if (next.row !== undefined) {
+      this.uploads.shift();
+      this.applyPatch(renderer, next.key, next.texture, next.row);
+      return;
+    }
     if (renderer) {
       this.upload ??= uploadInStrips(renderer, next.texture);
       const until = performance.now() + BUDGET;
@@ -104,7 +161,7 @@ export class PageTextures {
       close(next.texture.image);
     }
     this.uploads.shift();
-    (next.key % 2 === 1 ? this.fine : this.draft).set(next.key, next.texture);
+    this.cacheOf(next.key).set(next.key, next.texture);
     this.dirty = true;
   }
 
@@ -117,21 +174,59 @@ export class PageTextures {
       close(texture.image);
     }
     this.uploads.length = 0;
+    this.stale.clear();
+  }
+
+  /** Copied at one go, so that no line is ever seen half old and half new. */
+  private applyPatch(
+    renderer: WebGLRenderer | null,
+    key: number,
+    patch: Texture,
+    row: number,
+  ): void {
+    const texture = this.cacheOf(key).get(key);
+    if (texture && renderer) {
+      renderer.copyTextureToTexture(patch, texture, null, corner.set(0, row));
+      this.dirty = true;
+    } else if (texture) this.stale.set(key, { from: 0, to: 1 });
+    patch.dispose();
+    close(patch.image);
+  }
+
+  private cacheOf(key: number): LruCache<number, Texture> {
+    return key % 2 === 1 ? this.fine : this.draft;
+  }
+
+  private has(key: number): boolean {
+    return (
+      this.running.has(key) ||
+      this.cacheOf(key).has(key) ||
+      this.uploads.some((upload) => upload.key === key)
+    );
   }
 
   private nextKey(): number | undefined {
-    return this.wanted.find(
+    return this.wanted.find((key) => !this.failed.has(key) && !this.has(key));
+  }
+
+  /** The changed picture to see to next: those in view at once, the others when it has become calm. */
+  private nextStale(): number | undefined {
+    if (this.stale.size === 0) return undefined;
+    const calm = performance.now() - this.changed > CALM;
+    const inView = new Set(this.wanted.slice(0, 2).map((key) => key >> 1));
+    const ready = [...this.stale.keys()].filter(
       (key) =>
         !this.running.has(key) &&
-        !this.failed.has(key) &&
-        !(key % 2 === 1 ? this.fine : this.draft).has(key) &&
-        !this.uploads.some((upload) => upload.key === key),
+        !this.uploads.some((upload) => upload.key === key) &&
+        (calm || (inView.has(key >> 1) && (key % 2 === 1 || !this.fine.has(key + 1)))),
     );
+    const urgency = (key: number) => (inView.has(key >> 1) ? 0 : 2) + (key % 2 === 1 ? 0 : 1);
+    return ready.sort((a, b) => urgency(a) - urgency(b))[0];
   }
 
   private pull(): void {
     while (!this.disposed && this.running.size < CONCURRENCY) {
-      const key = this.nextKey();
+      const key = this.nextStale() ?? this.nextKey();
       if (key === undefined) return;
       this.running.add(key);
       void this.load(key);
@@ -140,7 +235,19 @@ export class PageTextures {
 
   private async load(key: number): Promise<void> {
     const width = key % 2 === 1 ? this.options.fineWidth : this.options.draftWidth;
+    const band = this.stale.get(key);
+    this.stale.delete(key);
     try {
+      const { rasterizer } = this;
+      if (band && band.to - band.from < PATCH_BELOW && 'patch' in rasterizer) {
+        const patching = rasterizer as PatchingRasterizer;
+        const { image, y } = await patching.patch(key >> 1, width, band.from, band.to);
+        if (this.disposed) return close(image);
+        const texture = pageTexture(image);
+        texture.generateMipmaps = false;
+        this.uploads.push({ key, texture, row: y });
+        return;
+      }
       const image = await this.rasterizer.rasterize(key >> 1, width);
       if (this.disposed) return close(image);
       if (!this.seenImage) {
@@ -158,6 +265,8 @@ export class PageTextures {
     }
   }
 }
+
+const corner = new Vector2();
 
 /** Frees the pixels of a bitmap now rather than when it is collected. */
 function close(image: unknown): void {

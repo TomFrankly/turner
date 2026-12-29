@@ -16,7 +16,8 @@ export { discardJacket, type JacketArt, prepareJacket } from './artwork.ts';
 export { Binding } from './binding.ts';
 export { type BookBinding, bindBook } from './bind.ts';
 export { CoilBinding, type NotebookArt } from './coil-binding.ts';
-export type { PageTexturesOptions } from './page-textures.ts';
+export type { PageMarks, PageRect } from './page-marks.ts';
+export type { PageTexturesOptions, PatchingRasterizer } from './page-textures.ts';
 export { prepareMaterials } from './materials.ts';
 export { spreadOfPage, type Side } from './leaf-ledger.ts';
 /** Adjustable while the book runs; see its definition. */

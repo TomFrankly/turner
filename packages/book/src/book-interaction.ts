@@ -25,7 +25,12 @@ export interface BookInteractionOptions {
   /** Called when the pointer takes hold of the book and when it lets go. */
   onActiveChange?: (active: boolean) => void;
   /** Places on the pages that lead somewhere: a click there does not turn the page. */
-  links?: { has(at: PagePlace): boolean; follow(at: PagePlace): void };
+  links?: {
+    has(at: PagePlace): boolean;
+    follow(at: PagePlace): void;
+    /** What the pointer looks like over one; a hand unless given. */
+    cursor?(at: PagePlace): string;
+  };
   /** Lift the corner of a page under a hovering mouse. Default true. */
   cornerLift?: boolean;
 }
@@ -286,7 +291,7 @@ export class BookInteraction {
   private hover(event: PointerEvent): void {
     const link = this.linkAt(event.clientX, event.clientY);
     const hit = this.pick();
-    this.setCursor(link ? 'pointer' : hit ? 'grab' : '');
+    this.setCursor(link ? (this.options.links?.cursor?.(link) ?? 'pointer') : hit ? 'grab' : '');
     const corner =
       hit?.kind === 'page' &&
       hit.u > 0.8 &&

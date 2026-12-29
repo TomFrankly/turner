@@ -2,6 +2,7 @@ import type { BookDimensions, PageRasterizer } from '@turner/core';
 import { isNotebook } from '@turner/cover/notebook-size';
 import { SheetGroup, type Side as PaperSide, type SupportSurface } from '@turner/paper';
 import {
+  type BufferAttribute,
   Box3,
   Color,
   DataTexture,
@@ -48,6 +49,7 @@ import {
   shadowMaterial,
 } from './materials.ts';
 import { PageBlock } from './page-block.ts';
+import { MarksMesh, type PageMarks } from './page-marks.ts';
 import { PageTextures, type PageTexturesOptions, type Tier } from './page-textures.ts';
 import { solvePose, spinePoint, type BookPose } from './pose.ts';
 import { StackProfile } from './stack-profile.ts';
@@ -194,6 +196,9 @@ export class BookObject extends Group<BookEventMap> {
   private readonly leafShadow: MeshDepthMaterial;
   private readonly leftPage: PaperMaterial;
   private readonly rightPage: PaperMaterial;
+
+  /** Only in a book that is written in. */
+  private marks: { left: MarksMesh; right: MarksMesh; shown: readonly PageMarks[] } | null = null;
 
   private readonly leaves: FlyingLeaf[] = [];
   private readonly group = new SheetGroup();
@@ -484,8 +489,52 @@ export class BookObject extends Group<BookEventMap> {
     return this.textures.complete;
   }
 
+  /**
+   * The rasterizer would now draw this page differently, between these fractions of its height. The old picture is
+   * shown until then. Quickest with a `PatchingRasterizer`.
+   */
+  redraw(page: number, from = 0, to = 1): void {
+    this.textures.redraw(page, from, to);
+  }
+
+  /** Shows a caret and selected text. They are seen on pages at rest only, not on those being turned. */
+  setMarks(marks: readonly PageMarks[]): void {
+    if (!this.marks) {
+      if (marks.length === 0) return;
+      const left = new MarksMesh(this.leftBlock.page.geometry);
+      const right = new MarksMesh(this.rightBlock.page.geometry);
+      this.leftBlock.add(left);
+      this.rightBlock.add(right);
+      this.marks = { left, right, shown: marks };
+    }
+    this.marks.shown = marks;
+    this.showMarks();
+    this.needsRender = true;
+  }
+
+  /** Where a place on a page is in the world, if that page lies open; fractions from its left and upper edges. */
+  placeOnPage(page: number, x: number, y: number, out: Vector3): Vector3 | null {
+    const { restingLeft, restingRight } = this.model.ledger;
+    const left = page === restingLeft * 2 - 1;
+    if (!left && page !== restingRight * 2) return null;
+    const { position, uv } = (left ? this.leftBlock : this.rightBlock).page.geometry.attributes;
+    // Two points for every column, which follow each other from the spine outward.
+    const last = position!.count - 4;
+    const outward = left ? -1 : 1;
+    let column = 0;
+    while (column < last && (x - uv!.getX(column + 2)) * outward > 0) column += 2;
+    const [from, to] = [uv!.getX(column), uv!.getX(column + 2)];
+    out.fromBufferAttribute(position as BufferAttribute, column);
+    velocity.fromBufferAttribute(position as BufferAttribute, column + 2);
+    out.lerp(velocity, to === from ? 0 : (x - from) / (to - from));
+    out.z = (y - 0.5) * this.dimensions.pageHeight;
+    return this.local.localToWorld(out);
+  }
+
   dispose(): void {
     this.textures.dispose();
+    this.marks?.left.dispose();
+    this.marks?.right.dispose();
     this.binding.dispose();
     this.leftBlock.dispose();
     this.rightBlock.dispose();
@@ -935,12 +984,21 @@ export class BookObject extends Group<BookEventMap> {
     const of = (page: number) => this.textures.best(page) ?? this.blank;
     this.leftPage.setMaps(of(ledger.restingLeft * 2 - 1));
     this.rightPage.setMaps(of(ledger.restingRight * 2));
+    this.showMarks();
     for (const leaf of this.leaves) {
       if (!leaf.flight) continue;
       leaf.mesh.material.setMaps(of(leaf.flight.first * 2), of(leaf.flight.last * 2 + 1));
     }
     for (const block of this.blocks)
       if (block.flight) block.setMaps(of(block.flight.first * 2), of(block.flight.last * 2 + 1));
+  }
+
+  private showMarks(): void {
+    if (!this.marks) return;
+    const { left, right, shown } = this.marks;
+    const { restingLeft, restingRight } = this.model.ledger;
+    left.show(shown.find(({ page }) => page === restingLeft * 2 - 1));
+    right.show(shown.find(({ page }) => page === restingRight * 2));
   }
 
   /** What to draw next: the spread being read, sheets in the air, the riffle ahead, neighbours. */

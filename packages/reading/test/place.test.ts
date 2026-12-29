@@ -39,6 +39,7 @@ const layout: Layout = {
     aspect,
     rasterize: () => new Promise(() => {}),
   }),
+  edit: () => new Promise(() => {}),
   read: async (pages) => pages.map(() => ''),
   links: async (pages) => pages.map(() => []),
   close() {},

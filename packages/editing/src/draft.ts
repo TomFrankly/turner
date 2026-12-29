@@ -305,14 +305,13 @@ function join(draft: Draft, above: number): Draft {
   };
 }
 
-/** The document with a block turned into another kind; the same if it cannot be. */
+/** The document with a block turned into another kind; the same if it cannot be, as with others inside. */
 function withKind(document: Document, block: TextBlock, kind: TextKind, checked = false): Document {
   if (block.kind === kind || isFixed(block)) return document;
   const { id, section, depth, text } = block;
+  if (hasOthersInside(document, indexOf(document, id))) return document;
   const todo = kind === 'todo' && { checked };
-  const changed: TextBlock = { id, kind, section, depth, text, ...todo };
-  if (!holdsOthers(changed) && hasOthersInside(document, indexOf(document, id))) return document;
-  return withBlock(document, changed);
+  return withBlock(document, { id, kind, section, depth, text, ...todo });
 }
 
 function selectedBlocks(draft: Draft): TextBlock[] {

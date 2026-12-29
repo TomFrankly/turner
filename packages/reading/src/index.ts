@@ -2,9 +2,11 @@ export {
   openText,
   ReadingSession,
   type JourneyOptions,
+  type PageWriter,
   type ReadingEvents,
   type ReadingOptions,
 } from './session.ts';
+export type { PageMarks, PagePlace, PageRect } from '@turner/book';
 export { ReadingStudio } from './studio.ts';
 export { DISSOLVE, type ReadingHost, type ReadingStage, type Views } from './stage.ts';
 export {
@@ -33,4 +35,5 @@ export {
   type Layout,
   type LayoutThread,
 } from './layout/service.ts';
+export type { ChangedPage, EditResult } from './layout/protocol.ts';
 export { Folios, headingOf, sectionAt, type LayoutSummary } from './layout/folios.ts';
