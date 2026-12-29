@@ -144,6 +144,9 @@ Compressed sizes; Notion's own compression is unknown.
 | Once the shelves are at rest | What reading takes: its code 0.05 MB, the typesetter 0.22 MB, the sound of pages 0.23 MB                                | 0.5 MB |
 | Book taken                   | Its text and pictures, hyphenation for its language up to 0.1 MB, its typeface if it is another one                     | varies |
 
+The page itself asks for the code of the shelves, and wood and cover typefaces are fetched while Notion is still asked for
+the rows. Nothing is drawn before all of it is there, so that programs are compiled once, and side by side.
+
 The shelves are shown before the large typeface has arrived. A book taken before the third row has been fetched waits for
 it in the hand. If the code cannot be fetched, the book goes back with a note, and the next book taken tries again.
 

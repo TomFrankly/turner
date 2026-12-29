@@ -252,6 +252,12 @@ generators (`Preparation` in `@turner/scene/warm-up`) that are given a few milli
 keeps what later books share. Large pictures go to the graphics card in strips. `npm run hitches -w @turner/library-app`
 fails if taking a book holds up the page's thread for longer than a frame may last.
 
+**Nobody waits for work that can be done earlier, or later.** The first pages of a long book are set by themselves
+(`Typesetter.openingSteps`) and shown while the rest is set behind them; the whole is bound in when the book lies still.
+The text of a book is fetched while the pointer rests on it, and what writing begins with is made ready while the note is
+read. After an edit only what has changed is set and painted, before anything else that waits to be. `npm run speed -w
+@turner/library-app` times all of this.
+
 ## Conventions
 
 - Strict TypeScript, ES modules, no build step for packages: `exports` points at source.

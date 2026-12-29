@@ -9,9 +9,6 @@ import {
 } from 'three';
 import { FOLDER } from './layout.ts';
 
-/** Typefaces of cards and tabs, for `loadFonts`. */
-export const CARD_FONTS = ['Jacket Text', 'Jacket Sans'] as const;
-
 /** Paper with something painted on each instance. */
 export function paperMaterial(): MeshStandardMaterial {
   const material = new MeshStandardMaterial({ roughness: 0.88 });

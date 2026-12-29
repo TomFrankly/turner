@@ -1,5 +1,5 @@
 import type { BookSize, ShelfBook } from '@turner/core';
-import { type CoverImage, loadCoverImage, loadFonts, NOTEBOOK_FONTS } from '@turner/cover';
+import { type CoverImage, loadCoverImage, loadFonts } from '@turner/cover';
 import type { DrawerPlan, Filing } from '@turner/library';
 import { type Quality, QUALITY, Spring } from '@turner/scene';
 import type { Mood, Pose, RenewPicture } from '@turner/shelf';
@@ -35,7 +35,8 @@ import {
   type WebGLRenderTarget,
 } from 'three';
 import { manila, manilaShadow } from './card.ts';
-import { CARD_FONTS, paintCard, paperMaterial, papers } from './cards.ts';
+import { paintCard, paperMaterial, papers } from './cards.ts';
+import { CABINET_FONTS } from './fonts.ts';
 import { DrawerContents, type DrawerParts } from './drawer.ts';
 import { type Fan, fanOut, type FanPlace } from './fan.ts';
 import { arrange, departures, FLIGHT, flightPose, type Party, thumb, tick } from './flight.ts';
@@ -261,7 +262,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.furnish();
 
     const lettered = new Promise<void>((resolve) => (this.onLettered = resolve));
-    const fonts = loadFonts([...new Set([...NOTEBOOK_FONTS, ...CARD_FONTS])]);
+    const fonts = loadFonts(CABINET_FONTS);
     const assets = Promise.all([
       this.oak.load(),
       this.setting.load(),

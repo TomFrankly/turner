@@ -7,6 +7,8 @@ import { ownJackets } from './jackets.ts';
 import { canFetch, sameOrNew } from './same-book.ts';
 import type { CreateLibraryView, PageBook } from './view.ts';
 
+export { fetchAhead } from '@turner/experience';
+
 /** The library as bookcases, or as a filing cabinet, whose books can be taken out and read. */
 export const createShelfView: CreateLibraryView = (container, services) => {
   const { form, instance } = services;

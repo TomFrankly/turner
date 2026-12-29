@@ -22,6 +22,7 @@ export default defineConfig(async () => {
       jackets(),
       sampleNotes(),
       withoutDesk(),
+      shelvesAnnounced(),
       withoutUnusedAssets(),
       onlyAcceptedFiles(),
     ],
@@ -46,6 +47,34 @@ function withoutDesk(): Plugin {
     resolveId: (source) => (source === '@turner/scene/study' ? id : undefined),
     load: (source) =>
       source === id ? `throw new Error('The desk is not part of this block')` : undefined,
+  };
+}
+
+/** Has the page itself ask for the code of the shelves, which would otherwise wait for the code that asks for it. */
+function shelvesAnnounced(): Plugin {
+  return {
+    name: 'turner:shelves-announced',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, { bundle = {} }) {
+        const files = new Set<string>();
+        const announce = (fileName: string) => {
+          const chunk = bundle[fileName];
+          if (chunk?.type !== 'chunk' || chunk.isEntry || files.has(fileName)) return;
+          files.add(fileName);
+          chunk.imports.forEach(announce);
+        };
+        for (const file of Object.values(bundle))
+          if (file.type === 'chunk' && file.facadeModuleId?.endsWith('/shelf-view.ts'))
+            announce(file.fileName);
+        const news = [...files].filter((file) => !html.includes(file));
+        return news.map((file) => ({
+          tag: 'link',
+          attrs: { rel: 'modulepreload', crossorigin: true, href: `./${file}` },
+          injectTo: 'head' as const,
+        }));
+      },
+    },
   };
 }
 

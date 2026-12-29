@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "smoke": "tsx scripts/smoke.ts && tsx scripts/cabinet-smoke.ts",
-    "hitches": "tsx scripts/hitches.ts"
+    "hitches": "tsx scripts/hitches.ts",
+    "speed": "tsx scripts/speed.ts"
   },
   "dependencies": {
     "@turner/core": "0.1.0",

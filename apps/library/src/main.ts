@@ -1,6 +1,7 @@
 import '@turner/experience/style.css';
 import './style.css';
 import { LibraryExperience, manifestArtwork } from '@turner/experience';
+import type { Book, BookSaver } from '@turner/core';
 import type { ReadingSession } from '@turner/reading';
 import { Address, type Place } from './address.ts';
 import { Chooser } from './chooser.ts';
@@ -21,6 +22,12 @@ const linked = new URLSearchParams(location.hash.slice(1)).get('book') ?? undefi
 let shown = holderOf(linked) ?? named(query.get('shelves'));
 const { filing } = shown;
 
+/** With `debug` and `write` in the address, what is written goes nowhere: for trying it out and for timing it. */
+const nowhere: BookSaver | undefined =
+  query.has('debug') && query.has('write')
+    ? { save() {}, flush() {}, state: { kind: 'saved' }, subscribe: () => () => {} }
+    : undefined;
+
 const library = new LibraryExperience(host, {
   title: 'The Library',
   books: shown.books,
@@ -38,7 +45,11 @@ const library = new LibraryExperience(host, {
   comeBack: query.has('come-back') || filing !== undefined,
   artwork: manifestArtwork(),
   canRead: (book) => holderOf(book.id)?.canRead(book) ?? false,
-  loadText: (book) => holderOf(book.id)!.textOf(book),
+  async loadText(book) {
+    const url = await holderOf(book.id)!.textOf(book);
+    return nowhere ? ((await (await fetch(url)).json()) as Book) : url;
+  },
+  ...(nowhere && { saver: () => nowhere }),
   // Pictures are given relative to the text that they are in.
   async loadImage(book, src) {
     const text = await holderOf(book.id)!.textOf(book);

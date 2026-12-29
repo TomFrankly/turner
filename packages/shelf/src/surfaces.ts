@@ -1,6 +1,7 @@
 import type { BookcaseSpec } from '@turner/core';
 import {
   Color,
+  ImageLoader,
   MeshStandardMaterial,
   RepeatWrapping,
   SRGBColorSpace,
@@ -34,6 +35,11 @@ async function apply(material: MeshStandardMaterial, urls: typeof WALNUT): Promi
   const [map, normalMap] = await Promise.all([load(urls.color), load(urls.normal)]);
   map.colorSpace = SRGBColorSpace;
   Object.assign(material, { map, normalMap, needsUpdate: true });
+}
+
+/** Has the photographs of the wood fetched before there is any furniture. The browser keeps them. */
+export function fetchWood(): Promise<unknown> {
+  return Promise.all(Object.values(WALNUT).map((url) => new ImageLoader().loadAsync(url)));
 }
 
 const MAX_SHELVES = 12;

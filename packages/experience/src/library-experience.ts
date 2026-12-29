@@ -213,6 +213,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #unveil: (() => void) | undefined;
   /** After this a book is shown as far as it has got, once there is one. */
   #patientUntil = 0;
+  /** The shelves are not complete, and something else is shown in their place. */
+  #unseen = false;
   /** The graphics context is gone, and nothing can be drawn. */
   #blind = false;
   #leisure: ReturnType<typeof setTimeout> | undefined;
@@ -396,7 +398,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         // How long the next frame is in coming would say nothing about the cost of this one.
         this.#drew = !napping;
       }
-    } else this.#drew = stage.render(dt);
+    } else if (!this.#unseen) this.#drew = stage.render(dt);
     this.#reading?.frame();
     this.#placeCaption(stage);
   }
@@ -437,7 +439,10 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         );
       }
       const book = this.#bookAwaited;
-      if (book) frontispiece.setTitle(book.title, book.author);
+      if (book) {
+        frontispiece.setTitle(book.title, book.author);
+        import('./bench.ts').catch(() => {});
+      }
       frontispiece.progress(0.2);
       if (this.#isCabinet) this.#cabinets = await import('./filing-cabinet.ts');
       if (this.#abort.signal.aborted) return;
@@ -540,8 +545,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   /** Has the first picture drawn, and begins what can wait until then. False if there is no more need. */
   async #show(stage: LibraryStage): Promise<boolean> {
+    this.#unseen = true;
     await stage.furniture.scene.ready;
     if (stage !== this.#stage) return false;
+    await stage.compile();
+    if (stage !== this.#stage) return false;
+    this.#unseen = false;
     // While nobody sees it: the programs for these are made on the spot.
     stage.redrawShadows();
     stage.render(0);

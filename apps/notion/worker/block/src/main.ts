@@ -21,7 +21,7 @@ root.append(shelf, notice);
 
 // Fetched while Notion is asked for the books.
 const shelves = offersWebGL()
-  ? import('./shelf-view.ts').then(({ createShelfView }) => createShelfView)
+  ? import('./shelf-view.ts')
   : Promise.reject(new Error('WebGL 2 is not available'));
 shelves.catch(() => {});
 
@@ -38,6 +38,7 @@ function start(): void {
   root.dataset.form = form;
   // Both blocks of the Worker are this one build, and are told apart by what they were declared with.
   const isCabinet = notesKey in (getManifest().dataSources ?? {});
+  shelves.then(({ fetchAhead }) => fetchAhead(isCabinet ? 'cabinet' : 'shelf')).catch(() => {});
   document.title = isCabinet ? 'Filing cabinet' : 'Bookshelf';
   const messages = isCabinet ? noteMessages : bookMessages;
   const library: LibrarySource = isCabinet
@@ -87,7 +88,7 @@ function start(): void {
     choosing = true;
     root.dataset.view = 'shelves';
     try {
-      await show(await shelves);
+      await show((await shelves).createShelfView);
     } catch (error) {
       console.warn('Showing a list of the books, since the shelves cannot be drawn.', error);
       root.dataset.view = 'list';

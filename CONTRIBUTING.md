@@ -8,6 +8,7 @@ npm test
 npm run typecheck
 npm run steady -w @turner/shelf   # does anything flicker while the pointer is on a book?
 npm run hitches -w @turner/library-app   # after a build: does taking a book stutter?
+npm run speed -w @turner/library-app     # after a build: how long does everything take that a reader waits for?
 ```
 
 A build is a folder of static files with relative addresses. Some hosts do not serve `.glb`; for those,

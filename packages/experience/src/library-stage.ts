@@ -8,14 +8,19 @@ import {
 import { type Preparation, prepareShadows } from '@turner/scene/warm-up';
 import {
   Color,
+  HalfFloatType,
   NoToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
   Scene,
   SpotLight,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import type { Floor, Furniture, FurnitureBrowser } from './furniture.ts';
+
+/** After this the first picture is drawn whether or not all programs are there, ms. */
+const COMPILING = 3000;
 
 export interface LibraryStageOptions {
   canvas: HTMLCanvasElement;
@@ -120,6 +125,21 @@ export class LibraryStage {
   /** Has the programs made that shadows on the shelves have not needed so far. */
   prepareShadows(): Preparation {
     return prepareShadows(this.renderer, this.scene, this.camera);
+  }
+
+  /**
+   * Has the programs for the shelves made, as many at a time as the driver can manage. The first picture would
+   * otherwise wait for one after another.
+   */
+  async compile(): Promise<void> {
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
+    const before = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(target);
+    const compiled = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(before);
+    target.dispose();
+    // It never says so if the context is lost meanwhile.
+    await Promise.race([compiled, new Promise((resolve) => setTimeout(resolve, COMPILING))]);
   }
 
   /** Draws the shelves if they have changed, or in any case with `anew`. True if it did. */

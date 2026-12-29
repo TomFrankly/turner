@@ -7,4 +7,4 @@ export { gliding, type Motion, reversed, smooth } from './motion.ts';
 export { copyPose, fromReader, type Pose, pose, toReader } from './pose.ts';
 export { type Plan, Setting } from './setting.ts';
 export { type Context2D, type Rect, Sheet } from './sheet.ts';
-export { brass, Walnut } from './surfaces.ts';
+export { brass, fetchWood, Walnut } from './surfaces.ts';
