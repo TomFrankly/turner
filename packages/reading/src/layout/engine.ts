@@ -38,6 +38,8 @@ interface Entry {
   loadPicture: ImageLoader;
   /** Once the text is being edited. */
   live?: LiveLayout;
+  /** The last edit asked for. Each has to find the layout as the one before it has left it. */
+  editing?: Promise<unknown>;
 }
 
 /**
@@ -98,6 +100,13 @@ export class LayoutEngine implements LayoutCalls {
 
   async edit(layout: number, text: Book, writing?: string): Promise<EditResult> {
     const entry = this.#entry(layout);
+    const run = () => this.#edit(entry, text, writing);
+    const editing = entry.editing ? entry.editing.then(run, run) : run();
+    entry.editing = editing;
+    return editing;
+  }
+
+  async #edit(entry: Entry, text: Book, writing?: string): Promise<EditResult> {
     const { setting, abort, request } = entry;
     const { book: before, painter } = await setting;
     const book = await measureImages(text, entry.loadImage);

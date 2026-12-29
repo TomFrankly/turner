@@ -1,4 +1,5 @@
 import type { JacketArt } from '@turner/book';
+import type { PageCarets } from '@turner/typeset/carets';
 import { Group, PerspectiveCamera, type WebGLRenderer } from 'three';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { Layout, LayoutSummary } from '../src/index.ts';
@@ -116,5 +117,41 @@ it('is open at the page that was left, for a reader who comes back', async () =>
   expect(session.book.state.phase).toBe('open');
   expect(session.page).toBe(41);
   expect(phases).toEqual([]);
+  session.dispose();
+});
+
+it('knows the places for a caret on every page, though an edit tells only of the pages changed', async () => {
+  const carets = (left: number): PageCarets => ({ left, lines: [], boxes: [] }) as never;
+  const edits = [
+    {
+      summary: { ...summary, pageCount: 3 },
+      changed: [0, 1, 2].map((n) => ({ page: n, carets: carets(n) })),
+    },
+    { summary: { ...summary, pageCount: 3 }, changed: [{ page: 1, carets: carets(10) }] },
+    { summary: { ...summary, pageCount: 2 }, changed: [] },
+  ];
+  const session = new ReadingSession({
+    text: { id: 'notes', title: 'Notes', author: '', book: {} } as never,
+    cover,
+    layout: { ...layout, edit: async () => edits.shift()! },
+    layouts: {} as never,
+    stage: 'desk',
+    host: {
+      renderer: {} as WebGLRenderer,
+      camera: new PerspectiveCamera(),
+      element: phone(),
+      anchor: new Group(),
+    },
+  });
+  const seen: number[][] = [];
+  while (edits.length > 0) {
+    await session.setText({} as never);
+    seen.push(session.carets.map(({ left }) => left));
+  }
+  expect(seen).toEqual([
+    [0, 1, 2],
+    [0, 10, 2],
+    [0, 10],
+  ]);
   session.dispose();
 });

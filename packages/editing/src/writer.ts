@@ -85,9 +85,11 @@ export class Writer extends EventTarget implements PageWriter {
   readonly #history = new History();
   readonly #abort = new AbortController();
   #draft: Draft;
-  #carets: PageCarets[] = [];
+  #carets: readonly PageCarets[] = [];
   /** The document that `#carets` and the pages are of, or will be when they have been drawn. */
   #laid: Document | null = null;
+  /** Goes up when the pages have been set anew, in another type. */
+  #settings = 0;
   #setting: Promise<void> | null = null;
   /** What has to wait for the new places of the lines, and everything done after it. */
   readonly #queue: (() => void)[] = [];
@@ -256,6 +258,7 @@ export class Writer extends EventTarget implements PageWriter {
   }
 
   reset(): void {
+    this.#settings++;
     this.#laid = null;
     this.#seeking = true;
     this.#sought = -1;
@@ -548,10 +551,11 @@ export class Writer extends EventTarget implements PageWriter {
       while (this.#laid !== this.#draft.document && !this.#closed) {
         const { document, selection } = this.#draft;
         const { block } = selection.focus;
-        const { summary, changed } = await this.#session.setText(bookOf(document), block);
+        const setting = this.#settings;
+        await this.#session.setText(bookOf(document), block);
         if (this.#closed) return;
-        this.#carets.length = summary.pageCount;
-        for (const { page, carets } of changed) this.#carets[page] = carets;
+        if (setting !== this.#settings) continue;
+        this.#carets = this.#session.carets;
         this.#laid = document;
         if (this.#untouched) this.#standInView();
         while (this.#queue.length > 0 && this.#laid === this.#draft.document)

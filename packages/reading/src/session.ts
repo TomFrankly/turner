@@ -14,6 +14,7 @@ import {
   type PageTexturesOptions,
 } from '@turner/book';
 import type { Book, BookDimensions, LinkItem, TextAnchor, TocEntry } from '@turner/core';
+import type { PageCarets } from '@turner/typeset/carets';
 import { anchorOfPage, pageOfAnchor } from '@turner/typeset/places';
 import {
   type BookExtent,
@@ -207,6 +208,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** The text as it has been written since the book was opened. */
   #written: Book | undefined;
   #writer: PageWriter | null = null;
+  /** As of the last edit, by page. A layout tells of all pages with the first, and then only of those changed. */
+  #carets: { of: Layout; pages: PageCarets[] } | undefined;
   #marks: readonly PageMarks[] = [];
   #thickening = false;
   readonly #lift = new Spring(0);
@@ -459,6 +462,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const result = await layout.edit(book, writing);
     if (this.#disposed || layout !== this.#volume.layout) return result;
     const { summary, changed } = result;
+    const pages = this.#carets?.of === layout ? this.#carets.pages.slice(0, summary.pageCount) : [];
+    for (const { page, carets } of changed) pages[page] = carets;
+    this.#carets = { of: layout, pages };
     const former = this.#summary?.pageCount ?? 0;
     const books = [this.book];
     if (this.#proof?.volume.layout === layout) books.push(this.#proof.volume.book);
@@ -472,6 +478,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     void this.#readLinks();
     void this.#thicken();
     return result;
+  }
+
+  /** Where a caret can stand on every page, once `setText` has been called for the present layout. */
+  get carets(): readonly PageCarets[] {
+    return this.#carets?.of === this.#volume.layout ? this.#carets.pages : [];
   }
 
   /**
