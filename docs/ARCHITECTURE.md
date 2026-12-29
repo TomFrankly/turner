@@ -19,7 +19,9 @@ source text ──gutenberg──▶ Book ──typeset──▶ LaidOutBook ─
 | `@turner/book`        | Three.js book: binding, page blocks, page textures, page turning | core, paper, scene             |
 | `@turner/scene`       | Desk, light, dust, camera, post-processing                       | core                           |
 | `@turner/reading`     | One book being read on a desk or in the air, inside any host     | book, scene, typeset           |
-| `@turner/experience`  | Shelves and book in one element, with their controls             | reading, shelf, library, cover |
+| `@turner/cabinet`     | Three.js: filing cabinets of notebooks, and browsing in them     | library, cover, shelf, scene   |
+| `@turner/editing`     | Writing in an open book                                          | reading, typeset               |
+| `@turner/experience`  | Shelves or cabinets and a book in one element, with controls     | reading, shelf, cabinet, cover |
 | `@turner/reader`      | The app: one book on a desk, and its address                     | experience                     |
 | `@turner/library-app` | The app: a shelf of books to read, and its address               | experience                     |
 
@@ -163,8 +165,11 @@ WebAssembly is needed either way: `requireWebAssembly()` explains itself if it i
 the pictures in a text are not at plain URLs.
 
 Phones end a page that takes too much memory. `QUALITY` in `@turner/scene` says how much each quality may spend on pages,
-covers, shadows and the picture itself; `low` is for devices with a coarse pointer. Whatever has been sent to the graphics card is let go of in main memory, and while a book is read in the
-air the buffers for drawing the shelves are given back.
+covers, shadows and the picture itself; `low` is for devices with a coarse pointer. Whatever has been sent to the
+graphics card is let go of in main memory, and while a book is read in the air the buffers for drawing the shelves are
+given back. In Chromium at 390 × 660 px and 3 device pixels per pixel, with the sample collections, the shelves in their
+room take about 240 MB and a filing cabinet 170 MB; an open book after 50 turns 450 MB, an open notebook after 20
+turns 290 MB.
 
 ## A library in one element
 
@@ -186,6 +191,7 @@ const library = new LibraryExperience(element, {
   comeBack: true, // begins with the book that was open when the page was last in use
   memoryPrefix: 'one-of-several', // keeps the choices about these shelves apart from those of others
   way: 'auto', // or 'full', 'light'; left out, it is 'light' and the reader is not offered the choice
+  saver: (book) => saverFor(book.id), // a `BookSaver`, for books that the reader may write in
 });
 library.setBooks(books); // when they change; waits until no book is in hand
 library.setMood('evening');
@@ -203,8 +209,26 @@ or when a book is taken, whichever is first. Nothing is drawn while nothing chan
 book in the air. At the desk, where dust and candle move, about 15 pictures a second are drawn when the reader has done
 nothing for four seconds.
 
-`apps/library` has two collections, the classics listed in
-`books/library.json` and the notes in `notes/`, and changes between them with `setBooks`.
+`apps/library` has three collections: the classics listed in `books/library.json`, the notes in `notes/`, and invented
+notes in a filing cabinet, from `packages/notes/fixtures/cabinet`. It changes between the first two with `setBooks`.
+
+**A filing cabinet** takes the place of the shelves with `furnishing: 'cabinet'` and a `filing`, which says what is in
+which drawer and folder; see [BOOKSHELF.md](BOOKSHELF.md#the-filing-cabinet). Reading, the desk, light, quality and
+place-keeping are the same for both. What differs between them is behind `Furniture` (`furniture.ts`), which `Bookshelf`
+and `FilingCabinet` implement; the code of the cabinet is fetched only where there is one. Back, by its button, Escape or
+a pinch, goes one step: from the notebook to its folder, the drawer, the room. With `comeBack`, a page that is loaded again
+begins in the same drawer and folder, or with the notebook that was open.
+
+**Writing** is offered in a book for which there is a `saver`, if `loadText` gives the book itself, not a URL, and it has
+blocks marked `editable`. A `Writer` of `@turner/editing` then works on the open session, and `Writing` in this package
+begins and ends it. The book is put back only after the last words have been handed over. If the saver fails for good, the
+book can only be read from then on, and its message is shown.
+Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its own to close, which ends the writing, and
+the next Escape puts the book back.
+
+**Type** is the reader's choice, and the size holds for every book. Typeface and paper (plain, ruled or dotted) are
+remembered apart for notes in a cabinet, so that they can be in handwriting and novels in print. A reader's own TTF or OTF
+file is kept in IndexedDB of the browser (`ownHand` in `@turner/reading`) and is not sent anywhere.
 
 **The full way** has two rooms, the library and the study, on one renderer. Drawing both in one scene would double the
 lights in every material, so they are joined by a turn of the reader's head instead (`Passage`):

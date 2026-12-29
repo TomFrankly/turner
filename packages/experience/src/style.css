@@ -476,6 +476,13 @@
   color: var(--gilt);
   border-radius: 4px;
 }
+.panel .own {
+  width: 100%;
+  height: auto;
+  padding: 0.5rem 0.2rem;
+  font-size: 1rem;
+  font-style: italic;
+}
 .panel button:hover {
   background: rgb(241 228 204 / 9%);
 }
@@ -711,7 +718,7 @@
 .in-hand[data-shown] {
   opacity: 1;
 }
-:is(.whereabouts, .in-hand) :is(.back, .page) {
+:is(.whereabouts, .in-hand) :is(.back, .page, .write) {
   padding: 0.4rem 0.9rem;
   font-style: italic;
   color: rgb(241 228 204 / 85%);
@@ -720,27 +727,94 @@
   border-radius: 2rem;
   transition: color 200ms;
 }
-.in-hand :is(.back, .page) {
+.in-hand :is(.back, .more) {
   position: absolute;
   top: calc(0.7rem + env(safe-area-inset-top));
 }
 .in-hand .back {
   left: max(0.8rem, env(safe-area-inset-left));
 }
-.in-hand .page {
+.in-hand .more {
   right: max(0.8rem, env(safe-area-inset-right));
+  display: flex;
+  gap: 0.5rem;
+}
+.in-hand .write[hidden],
+[data-writing] .in-hand :is(.back, .more) {
+  display: none;
 }
 :is(.whereabouts, .in-hand) .back::before {
   content: '←';
   margin-right: 0.5em;
   font-style: normal;
 }
-:is(.whereabouts, .in-hand) :is(.back, .page):is(:hover, :focus-visible) {
+:is(.whereabouts, .in-hand) :is(.back, .page, .write):is(:hover, :focus-visible) {
   color: var(--paper);
 }
-.in-hand[data-shown] :is(.back, .page, .note[data-shown] > *) {
+.in-hand[data-shown] :is(.back, .page, .write, .note[data-shown] > *) {
   pointer-events: auto;
 }
+.writing-bar {
+  position: absolute;
+  top: calc(0.7rem + env(safe-area-inset-top));
+  left: 50%;
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem 0.8rem;
+  width: max-content;
+  max-width: calc(100cqw - 1rem);
+  translate: -50%;
+}
+[data-writing] .writing-bar {
+  display: flex;
+}
+.writing-bar .tools {
+  display: flex;
+  align-items: center;
+  padding: 0.15rem 0.35rem;
+  background: rgb(14 9 6 / 86%);
+  border-radius: 2rem;
+}
+.writing-bar button {
+  min-width: 2rem;
+  padding: 0.3rem 0.4rem;
+  text-align: center;
+  color: rgb(241 228 204 / 85%);
+  border-radius: 1rem;
+}
+.writing-bar .done {
+  margin-right: 0.3rem;
+  padding-inline: 0.8rem;
+  font-style: italic;
+  color: var(--gilt);
+}
+.writing-bar [data-tool='bold'] {
+  font-weight: 700;
+}
+.writing-bar [data-tool='italic'] {
+  font-style: italic;
+}
+.writing-bar button:is(:hover, :focus-visible) {
+  color: var(--paper);
+}
+.writing-bar button[aria-pressed='true'] {
+  color: var(--night);
+  background: var(--gilt);
+}
+.writing-bar button[aria-disabled='true'] {
+  opacity: 0.35;
+}
+.writing-bar .state {
+  padding: 0.2rem 0.7rem;
+  font-size: 0.86em;
+  font-style: italic;
+  color: rgb(241 228 204 / 85%);
+  background: rgb(14 9 6 / 62%);
+  border-radius: 1rem;
+}
+
 .note {
   position: absolute;
   inset: auto 0 0;
@@ -767,6 +841,38 @@
 }
 
 @container turner (max-width: 40rem) {
+  /* The words would lie over the head of the page. */
+  .in-hand .page span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .in-hand .page::before {
+    content: '↗';
+    font-style: normal;
+  }
+  [data-writing] .controls {
+    display: none;
+  }
+  .writing-bar {
+    width: calc(100cqw - 1rem);
+  }
+  .writing-bar .tools {
+    flex: 1 1 100%;
+  }
+  .writing-bar button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 0;
+  }
+  .writing-bar .done {
+    flex: none;
+    padding-inline: 0.6rem;
+  }
+  /* It would lie over the page, where there is always something to read. */
+  .writing-bar .state[data-state='saved'] {
+    clip-path: inset(50%);
+    position: absolute;
+  }
   .controls {
     padding-inline: 1.2rem;
   }
@@ -838,10 +944,10 @@
     grid-template-columns: auto 1.8rem 1fr 1.8rem;
   }
   /* Of two buttons only one has room for its words; the arrow says enough. */
-  .in-hand:has(.page) .back {
+  .in-hand .back {
     font-size: 0;
   }
-  .in-hand:has(.page) .back::before {
+  .in-hand .back::before {
     margin: 0;
     font-size: 1rem;
   }

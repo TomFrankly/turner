@@ -12,6 +12,21 @@ Closing the book returns it to its place on the shelf in both. In `npm run dev:l
 “Shelves”, and `?way=full` or `?way=light` in the address decides for a reader who has not. The desk is fetched only for
 the full way, once the shelves are in view; until it has come, or if it cannot, books open the light way.
 
+## The filing cabinet
+
+Notes can be kept in a filing cabinet instead: a drawer for each tag, in it coloured folders for ranges of the alphabet,
+and in these the notes as spiral notebooks. A note with several tags is in several drawers, and one without is under
+“Unfiled”. `npm run dev:library` shows one with invented notes under “Filing cabinet”, or at `?shelves=cabinet`.
+
+| To               | Do this                                                      |
+| ---------------- | ------------------------------------------------------------ |
+| Go in            | Click a drawer, a folder, a notebook; or spread two fingers  |
+| Go back one step | Press `Esc`, click beside it, use the button above, or pinch |
+| Look along       | Drag, swipe or scroll                                        |
+| Find a note      | Type its title                                               |
+
+`file` of `@turner/library` sorts notes into drawers and folders.
+
 ## Parts
 
 ```
@@ -22,8 +37,9 @@ source ──▶ ShelfBook[] ──arrange──▶ LibraryArrangement ──▶
 | -------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `@turner/library`    | Sources (JSON, SQLite, Notion rows), derived book sizes, sorting, grouping, arrangement. No DOM, no three.js |
 | `@turner/shelf`      | Three.js: bookcases, books, browsing and taking a book down                                                  |
+| `@turner/cabinet`    | Three.js: filing cabinets, their drawers and folders, and browsing them                                      |
 | `@turner/reading`    | Opens a book, on the desk or in the air                                                                      |
-| `@turner/experience` | The shelf and the open book together, in any element                                                         |
+| `@turner/experience` | The shelf or cabinet and the open book together, in any element                                              |
 | `apps/library`       | The same as a page of its own                                                                                |
 | `apps/notion`        | The library as a Notion custom block                                                                         |
 

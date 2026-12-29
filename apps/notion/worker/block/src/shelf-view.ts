@@ -58,6 +58,7 @@ export const createShelfView: CreateLibraryView = (container, services) => {
       artwork: ownJackets,
       canRead: ({ id }) => (books.get(id) as PageBook | undefined)?.readable ?? false,
       loadText: ({ id }) => services.loadBook(id),
+      saver: ({ id }) => services.saver(id),
       loadImage: ({ id }, src) => services.loadImage(id, src),
       coverUrl: (id, failed) => services.coverUrl(id, failed).then(fetchable),
       iconUrl: (id, failed) => services.iconUrl(id, failed).then(fetchable),

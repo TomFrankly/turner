@@ -28,6 +28,10 @@ export class Hints {
     }, afterMs);
   }
 
+  knows(skill: string): boolean {
+    return this.#learned.has(skill);
+  }
+
   learned(skill: string): void {
     if (this.#current === skill) this.withdraw();
     if (this.#learned.has(skill)) return;

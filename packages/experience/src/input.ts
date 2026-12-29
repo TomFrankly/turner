@@ -10,6 +10,8 @@ export interface Commands {
   light?: (() => void) | undefined;
   sound(): void;
   type(): void;
+  /** Left out where nothing can be written. */
+  write?: (() => void) | undefined;
   larger(): void;
   smaller(): void;
 }
@@ -28,6 +30,7 @@ const KEYS: Record<string, keyof Commands> = {
   l: 'light',
   s: 'sound',
   t: 'type',
+  w: 'write',
   '+': 'larger',
   // The same key without Shift.
   '=': 'larger',

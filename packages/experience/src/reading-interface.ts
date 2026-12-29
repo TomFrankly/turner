@@ -2,7 +2,9 @@ import type { TocEntry } from '@turner/core';
 import {
   changeType,
   keepTypeChoices,
+  type Letters,
   memory,
+  ownHand,
   type ReadingSession,
   type TypeChoices,
 } from '@turner/reading';
@@ -22,6 +24,8 @@ export interface ReadingInterfaceOptions {
   /** Whose keys are listened to: the window, for a page that is all book. */
   keys: EventTarget;
   type: TypeChoices;
+  /** What the choice of typeface and paper is remembered for. Default `print`. */
+  letters?: Letters;
   sounds: Sounds;
   hints: Hints;
   /** Escape, with no panel left to close. */
@@ -30,6 +34,8 @@ export interface ReadingInterfaceOptions {
   beforeNext?: () => boolean;
   /** Changes the light, where that can be seen. */
   light?: (() => void) | undefined;
+  /** Begins to write in the book, where that can be done. */
+  write?: () => void;
   /** Told of every choice of type. */
   onType?: (type: TypeChoices) => void;
 }
@@ -39,7 +45,10 @@ export class ReadingInterface {
   readonly #options: ReadingInterfaceOptions;
   readonly #controls: Controls;
   readonly #contents = new Contents((entry) => this.#choose(entry));
-  readonly #typePanel = new TypePanel((key, by) => this.#setType(changeType(this.#type, key, by)));
+  readonly #typePanel = new TypePanel(
+    (key, by) => this.#setType(changeType(this.#type, key, by)),
+    (file) => void this.#useHand(file),
+  );
   readonly #presence: Presence;
   readonly #spoken = element('div', {
     class: 'spoken',
@@ -83,6 +92,7 @@ export class ReadingInterface {
         this.#presence.show(2500);
       },
       type: () => this.#showType(!this.#typePanel.open),
+      write: options.write,
       larger: () => this.#setType(changeType(this.#type, 'size', 1)),
       smaller: () => this.#setType(changeType(this.#type, 'size', -1)),
     };
@@ -204,10 +214,21 @@ export class ReadingInterface {
     this.#presence.hold(this.#contents.open || this.#typePanel.open || this.#scrubbing);
   }
 
+  async #useHand(file: File): Promise<void> {
+    try {
+      const { missing } = await ownHand.choose(file);
+      if (this.#abort.signal.aborted) return;
+      const remark = missing && 'What it lacks is taken from another typeface.';
+      this.#setType({ ...this.#type, typeface: 'personal' }, remark);
+    } catch (error) {
+      this.#typePanel.setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   /** Any setting may be changed again before the last change has been carried out. */
-  #setType(type: TypeChoices): void {
+  #setType(type: TypeChoices, remark = ''): void {
     this.#type = type;
-    keepTypeChoices(type);
+    keepTypeChoices(type, this.#options.letters);
     this.#options.onType?.(type);
     this.#typePanel.setChoices(type);
     this.#typePanel.setStatus('Setting the type…');
@@ -215,7 +236,7 @@ export class ReadingInterface {
       if (this.#type === type) this.#typePanel.setStatus(message);
     };
     this.#options.session.setType(type).then(
-      () => done(''),
+      () => done(remark),
       (error: unknown) => {
         console.error(error);
         done('The type could not be set this way.');
