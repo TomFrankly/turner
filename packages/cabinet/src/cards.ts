@@ -53,23 +53,27 @@ export function setTitle(
   text: string,
   box: { width: number; height: number },
   measure: (text: string) => number,
+  options: {
+    /** All of it, however small, with every space where it was put. */
+    whole?: boolean;
+  } = {},
 ): { lines: string[]; size: number } {
-  const words = text.trim().split(/\s+/);
+  const all = options.whole ? text : text.trim().replace(/\s+/g, ' ');
   const LEADING = 1.06;
   const sizeOf = (lines: string[]) =>
     Math.min(
       (box.height / lines.length / LEADING) * (lines.length === 1 ? 0.8 : 1),
       ...lines.map((line) => box.width / Math.max(1e-6, measure(line))),
     );
-  let best = { lines: [text.trim()], size: sizeOf([text.trim()]) };
-  for (let i = 1; i < words.length; i++) {
-    const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+  let best = { lines: [all], size: sizeOf([all]) };
+  for (const { index } of all.trimEnd().matchAll(/\s/g)) {
+    const lines = [all.slice(0, index), all.slice(index + 1)];
     const size = sizeOf(lines);
     if (size > best.size * 1.08) best = { lines, size };
   }
   // Smaller than this nobody could read it: better a part of it.
   const least = box.height * 0.27;
-  if (best.size >= least) return best;
+  if (best.size >= least || options.whole) return best;
   const lines = best.lines.map((line) => {
     if (measure(line) * least <= box.width) return line;
     let end = line.length - 1;
@@ -79,13 +83,24 @@ export function setTitle(
   return { lines, size: least };
 }
 
-/** The card on a drawer: the tag's icon and title, a stripe in its colour, and how many notes there are. */
+/** Where the letters of a card are, in pixels from its upper left corner. */
+export interface CardLayout {
+  /** The place between letters that is nearest to a point. */
+  offsetAt(x: number, y: number): number;
+}
+
+/**
+ * The card on a drawer: the tag's icon and title, a stripe in its colour, and how many notes there are.
+ *
+ * @param writing if the title is being written: offsets in it, and whether the caret is to be seen
+ */
 export function paintCard(
   ctx: Context2D,
   { width, height }: Rect,
-  drawer: Pick<DrawerPlan, 'title' | 'icon' | 'color' | 'count'>,
+  drawer: Pick<DrawerPlan, 'title' | 'icon' | 'color'> & { count?: number },
   picture?: CoverImage,
-): void {
+  writing?: { selection: readonly [number, number]; caret: boolean },
+): CardLayout {
   ctx.fillStyle = '#e9dfc6';
   ctx.fillRect(0, 0, width, height);
   const unit = height / 100;
@@ -112,7 +127,7 @@ export function paintCard(
     ctx.drawImage(bitmap, left + (across - w) / 2, (height - h) / 2, w, h);
     left += across + 9 * unit;
   }
-  const count = String(drawer.count);
+  const count = drawer.count === undefined ? '' : String(drawer.count);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'right';
   ctx.fillStyle = '#7d6a55';
@@ -120,19 +135,75 @@ export function paintCard(
   ctx.fillText(count, width - 9 * unit, height - 11 * unit);
   const right = width - 14 * unit - ctx.measureText(count).width;
 
-  ctx.fillStyle = '#231b15';
   ctx.textAlign = 'left';
   ctx.font = serif(100);
   const { lines, size } = setTitle(
-    drawer.title || 'Untitled',
+    writing ? drawer.title : drawer.title || 'Untitled',
     { width: right - left, height: 84 * unit },
     (text) => ctx.measureText(text).width / 100,
+    { whole: writing !== undefined },
   );
   ctx.font = serif(size);
-  lines.forEach((line, i) => {
+  // Lines are parted by one character each.
+  let start = 0;
+  const placed = lines.map((line, i) => {
+    const from = start;
+    start += line.length + 1;
     const middle = height / 2 + (i - (lines.length - 1) / 2) * 1.06 * size;
-    ctx.fillText(line, left, middle + size * 0.31);
+    return { line, from, middle };
   });
+  if (writing) paintSelection(ctx, placed, left, size, writing);
+  ctx.fillStyle = '#231b15';
+  for (const { line, middle } of placed) ctx.fillText(line, left, middle + size * 0.31);
+  return {
+    offsetAt(x, y) {
+      const near = placed.reduce((a, b) =>
+        Math.abs(b.middle - y) < Math.abs(a.middle - y) ? b : a,
+      );
+      ctx.save();
+      ctx.font = serif(size);
+      const stops = stopsOf(near.line);
+      const widths = stops.map((stop) => ctx.measureText(near.line.slice(0, stop)).width);
+      ctx.restore();
+      let best = 0;
+      widths.forEach((w, i) => {
+        if (Math.abs(left + w - x) < Math.abs(left + widths[best]! - x)) best = i;
+      });
+      return near.from + stops[best]!;
+    },
+  };
+}
+
+/** Places in a text where a caret can stand: not within what is seen as one character. */
+function stopsOf(text: string): number[] {
+  const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+  return [...Array.from(letters, ({ index }) => index), text.length];
+}
+
+function paintSelection(
+  ctx: Context2D,
+  lines: readonly { line: string; from: number; middle: number }[],
+  left: number,
+  size: number,
+  { selection, caret }: { selection: readonly [number, number]; caret: boolean },
+): void {
+  const [from, to] = [Math.min(...selection), Math.max(...selection)];
+  for (const { line, from: first, middle } of lines) {
+    const last = first + line.length;
+    if (to < first || from > last) continue;
+    const xOf = (offset: number) => {
+      const within = Math.min(line.length, Math.max(0, offset - first));
+      return left + ctx.measureText(line.slice(0, within)).width;
+    };
+    const top = middle - size * 0.5;
+    if (from !== to) {
+      ctx.fillStyle = 'rgb(70 110 170 / 0.32)';
+      ctx.fillRect(xOf(from), top, xOf(to) - xOf(from), size);
+    } else if (caret) {
+      ctx.fillStyle = '#231b15';
+      ctx.fillRect(xOf(from) - size * 0.02, top, Math.max(2, size * 0.045), size);
+    }
+  }
 }
 
 /** What is stuck on the tab of a folder, cm. */

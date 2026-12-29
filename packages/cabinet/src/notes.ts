@@ -38,6 +38,13 @@ export function describe(book: ShelfBook): Note {
   };
 }
 
+/** Id of the notebook in which a new note is begun. */
+export const BLANK_NOTE = 'blank-note';
+
+/** Bare card, until the reader chooses a colour. */
+export const blankNote = (): Note =>
+  describe({ id: BLANK_NOTE, title: '', author: '', wordCount: 0, color: '#c9a86a' });
+
 const largest = notebookBox(notebookDimensions(LEAVES.most));
 /** What the thickest notebook takes up, coil included, cm. */
 export const LARGEST: BookSize = {

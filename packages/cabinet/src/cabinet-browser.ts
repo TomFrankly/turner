@@ -1,4 +1,3 @@
-import type { BookSize } from '@turner/core';
 import { Spring } from '@turner/scene';
 import type { Pose } from '@turner/shelf';
 import { pose } from '@turner/shelf/parts';
@@ -12,8 +11,10 @@ import {
   Vector2,
   Vector3,
 } from 'three';
+import type { BookSize, ShelfBook } from '@turner/core';
 import { type CabinetScene, sameTarget } from './cabinet-scene.ts';
-import { TRAY, type Viewport } from './layout.ts';
+import { CABINET, TRAY, type Viewport } from './layout.ts';
+import { BLANK_NOTE } from './notes.ts';
 import type {
   CabinetBrowserEventMap,
   CabinetItem,
@@ -29,6 +30,7 @@ import {
   FIELD_OF_VIEW,
   roomReach,
   heldBefore,
+  labelView,
   roomView,
   standpoint,
   type View,
@@ -98,6 +100,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private readonly raycaster = new Raycaster();
   private held: { id: string; taken: TakenNotebook } | null = null;
   private filing: unknown;
+  /** Where in the text of a card a drag over it began. */
+  private anchor: number | null = null;
 
   constructor(options: CabinetBrowserOptions) {
     super();
@@ -133,18 +137,28 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       label: cabinet.labelOf(target),
       inView: this.sees(cabinet.anchorOf(target)),
     });
-    if (at.level === 'room')
-      return drawers.map(({ id, count }) => item({ kind: 'drawer', drawerId: id }, count));
+    const { canMakeNotes, canMakeDrawers } = cabinet;
+    if (at.level === 'room') {
+      const its = drawers.map(({ id, count }) => item({ kind: 'drawer', drawerId: id }, count));
+      return canMakeDrawers ? [...its, item({ kind: 'label', drawerId: null, slot: 0 }, 0)] : its;
+    }
     const { drawerId } = at;
+    if (at.level === 'label' || drawerId === null) return [];
     const folders = drawers.find(({ id }) => id === drawerId)?.folders ?? [];
-    if (at.level === 'drawer')
-      return folders.map(({ id, bookIds }) =>
-        item({ kind: 'folder', drawerId, folderId: id }, bookIds.length),
-      );
+    if (at.level === 'drawer') {
+      const its = folders
+        .filter(({ bookIds }) => bookIds.length)
+        .map(({ id, bookIds }) => item({ kind: 'folder', drawerId, folderId: id }, bookIds.length));
+      if (canMakeNotes) its.push(item({ kind: 'blank', drawerId }, 0));
+      if (cabinet.canName(drawerId)) its.push(item({ kind: 'label', drawerId }, 0));
+      return its;
+    }
     const { folderId } = at;
-    return (folders.find(({ id }) => id === folderId)?.bookIds ?? [])
+    const its = (folders.find(({ id }) => id === folderId)?.bookIds ?? [])
       .filter((bookId) => cabinet.book(bookId))
       .map((bookId) => item({ kind: 'notebook', drawerId, folderId, bookId }, 1));
+    if (canMakeNotes) its.push(item({ kind: 'blank', drawerId, folderId }, 0));
+    return its;
   }
 
   /** Fits the views to the element. */
@@ -175,10 +189,17 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     if (!samePlace(before, place)) this.focused = null;
     this.pointed = true;
     cabinet.hover(null);
-    if (place.level === 'room') {
+    if (place.level === 'label') {
+      cabinet.christen(place.slot ?? 0);
+      if (place.drawerId !== null) cabinet.open(null, options);
+      cabinet.pull(place.drawerId, options);
+    } else if (place.level === 'room') {
       cabinet.pull(null, options);
       // Before the drawer that one has come from.
-      const slot = before.level === 'room' ? undefined : cabinet.slotOf(before.drawerId);
+      const slot =
+        before.level === 'room' || before.drawerId === null
+          ? undefined
+          : cabinet.slotOf(before.drawerId);
       if (slot) this.along = slot.x;
       else if (before.level === 'room') {
         const reach = this.reach();
@@ -209,7 +230,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   back(): boolean {
     const { at } = this;
     if (at.level === 'room') return false;
-    return this.go(at.level === 'drawer' ? ROOM : { level: 'drawer', drawerId: at.drawerId });
+    if (at.level === 'drawer' || at.drawerId === null) return this.go(ROOM);
+    return this.go({ level: 'drawer', drawerId: at.drawerId });
   }
 
   /** Brings something at the current level into view and points at it, as the keyboard does. */
@@ -227,11 +249,9 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       if (index === null) return;
       cabinet.riffle(target.folderId);
       this.along = cabinet.contents!.footOf(index);
-    } else if (target.kind === 'notebook' && at.level === 'folder' && cabinet.fan) {
+    } else if (at.level === 'folder' && cabinet.fan) {
       const { fan } = cabinet.fan;
-      const k = this.items.findIndex(
-        (item) => item.target.kind === 'notebook' && item.target.bookId === target.bookId,
-      );
+      const k = this.items.findIndex((item) => sameTarget(item.target, target));
       const row = Math.floor(k / fan.columns) / Math.max(1, fan.rows - 1);
       this.along = row * this.reach();
     }
@@ -243,8 +263,53 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     if (target.kind === 'drawer') this.go({ level: 'drawer', drawerId: target.drawerId });
     else if (target.kind === 'folder')
       this.go({ level: 'folder', drawerId: target.drawerId, folderId: target.folderId });
+    else if (target.kind === 'blank') this.newNote(target);
+    else if (target.kind === 'label') this.write(target.drawerId, target.slot);
     else if (this.onSelect) this.onSelect(target.bookId, target.drawerId);
     else this.take(target.bookId, { drawerId: target.drawerId });
+  }
+
+  /**
+   * Takes the blank notebook, by default that of the folder or drawer where the reader is, and says so with `newnote`.
+   * False if there is none.
+   */
+  newNote(from: { drawerId?: string; folderId?: string } = {}): boolean {
+    const { at, cabinet } = this;
+    const drawerId = from.drawerId ?? (at.level === 'room' ? null : at.drawerId);
+    if (!cabinet.canMakeNotes || this.held || drawerId === null) return false;
+    const folderId = from.folderId ?? (at.level === 'folder' ? at.folderId : undefined);
+    if (!this.exists({ level: 'drawer', drawerId })) return false;
+    const taken = this.take(BLANK_NOTE, { drawerId });
+    this.dispatchEvent({ type: 'newnote', drawerId, ...(folderId && { folderId }), taken });
+    return true;
+  }
+
+  /**
+   * The notebook in the hand is this note from now on, and goes back to where that is filed: a blank one that has been
+   * written in, or a note that its source has given another id. The filing may tell of the note before or after.
+   */
+  adopt(book: ShelfBook): void {
+    if (!this.held) return;
+    this.cabinet.adopt(this.held.id, book);
+    this.held.id = book.id;
+  }
+
+  /** Goes close to the card of a drawer, or of one nobody uses yet, and says so with `label`. */
+  write(drawerId: string | null, slot = 0): boolean {
+    const { cabinet } = this;
+    if (drawerId === null ? !cabinet.canMakeDrawers : !cabinet.canName(drawerId)) return false;
+    if (!this.go({ level: 'label', drawerId, ...(drawerId === null && { slot }) })) return false;
+    this.dispatchEvent({ type: 'label', drawerId });
+    return true;
+  }
+
+  /**
+   * The place between the letters of the label draft that is nearest to a point in the window, in CSS pixels; null
+   * beside the card.
+   */
+  labelPointToOffset(clientX: number, clientY: number): number | null {
+    this.track({ clientX, clientY });
+    return this.offsetUnder();
   }
 
   /** Goes to the folder that a note is in, by default in the drawer that is open if it is there. */
@@ -338,26 +403,42 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     this.filing = filing;
     this.focused = null;
     this.pointed = true;
-    const { at } = this;
-    if (!this.exists(at)) {
+    const { at, cabinet } = this;
+    let now = at;
+    if (at.level !== 'room' && at.drawerId !== null) {
+      const drawerId = cabinet.heirOf(at.drawerId);
+      // What is in the hand may have taken its folder along.
+      if (at.level === 'folder')
+        now = { ...at, drawerId, folderId: cabinet.openFolder ?? at.folderId };
+      else now = { ...at, drawerId };
+    }
+    if (!this.exists(now)) {
       const drawer: CabinetPlace =
-        at.level === 'folder' ? { level: 'drawer', drawerId: at.drawerId } : ROOM;
+        now.level === 'folder' ? { level: 'drawer', drawerId: now.drawerId } : ROOM;
       this.go(this.exists(drawer) ? drawer : ROOM);
+    } else if (!samePlace(at, now)) {
+      this.at = now;
+      this.dispatchEvent({ type: 'placechange', place: now });
     }
     this.clamp();
   }
 
   private exists(place: CabinetPlace): boolean {
     if (place.level === 'room') return true;
+    if (place.level === 'label' && place.drawerId === null)
+      return this.cabinet.plan.blanks[place.slot ?? 0] !== undefined;
     const drawer = this.cabinet.filing.drawers.find(({ id }) => id === place.drawerId);
-    if (place.level === 'drawer') return drawer !== undefined;
+    if (place.level !== 'folder') return drawer !== undefined;
     return drawer?.folders.some(({ id }) => id === place.folderId) ?? false;
   }
 
   /** The view that the camera is on its way to. */
   private goal(): View {
     const { at, cabinet, viewport, along } = this;
-    if (at.level !== 'room') {
+    if (at.level === 'label') {
+      const card = cabinet.cardOf(at);
+      if (card) return labelView(card, viewport);
+    } else if (at.level !== 'room') {
       if (at.level === 'folder' && cabinet.fan)
         return fanView(cabinet.fan.frame, cabinet.fan.fan, viewport, along);
       const slot = cabinet.slotOf(at.drawerId);
@@ -371,6 +452,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     const { at, cabinet, viewport } = this;
     if (at.level === 'drawer') return TRAY.length;
     if (at.level === 'folder') return cabinet.fan ? fanOverflow(cabinet.fan.fan, viewport) : 0;
+    if (at.level === 'label') return 0;
     return roomReach(cabinet.plan, viewport, roomView(cabinet.plan, viewport).extent);
   }
 
@@ -430,9 +512,18 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return this.cabinet.pick(this.raycaster);
   }
 
+  private offsetUnder(beyond = false): number | null {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    return this.cabinet.offsetUnder(this.raycaster, beyond);
+  }
+
   private trace(): void {
     if (!this.pointing) {
       if (!this.focused) this.cabinet.hover(null);
+      return;
+    }
+    if (this.at.level === 'label') {
+      this.element.style.cursor = this.offsetUnder() === null ? '' : 'text';
       return;
     }
     const target = this.offered(this.aim());
@@ -446,15 +537,23 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     const { at } = this;
     if (!target || at.level === 'room') return target;
     if (target.kind === 'drawer' && target.drawerId === at.drawerId) return null;
+    // Blank drawers are for those who look at the cabinets.
+    if (target.kind === 'label' && target.drawerId === null) return null;
     if (at.level === 'folder' && target.kind === 'folder' && target.folderId === at.folderId)
       return null;
     return target;
   }
 
   private click(): void {
+    if (this.at.level === 'label') {
+      if (this.offsetUnder() === null) this.dispatchEvent({ type: 'dismiss' });
+      return;
+    }
     const target = this.aim();
     if (this.held) {
-      if (target?.kind !== 'notebook' || target.bookId !== this.held.id) this.dismiss();
+      const its =
+        target?.kind === 'blank' ? BLANK_NOTE : target?.kind === 'notebook' && target.bookId;
+      if (its !== this.held.id) this.dismiss();
       return;
     }
     const choice = this.offered(target);
@@ -483,7 +582,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   /** To the next drawer from a drawer, or from folder to folder. */
   private sidestep(by: number): void {
     const { at, cabinet } = this;
-    if (at.level === 'room') return;
+    if (at.level === 'room' || at.level === 'label') return;
     const { drawers } = cabinet.filing;
     const index = drawers.findIndex(({ id }) => id === at.drawerId);
     if (at.level === 'drawer') {
@@ -505,7 +604,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     this.stepped = true;
     if (!nearer) return void this.back();
     const target = this.offered(this.aim());
-    if (target && target.kind !== 'notebook') this.choose(target);
+    if (target?.kind === 'drawer' || target?.kind === 'folder') this.choose(target);
   }
 
   private track(event: { clientX: number; clientY: number }): Vector2 {
@@ -529,6 +628,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
         ...options,
       });
 
+    // Whatever drives the letters on a card keeps the focus, and phones their keyboard.
+    on('mousedown', (event) => {
+      if (this.at.level === 'label') event.preventDefault();
+    });
     on('pointerdown', (event) => {
       if (event.button !== 0) return;
       const at = this.track(event);
@@ -536,6 +639,9 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       this.drift = 0;
       if (this.pointers.size === 1) {
         this.pressed = { at, moved: false, last: event.timeStamp };
+        this.anchor = this.at.level === 'label' ? this.offsetUnder() : null;
+        if (this.anchor !== null)
+          this.dispatchEvent({ type: 'caret', anchor: this.anchor, offset: this.anchor });
       } else if (this.pressed) {
         this.pressed.moved = true;
         this.spread = this.fingers();
@@ -549,6 +655,12 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       const last = this.pointers.get(event.pointerId);
       if (!last || !this.pressed) return;
       this.pointers.set(event.pointerId, at);
+      if (this.anchor !== null) {
+        this.pressed.moved ||= at.distanceTo(this.pressed.at) >= DRAG;
+        const offset = this.offsetUnder(true)!;
+        this.dispatchEvent({ type: 'caret', anchor: this.anchor, offset });
+        return;
+      }
       if (this.pointers.size > 1) {
         const apart = this.fingers();
         if (!this.held) this.zoom(Math.log(apart / this.spread));
@@ -585,7 +697,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       const { moved, last, at: from } = this.pressed;
       this.pressed = null;
       this.pointed = true;
-      if (canceled) return;
+      if (canceled || this.anchor !== null) return void (this.anchor = null);
       if (!moved) return this.click();
       // Held still before letting go: no flick.
       if (event.timeStamp - last > 80) this.drift = 0;
@@ -641,6 +753,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       return;
     }
     if (this.held) return;
+    if (key.toLowerCase() === 'n') {
+      if (this.newNote()) event.preventDefault();
+      return;
+    }
     if (key === 'Enter' || key === ' ') {
       if (!this.focused) return;
       event.preventDefault();
@@ -674,12 +790,17 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   /** What is to the right or above, by its number among the items. */
   private neighbour(from: number, x: number, y: number): number {
     const { at, cabinet } = this;
-    const { rows } = cabinet.plan;
-    // Drawers are numbered down each cabinet, folders from front to back.
     if (at.level === 'room') {
-      const row = from % rows;
-      return y && (row - y < 0 || row - y >= rows) ? -1 : from + x * rows - y;
+      const places = this.items.map(({ target }) => cabinet.anchorOf(target));
+      const { x: across, y: up } = places[from]!;
+      const pitch = x ? CABINET.width : CABINET.pitch;
+      return places.findIndex((place) =>
+        x
+          ? Math.abs((place.x - across) * x - pitch) < 1 && Math.abs(place.y - up) < 1
+          : Math.abs((place.y - up) * y - pitch) < 1 && Math.abs(place.x - across) < 1,
+      );
     }
+    // Folders are numbered from front to back.
     if (at.level === 'drawer') return from + x + y;
     return from + x - y * (cabinet.fan?.fan.columns ?? 1);
   }
@@ -690,8 +811,9 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   }
 }
 
-const samePlace = (a: CabinetPlace, b: CabinetPlace): boolean =>
-  a.level === b.level &&
-  (a.level === 'room' ||
-    (a.drawerId === (b as typeof a).drawerId &&
-      (a.level === 'drawer' || a.folderId === (b as typeof a).folderId)));
+function samePlace(a: CabinetPlace, b: CabinetPlace): boolean {
+  if (a.level === 'room' || b.level === 'room') return a.level === b.level;
+  if (a.level !== b.level || a.drawerId !== b.drawerId) return false;
+  if (a.level === 'folder') return a.folderId === (b as typeof a).folderId;
+  return a.level === 'drawer' || (a.slot ?? 0) === ((b as typeof a).slot ?? 0);
+}

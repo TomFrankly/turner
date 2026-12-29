@@ -2,6 +2,7 @@ import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BookSize } from '@turner/core';
 import type { Pose } from '@turner/shelf';
 import { type Fan, LAYER } from './fan.ts';
+import { CARD } from './joinery.ts';
 import {
   CABINET,
   type CabinetPlan,
@@ -62,6 +63,25 @@ export function roomView(plan: CabinetPlan, viewport: Viewport, along = 0): View
 /** How far to either side there is something to see. */
 export function roomReach(plan: CabinetPlan, viewport: Viewport, extent: number): number {
   return Math.max(0, (plan.width + 12 - extent * aspectOf(viewport)) / 2);
+}
+
+/** Height of the table that folders are laid on, and how far its middle is behind the reader's eyes, cm. */
+const TABLE = { height: 74, behind: 72, least: 330 };
+
+/** Where the middle of the table top is: behind whoever looks at the cabinets, and out of the way of all drawers. */
+export function tableAt(plan: CabinetPlan, viewport: Viewport): Vector3 {
+  const { target, pitch, extent } = roomView(plan, viewport);
+  const eyes = target.z + distanceOf(extent) * Math.cos(pitch);
+  return new Vector3(0, TABLE.height, Math.max(TABLE.least, eyes + TABLE.behind));
+}
+
+/** Close to the card of a drawer. @param card its middle */
+export function labelView(card: Vector3, viewport: Viewport): View {
+  const aspect = aspectOf(viewport);
+  const extent = Math.max(24, (CARD.width + 5) / aspect);
+  // On a phone the lower half is behind the keyboard.
+  const lower = aspect < 0.8 ? 0.2 * extent : 1;
+  return { target: card.clone().add(new Vector3(0, -lower, 0)), pitch: 0.05, extent };
 }
 
 /** Over an open drawer. @param along distance of what is looked at from the inside of its face, cm */

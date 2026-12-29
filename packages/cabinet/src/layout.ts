@@ -77,9 +77,11 @@ export const legible = ({ height }: Viewport): number => Math.max(height / READA
 /**
  * Chooses how many drawers high the cabinets are, so that as much as possible can be read at once in a picture of the
  * given size and few drawers are left blank.
+ *
+ * @param spare how many are to be left blank at the least
  */
-export function planCabinets(count: number, viewport: Viewport): CabinetPlan {
-  const wanted = Math.max(1, count);
+export function planCabinets(count: number, viewport: Viewport, spare = 0): CabinetPlan {
+  const wanted = Math.max(1, count + spare);
   const aspect = viewport.width / viewport.height;
   let best = { rows: LOWEST, cost: Infinity };
   for (let rows = LOWEST; rows <= HIGHEST; rows++) {

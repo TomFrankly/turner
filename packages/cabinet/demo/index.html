@@ -27,6 +27,18 @@
         justify-content: center;
         pointer-events: none;
       }
+      #label {
+        position: fixed;
+        inset: 0 auto auto 0;
+        width: 1px;
+        opacity: 0;
+        border: 0;
+        padding: 0;
+        /* Smaller letters would have phones zoom in on them. */
+        font-size: 16px;
+        pointer-events: none;
+      }
+      label,
       select,
       #caption {
         font:
@@ -64,6 +76,10 @@
       </select>
       <select name="notes" aria-label="Notes">
         <option value="0">No notes</option>
+        <option value="1">1 note</option>
+        <option value="5">5 notes</option>
+        <option value="12">12 notes</option>
+        <option value="24">24 notes</option>
         <option value="30">30 notes</option>
         <option value="240">240 notes</option>
         <option value="2000">2,000 notes</option>
@@ -76,7 +92,13 @@
         <option value="room">Room</option>
         <option value="plain">Plain</option>
       </select>
+      <select name="view" aria-label="An open folder">
+        <option value="contents">Contents</option>
+        <option value="flick">Flick through</option>
+      </select>
+      <label><input type="checkbox" name="make" checked /> New notes and drawers</label>
     </form>
+    <input id="label" aria-label="Name of the drawer" autocomplete="off" />
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

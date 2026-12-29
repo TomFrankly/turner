@@ -1,6 +1,6 @@
 import type { BookSize, ShelfBook } from '@turner/core';
 import { type CoverImage, loadCoverImage, loadFonts } from '@turner/cover';
-import type { DrawerPlan, Filing } from '@turner/library';
+import { type DrawerPlan, type Filing, UNFILED_DRAWER } from '@turner/library';
 import { type Quality, QUALITY, Spring } from '@turner/scene';
 import type { Mood, Pose, RenewPicture } from '@turner/shelf';
 import {
@@ -15,6 +15,7 @@ import {
   Sheet,
   smooth,
   toReader,
+  type Walnut,
 } from '@turner/shelf/parts';
 import {
   Box3,
@@ -41,6 +42,7 @@ import { DrawerContents, type DrawerParts } from './drawer.ts';
 import { type Fan, fanOut, type FanPlace } from './fan.ts';
 import { arrange, departures, FLIGHT, flightPose, type Party, thumb, tick } from './flight.ts';
 import { Fronts } from './fronts.ts';
+import { WrittenCard } from './label.ts';
 import { CARD, CARD_HEIGHT, carcase, face, follower, hardware, runners, tray } from './joinery.ts';
 import {
   CABINET,
@@ -55,8 +57,18 @@ import {
 } from './layout.ts';
 import { PLACES } from './leaning.ts';
 import { Notebooks } from './notebooks.ts';
-import { composeNotebook, describe, type Note, PictureBox, sizeOf } from './notes.ts';
+import {
+  BLANK_NOTE,
+  blankNote,
+  composeNotebook,
+  describe,
+  type Note,
+  PictureBox,
+  sizeOf,
+} from './notes.ts';
+import { Seats } from './seats.ts';
 import { cutBoards, Oak } from './oak.ts';
+import { tableTop } from './table.ts';
 import { advance, direct, fanPose, handPose } from './reach.ts';
 import { Runner } from './runner.ts';
 import type {
@@ -64,9 +76,11 @@ import type {
   CabinetSceneOptions,
   CabinetTarget,
   CabinetView,
+  FolderView,
+  LabelDraft,
   TakenNotebook,
 } from './types.ts';
-import { distanceOf, fanFrame } from './views.ts';
+import { distanceOf, fanFrame, tableAt } from './views.ts';
 
 /** Resolution of what is lettered and printed, in pixels a cell or a centimetre, and how many fronts are kept. */
 const PRINT: Record<
@@ -85,6 +99,8 @@ const CARD_BYTES = 12e6;
 const NUDGE = 1.7;
 /** Share of the sun that falls on a fan, which the reader stands before: white labels would glare in all of it. */
 const SHADE = 0.42;
+/** Colour of a folder that is as new as what will be in it. */
+const BUFF = '#e2c48d';
 /** How much faster notebooks come out while one is waited for. */
 const HASTE = 1.5;
 /** Share of its way to the fan from which a notebook no longer moves with the drawer. */
@@ -172,8 +188,22 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   reducedMotion: boolean;
   /** Leaves as much time as possible to others who draw, by painting more slowly. */
   hurried = false;
+  /**
+   * What an open folder is laid on: see `CabinetSceneOptions.desk`. It stands behind the reader who looks at the
+   * cabinets, and is moved only when those are arranged anew.
+   */
+  readonly table = new Group();
 
-  private current: Filing;
+  private current!: Filing;
+  private readonly seats = new Seats();
+  private offers: { notes: boolean; drawers: boolean; names: boolean };
+  private view: FolderView;
+  private readonly blank = blankNote();
+  private readonly ownTable: InstancedMesh | null = null;
+  private written: WrittenCard | null = null;
+  private draft: LabelDraft | null = null;
+  /** The blank drawer that is being given a name, by its number among the blanks. */
+  private christened = 0;
   private viewport: Viewport;
   /** @internal */
   plan!: CabinetPlan;
@@ -235,7 +265,12 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     super();
     const quality = options.quality ?? 'medium';
     const plain = options.setting === 'plain';
-    this.current = options.filing;
+    this.offers = {
+      notes: options.canMakeNotes ?? false,
+      drawers: options.canMakeDrawers ?? false,
+      names: options.canRename ?? false,
+    };
+    this.view = options.folderView ?? 'contents';
     this.quality = QUALITY[quality];
     this.print = PRINT[quality];
     this.viewport = options.viewport ?? { width: 960, height: 600 };
@@ -258,7 +293,11 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.lights.setDusk(this.dusk.value);
     this.object.add(this.setting, this.lights, this.loose);
     if (this.atmosphere) this.object.add(this.atmosphere);
+    if (options.desk) this.table.add(options.desk);
+    else this.table.add((this.ownTable = tableTop(this.oak)));
+    this.object.add(this.table);
     this.know(options.books);
+    this.file(options.filing);
     this.furnish();
 
     const lettered = new Promise<void>((resolve) => (this.onLettered = resolve));
@@ -277,6 +316,45 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 
   get filing(): Filing {
     return this.current;
+  }
+
+  get folderView(): FolderView {
+    return this.view;
+  }
+
+  set folderView(view: FolderView) {
+    if (view === this.view) return;
+    this.view = view;
+    this.changed = true;
+  }
+
+  get canMakeNotes(): boolean {
+    return this.offers.notes;
+  }
+
+  set canMakeNotes(can: boolean) {
+    this.offer({ notes: can });
+  }
+
+  get canMakeDrawers(): boolean {
+    return this.offers.drawers;
+  }
+
+  set canMakeDrawers(can: boolean) {
+    this.offer({ drawers: can });
+  }
+
+  get canRename(): boolean {
+    return this.offers.names;
+  }
+
+  set canRename(can: boolean) {
+    this.offer({ names: can });
+  }
+
+  /** What the cabinets are made of. Its photographs are there once `ready` resolves, for others to share. */
+  get wood(): Walnut {
+    return this.oak;
   }
 
   /** Out of the cabinets, into the room, in world space. */
@@ -325,20 +403,40 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** Other notes, or others of them in the same drawers. Drawers and folders stay open if they are still there. */
   setFiling(filing: Filing, books: readonly ShelfBook[]): void {
     const { openDrawer, opened } = this;
+    const label = this.openLabel;
     const held = this.spreads.flatMap(({ sheets }) => sheets).find(({ hand }) => hand?.out);
     const hand = held?.hand ?? null;
     this.hover(null);
-    this.current = filing;
     this.know(books);
+    this.file(filing);
     this.furnish();
-    const plan = filing.drawers.find(({ id }) => id === openDrawer);
+    const plan =
+      openDrawer === null
+        ? undefined
+        : this.current.drawers.find(({ id }) => id === this.heirOf(openDrawer));
     if (!plan) return;
     this.pull(plan.id, { immediate: true });
-    if (!plan.folders.some(({ id }) => id === opened)) return;
-    this.open(opened, { immediate: true });
-    // What is in the hand stays there.
-    const again = held && this.looseOf(held.note.book.id);
+    const its = held?.note.book.id;
+    const filed =
+      its === undefined || its === BLANK_NOTE
+        ? undefined
+        : plan.folders.find(({ bookIds }) => bookIds.includes(its));
+    // What is held may be filed elsewhere from now on, as when its title has changed.
+    const folder =
+      opened === null
+        ? undefined
+        : filed && !holds(plan, opened, its!)
+          ? filed
+          : (plan.folders.find(({ id }) => id === opened) ??
+            plan.folders.find((each) => each.label === label));
+    if (!folder) return;
+    this.open(folder.id, { immediate: true });
+    if (!held) return;
+    // What is in the hand stays there. A note that the filing does not know of yet has the place of the blank one.
+    const again = this.looseOf(held.note.book.id) ?? this.looseOf(BLANK_NOTE);
     if (!again) return;
+    again.note = held.note;
+    again.size = held.size;
     again.hand = hand;
     again.visible = held.visible;
   }
@@ -347,8 +445,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   fit(viewport: Viewport): boolean {
     const { cabinets, rows } = this.plan;
     this.viewport = viewport;
-    const plan = planCabinets(this.current.drawers.length, viewport);
+    const plan = planCabinets(this.current.drawers.length, viewport, this.spareDrawers);
     if (plan.cabinets === cabinets && plan.rows === rows) {
+      this.table.position.copy(tableAt(plan, viewport));
       for (const { contents } of this.pulls) contents.arrange(this.leaving);
       for (const spread of this.spreads) {
         this.layFan(spread);
@@ -356,10 +455,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       }
       return false;
     }
-    this.setFiling(
-      this.current,
-      [...this.notes.values()].map(({ book }) => book),
-    );
+    this.refill();
     return true;
   }
 
@@ -370,12 +466,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** Notebooks are all of one format; thickness follows the length of the note. */
   sizeOf(bookId: string): BookSize | undefined {
     const note = this.notes.get(bookId);
-    return note && sizeOf(note);
+    return note ? sizeOf(note) : bookId === BLANK_NOTE ? sizeOf(this.blank) : undefined;
   }
 
   /** The folder that a note is in: in the given drawer, or else the one that is open, or else the first. */
   placeOf(bookId: string, drawerId?: string): { drawerId: string; folderId: string } | undefined {
     const wanted = drawerId ?? this.openDrawer;
+    if (bookId === BLANK_NOTE) {
+      const folders = this.current.drawers.find(({ id }) => id === wanted)?.folders ?? [];
+      const folder = folders.find(({ id }) => id === this.opened) ?? folders[0];
+      return folder && wanted ? { drawerId: wanted, folderId: folder.id } : undefined;
+    }
     let first: { drawerId: string; folderId: string } | undefined;
     for (const { id, folders } of this.current.drawers) {
       const folder = folders.find(({ bookIds }) => bookIds.includes(bookId));
@@ -390,6 +491,15 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   /** @internal */
   slotOf(drawerId: string): Slot | undefined {
     return this.plan.slots[this.indexOf(drawerId)];
+  }
+
+  /** @internal The place of the card that a label stands for. */
+  cardOf({ drawerId, slot }: { drawerId: string | null; slot?: number }): Vector3 | undefined {
+    const at = drawerId === null ? this.plan.blanks[slot ?? 0] : this.slotOf(drawerId);
+    if (!at) return undefined;
+    const out = this.pulls.find(({ plan }) => plan.id === drawerId)?.runner;
+    const z = CABINET.depth + (out?.isOut ? TRAVEL : 0) + FACE.thickness;
+    return new Vector3(at.x, faceFoot(at.row) + CARD_HEIGHT, z);
   }
 
   /** @internal The fan of the open folder. */
@@ -436,12 +546,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
               strike(ray, fanPose(place, frame, 1, size.height, inFan), size),
             );
         }
-        offer(distance, {
-          kind: 'notebook',
-          drawerId: pull.plan.id,
-          folderId,
-          bookId: note.book.id,
-        });
+        const { id: bookId } = note.book;
+        const where = { drawerId: pull.plan.id, folderId };
+        offer(
+          distance,
+          bookId === BLANK_NOTE
+            ? { kind: 'blank', ...where }
+            : { kind: 'notebook', ...where, bookId },
+        );
       }
     }
     for (const { plan, index, runner, contents } of this.pulls) {
@@ -457,17 +569,34 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
           folderId: plan.folders[hit.index]!.id,
         });
     }
-    this.current.drawers.forEach(({ id }, i) => {
-      const { x, row } = this.plan.slots[i]!;
-      // The nudge under the pointer does not count, so that nothing slips from under it.
-      const out = this.pulls.find(({ index }) => index === i)?.runner.x ?? 0;
+    const faceOf = ({ x, row }: Slot, out: number): Box3 => {
       const foot = faceFoot(row);
-      const box = new Box3(
+      return new Box3(
         new Vector3(x - FACE.width / 2, foot, CABINET.depth + out - (out > 1 ? 0 : 2)),
         new Vector3(x + FACE.width / 2, foot + FACE.height, CABINET.depth + out + FACE.thickness),
       );
-      offer(enter(ray.origin, ray.direction, box), { kind: 'drawer', drawerId: id });
+    };
+    this.current.drawers.forEach(({ id }, i) => {
+      const slot = this.plan.slots[i]!;
+      // The nudge under the pointer does not count, so that nothing slips from under it.
+      const out = this.pulls.find(({ index }) => index === i)?.runner.x ?? 0;
+      const distance = enter(ray.origin, ray.direction, faceOf(slot, out));
+      if (distance === Infinity) return;
+      const at = ray.at(distance, v);
+      const onCard =
+        Math.abs(at.x - slot.x) < CARD.width / 2 + CARD.rim &&
+        Math.abs(at.y - faceFoot(slot.row) - CARD_HEIGHT) < CARD.height / 2 + CARD.rim;
+      const renamed = onCard && out > 1 && this.canName(id);
+      offer(distance, { kind: renamed ? 'label' : 'drawer', drawerId: id });
     });
+    if (this.offers.drawers)
+      this.plan.blanks.forEach((slot, i) =>
+        offer(enter(ray.origin, ray.direction, faceOf(slot, 0)), {
+          kind: 'label',
+          drawerId: null,
+          slot: i,
+        }),
+      );
     return found;
   }
 
@@ -476,7 +605,12 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const target = typeof what === 'string' ? this.targetOf(what) : what;
     if (sameTarget(target, this.hovered)) return;
     this.hovered = target;
-    const drawer = target?.kind === 'drawer' ? this.indexOf(target.drawerId) : -1;
+    const drawer =
+      target?.kind === 'drawer'
+        ? this.indexOf(target.drawerId)
+        : target?.kind === 'label' && target.drawerId === null
+          ? this.plan.slots.length + (target.slot ?? 0)
+          : -1;
     if (drawer >= 0 && !this.nudges.has(drawer)) this.nudges.set(drawer, new Spring(0));
     for (const [index, nudge] of this.nudges) nudge.goal = index === drawer ? 1 : 0;
     for (const { contents, plan } of this.pulls)
@@ -486,8 +620,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
           : null,
       );
     for (const { sheets } of this.spreads)
-      for (const each of sheets)
-        each.wanted = target?.kind === 'notebook' && target.bookId === each.note.book.id;
+      for (const each of sheets) each.wanted = isOf(target, each.note);
     // What may be asked for next is painted now.
     if (target?.kind === 'folder' && !this.opened) this.prepare(target.drawerId, target.folderId);
     this.dispatchEvent({
@@ -501,20 +634,26 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 
   labelOf(target: CabinetTarget): string {
     if (target.kind === 'notebook') return this.book(target.bookId)?.title ?? '';
+    if (target.kind === 'blank') return '';
     const drawer = this.current.drawers.find(({ id }) => id === target.drawerId);
-    if (target.kind === 'drawer') return drawer?.title ?? '';
+    if (target.kind !== 'folder') return drawer?.title ?? '';
     return drawer?.folders.find(({ id }) => id === target.folderId)?.label ?? '';
   }
 
   /** A point just above something, in world space, where a caption might stand. */
   anchorOf(target: CabinetTarget): Vector3 {
     const at = new Vector3();
+    if (target.kind === 'label') {
+      const card = this.cardOf(target);
+      if (card) at.copy(card).add(v.set(0, CARD.height / 2 + 1.4, 0));
+      return this.object.localToWorld(at);
+    }
     const slot = this.slotOf(target.drawerId);
     if (!slot) return at;
     const pull = this.pulls.find(({ plan }) => plan.id === target.drawerId);
     const front = CABINET.depth + (pull?.runner.x ?? 0);
-    if (target.kind === 'notebook') {
-      const loose = this.looseOf(target.bookId);
+    if (target.kind === 'notebook' || target.kind === 'blank') {
+      const loose = this.looseOf(target.kind === 'blank' ? BLANK_NOTE : target.bookId);
       if (loose) {
         // Above where it is drawn up to.
         const { fan, frame } = loose.spread;
@@ -593,7 +732,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     let spread = this.spreads.find((each) => each.pull === pull && each.folderId === id);
     if (!spread) {
       const { bookIds } = pull.plan.folders[folder]!;
-      const notes = bookIds.flatMap((each) => this.notes.get(each) ?? []);
+      const notes = this.notesOf(bookIds);
       const made: Spread = {
         pull,
         folder,
@@ -610,7 +749,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         departures: { starts: [], end: 0, rate: 1, ways: [] },
         gone: false,
       };
-      made.sheets = notes.slice(0, this.fronts.capacity).map((note, k) => ({
+      made.sheets = notes.map((note, k) => ({
         note,
         spread: made,
         k,
@@ -725,6 +864,68 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (!loose.hand) this.dispatchEvent({ type: 'putback', book: note.book });
   }
 
+  /** @internal See `CabinetBrowser.adopt`. */
+  adopt(bookId: string, book: ShelfBook): void {
+    const loose = this.inHand(bookId);
+    if (!loose?.hand) return;
+    const known = this.notes.get(book.id);
+    loose.note = known ?? describe(book);
+    loose.size = sizeOf(loose.note);
+    loose.hand.taken.book = book;
+    if (!known) this.notes.set(book.id, loose.note);
+    loose.ink = 0;
+    this.changed = true;
+    const filed = this.current.drawers.some(({ folders }) =>
+      folders.some(({ bookIds }) => bookIds.includes(book.id)),
+    );
+    if (filed) this.refill();
+  }
+
+  /** Shows what is being written on the card of a drawer, with its caret or selection; null shows the card itself. */
+  setLabelDraft(draft: LabelDraft | null): void {
+    this.draft = draft;
+    this.changed = true;
+    if (!draft) {
+      this.written?.dispose();
+      this.written = null;
+      return;
+    }
+    if (!this.written) {
+      this.written = new WrittenCard(this.paper);
+      this.object.add(this.written.mesh);
+      this.relight();
+    }
+    this.written.write(draft);
+  }
+
+  /** @internal The drawer that is where one with this id was before the filing changed. */
+  heirOf(drawerId: string): string {
+    return this.seats.heirs.get(drawerId) ?? drawerId;
+  }
+
+  /** @internal The blank drawer that a name is for. The next new drawer takes its place. */
+  christen(slot: number): void {
+    this.christened = slot;
+  }
+
+  /**
+   * @internal The place between the letters of the draft that a ray points to, or null beside the card.
+   * @param beyond also beside the card
+   */
+  offsetUnder(raycaster: Raycaster, beyond = false): number | null {
+    const card = this.draft && this.cardOf({ ...this.draft, slot: this.christened });
+    if (!card || !this.written) return null;
+    const ray = raycaster.ray.clone().applyMatrix4(matrix.copy(this.object.matrixWorld).invert());
+    const at = ray.at((card.z - ray.origin.z) / ray.direction.z, new Vector3()).sub(card);
+    const beside = Math.abs(at.x) > CARD.width / 2 || Math.abs(at.y) > CARD.height / 2;
+    return beside && !beyond ? null : this.written.offsetAt(at.x, at.y);
+  }
+
+  /** @internal Whether the card of a drawer may be written anew. */
+  canName(drawerId: string): boolean {
+    return this.offers.names && drawerId !== UNFILED_DRAWER;
+  }
+
   /** Moves the hand that a notebook is on its way to, or that it has just left; one that is in it goes along. */
   carry(bookId: string, to: Pose): void {
     const loose = this.inHand(bookId);
@@ -770,6 +971,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       changed = true;
     }
     if (this.loaded && this.letter(renderer)) changed = true;
+    if (this.write(step, renderer)) changed = true;
     if (this.slide(step)) changed = true;
     if (this.move(step)) changed = true;
     if (this.changed) changed = true;
@@ -794,6 +996,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.preference?.removeEventListener('change', this.onPreference);
     this.abort.abort();
     this.clear();
+    this.setLabelDraft(null);
+    this.ownTable?.geometry.dispose();
+    this.ownTable?.dispose();
     const materials = this.materials();
     for (const contents of this.spare.splice(0)) contents.dispose();
     for (const shape of Object.values(this.shapes)) shape.dispose();
@@ -825,6 +1030,53 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     return place ? { kind: 'notebook', ...place, bookId } : null;
   }
 
+  private get spareDrawers(): number {
+    return this.offers.drawers ? 1 : 0;
+  }
+
+  /** What else the reader may do from now on. */
+  private offer(change: Partial<typeof this.offers>): void {
+    const { notes, drawers } = this.offers;
+    this.offers = { ...this.offers, ...change };
+    this.hover(null);
+    if (notes !== this.offers.notes || drawers !== this.offers.drawers) this.refill();
+  }
+
+  private get openLabel(): string | undefined {
+    const { opened } = this;
+    const drawer = this.current.drawers.find(({ id }) => id === this.openDrawer);
+    return drawer?.folders.find(({ id }) => id === opened)?.label;
+  }
+
+  private refill(): void {
+    this.setFiling(
+      this.current,
+      [...this.notes.values()].map(({ book }) => book),
+    );
+  }
+
+  /** Has a folder ready in drawers that hold nothing, for the first note. */
+  private file(filing: Filing): void {
+    const drawers = filing.drawers.map((drawer): DrawerPlan => {
+      const id = `${drawer.id}/`;
+      const folders = drawer.folders.filter((folder) => folder.id !== id);
+      if (!folders.length && this.offers.notes)
+        folders.push({ id, label: '', color: BUFF, bookIds: [] });
+      return { ...drawer, folders };
+    });
+    const plan = planCabinets(drawers.length, this.viewport, this.spareDrawers);
+    this.current = { drawers: this.seats.assign(drawers, plan, this.christened) };
+  }
+
+  /** The notebooks of a folder: at the end, one for a new note. */
+  private notesOf(bookIds: readonly string[]): Note[] {
+    const notes = bookIds.flatMap((id) => this.notes.get(id) ?? []);
+    const { capacity } = this.fronts;
+    return this.offers.notes
+      ? [...notes.slice(0, capacity - 1), this.blank]
+      : notes.slice(0, capacity);
+  }
+
   private know(books: readonly ShelfBook[]): void {
     const before = new Map(this.notes);
     this.notes.clear();
@@ -850,6 +1102,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       this.paper,
       this.card,
       ...this.loose.materials,
+      ...(this.written?.materials ?? []),
       ...this.setting.materials,
       ...this.allContents().flatMap(({ materials }) => materials),
     ];
@@ -870,13 +1123,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private furnish(): void {
     this.clear();
     const { drawers } = this.current;
-    const plan = (this.plan = planCabinets(drawers.length, this.viewport));
+    const plan = (this.plan = this.seats.arrange(
+      planCabinets(drawers.length, this.viewport, this.spareDrawers),
+    ));
+    this.table.position.copy(tableAt(plan, this.viewport));
     const { width, depth } = CABINET;
     const extent = {
       minX: -plan.width / 2,
       maxX: plan.width / 2,
       minZ: 0,
-      maxZ: depth + TRAVEL,
+      // The floor goes on behind the table.
+      maxZ: Math.max(depth + TRAVEL, this.table.position.z - 210),
       // The room is as high as it would be with bookcases in it.
       height: Math.max(plan.height, 225),
     };
@@ -898,7 +1155,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.faces = add(new InstancedMesh(face(), this.faceOak, slots.length));
     cutBoards(
       this.faces,
-      slots.map((_, i) => i),
+      slots.map(({ x, row }) => Math.round(x / width) * 7 + row),
     );
     this.fittings = add(new InstancedMesh(hardware(), this.brass, slots.length));
 
@@ -942,9 +1199,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.labelSheet = null;
   }
 
-  private placeFace(index: number, out: number): void {
+  /** Of a drawer, or after all of those of a blank one. */
+  private seatAt(index: number): Slot {
     const { slots, blanks } = this.plan;
-    const { x, row } = slots[index] ?? blanks[index - slots.length]!;
+    return slots[index] ?? blanks[index - slots.length]!;
+  }
+
+  private placeFace(index: number, out: number): void {
+    const { x, row } = this.seatAt(index);
     const z = CABINET.depth + out;
     const y = faceFoot(row);
     matrix.makeTranslation(x, y, z);
@@ -996,6 +1258,21 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       this.onLettered = null;
     }
     return changed;
+  }
+
+  /** Letters the card that is being written on, and keeps it on its drawer. */
+  private write(dt: number, renderer: WebGLRenderer): boolean {
+    const { draft, written } = this;
+    if (!draft || !written) return false;
+    const drawer = this.current.drawers.find(({ id }) => id === draft.drawerId);
+    const card = this.cardOf({ ...draft, slot: this.christened });
+    if (card) {
+      written.mesh.setMatrixAt(0, matrix.makeTranslation(card.x, card.y, card.z + 0.13));
+      written.mesh.instanceMatrix.needsUpdate = true;
+    }
+    const { icon } = drawer ?? {};
+    const picture = icon && 'url' in icon ? this.icons.get(icon.url) : undefined;
+    return written.update(dt, renderer, drawer, picture);
   }
 
   private furnishDrawer(): DrawerContents {
@@ -1070,7 +1347,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         nudge.snap();
       if (this.pulls.some((each) => each.index === index)) continue;
       this.placeFace(index, nudge.value * NUDGE);
-      this.stirDrawer(this.plan.slots[index]!);
+      this.stirDrawer(this.seatAt(index));
       changed = true;
     }
     for (const pull of [...this.pulls]) {
@@ -1105,8 +1382,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 
   /** Notes of a folder in the order in which they leave it for the fan. */
   private readonly leaving = (bookIds: readonly string[]): Note[] => {
-    const notes = bookIds.flatMap((id) => this.notes.get(id) ?? []);
-    return this.fanOf(Math.min(notes.length, this.fronts.capacity)).order.map((k) => notes[k]!);
+    const notes = this.notesOf(bookIds);
+    return this.fanOf(notes.length).order.map((k) => notes[k]!);
   };
 
   private fanOf(count: number): Fan {
@@ -1197,7 +1474,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private prepare(drawerId: string, folderId: string): void {
     const drawer = this.current.drawers.find(({ id }) => id === drawerId);
     const folder = drawer?.folders.find(({ id }) => id === folderId);
-    if (folder) this.fronts.want(folder.bookIds.flatMap((id) => this.notes.get(id) ?? []));
+    if (folder) this.fronts.want(this.notesOf(folder.bookIds));
   }
 
   /** Moves notebooks between folders, fans and the hand, and draws them. */
@@ -1429,12 +1706,19 @@ function enter(origin: Vector3, direction: Vector3, { min, max }: Box3): number 
   return near <= far ? near : Infinity;
 }
 
+const holds = ({ folders }: DrawerPlan, folderId: string, bookId: string): boolean =>
+  folders.some(({ id, bookIds }) => id === folderId && bookIds.includes(bookId));
+
+const isOf = (target: CabinetTarget | null, { book }: Note): boolean =>
+  target?.kind === 'notebook'
+    ? target.bookId === book.id
+    : target?.kind === 'blank' && book.id === BLANK_NOTE;
+
 export function sameTarget(a: CabinetTarget | null, b: CabinetTarget | null): boolean {
   if (!a || !b) return a === b;
-  return (
-    a.kind === b.kind &&
-    a.drawerId === b.drawerId &&
-    (a.kind === 'drawer' || a.folderId === (b as typeof a).folderId) &&
-    (a.kind !== 'notebook' || a.bookId === (b as typeof a).bookId)
-  );
+  if (a.kind !== b.kind || a.drawerId !== b.drawerId) return false;
+  if (a.kind === 'drawer') return true;
+  if (a.kind === 'label') return a.slot === (b as typeof a).slot;
+  if (a.folderId !== (b as typeof a).folderId) return false;
+  return a.kind !== 'notebook' || a.bookId === (b as typeof a).bookId;
 }

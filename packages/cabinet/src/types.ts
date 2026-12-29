@@ -4,7 +4,10 @@ import type { Filing } from '@turner/library';
 import type { Quality } from '@turner/scene';
 import type { ArtworkSource, Mood, RenewPicture } from '@turner/shelf';
 import type { NotebookArt } from './notes.ts';
-import type { PerspectiveCamera, Quaternion, Vector3, WebGLRenderer } from 'three';
+import type { Object3D, PerspectiveCamera, Quaternion, Vector3, WebGLRenderer } from 'three';
+
+/** How an open folder is looked through: as a list with a pile beside it, or one by one like records in a crate. */
+export type FolderView = 'contents' | 'flick';
 
 export interface CabinetSceneOptions {
   filing: Filing;
@@ -20,6 +23,19 @@ export interface CabinetSceneOptions {
   quality?: Quality;
   /** Size of the picture in CSS pixels, which decides how high the cabinets are. A `CabinetBrowser` sees to it. */
   viewport?: { width: number; height: number };
+  /** Default `contents`. */
+  folderView?: FolderView;
+  /** Offers a blank notebook in every folder, and in drawers without any. */
+  canMakeNotes?: boolean;
+  /** Offers the blank cards of drawers that nobody uses yet. There is always one. */
+  canMakeDrawers?: boolean;
+  /** Offers the card of the open drawer, to be written anew. */
+  canRename?: boolean;
+  /**
+   * What an open folder is laid on: its top at y = 0, front toward +z, with the middle of the folder at the origin. The
+   * folder takes up 25 cm to every side. By default a plain table top. Disposing of it is up to the caller.
+   */
+  desk?: Object3D;
 }
 
 /** What a frame is drawn with. */
@@ -32,25 +48,41 @@ export interface CabinetView {
 export type CabinetTarget =
   | { kind: 'drawer'; drawerId: string }
   | { kind: 'folder'; drawerId: string; folderId: string }
-  | { kind: 'notebook'; drawerId: string; folderId: string; bookId: string };
+  | { kind: 'notebook'; drawerId: string; folderId: string; bookId: string }
+  /** The notebook to begin a new note in: of a folder, or of a drawer that has none. */
+  | { kind: 'blank'; drawerId: string; folderId?: string }
+  /** The card on the face of a drawer, or with null that of one nobody uses yet: `slot` says which of them, from 0. */
+  | { kind: 'label'; drawerId: string | null; slot?: number };
 
-/** Where the reader is: before the cabinets, over an open drawer, or at an open folder. */
+/** Where the reader is: before the cabinets, over an open drawer, at an open folder, or close to the card of a drawer. */
 export type CabinetPlace =
   | { level: 'room' }
   | { level: 'drawer'; drawerId: string }
-  | { level: 'folder'; drawerId: string; folderId: string };
+  | { level: 'folder'; drawerId: string; folderId: string }
+  | { level: 'label'; drawerId: string | null; slot?: number };
 
 export type CabinetLevel = CabinetPlace['level'];
 
 /** One thing to choose at the current level, for a list beside the picture. */
 export interface CabinetItem {
   target: CabinetTarget;
-  /** Title of the tag, range of the folder or title of the note. */
+  /** Title of the tag, range of the folder or title of the note; empty for what is blank. */
   label: string;
   /** Notes in the drawer or folder; 1 for a note. */
   count: number;
   /** On screen now, at least in part. */
   inView: boolean;
+}
+
+/** What is being written on the card of a drawer. */
+export interface LabelDraft {
+  /** Null for a drawer that nobody uses yet. */
+  drawerId: string | null;
+  text: string;
+  /** Offsets in `text`, as those of an input: the same twice for a caret. */
+  selection: readonly [from: number, to: number];
+  /** CSS colour of the stripe. By default that of the drawer. */
+  color?: string;
 }
 
 /** A notebook in the hand, or on its way there. The counterpart of `TakenBook` in `@turner/shelf`. */
@@ -91,4 +123,16 @@ export interface CabinetBrowserEventMap {
   dismiss: object;
   /** On the way to another level, drawer or folder. */
   placechange: { place: CabinetPlace };
+  /**
+   * The reader has taken the blank notebook, which `CabinetBrowser.putBack` returns. Its book has the id
+   * `BLANK_NOTE` and no title, until `CabinetBrowser.adopt` says what it has become.
+   */
+  newnote: { drawerId: string; folderId?: string; taken: TakenNotebook };
+  /**
+   * The reader wants to write on a card, and is on the way to it. Sent within the click, so that an input that is
+   * focused at once brings up the keyboard of a phone.
+   */
+  label: { drawerId: string | null };
+  /** While a draft is on the card: a click into it, or a drag over it. `anchor` is where the drag began. */
+  caret: { anchor: number; offset: number };
 }
