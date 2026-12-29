@@ -1,6 +1,7 @@
 import type { BookDimensions, CoverArt } from '@turner/core';
 import { boundEdge, COVER_CORNER, coilOf, coverOffset, holeAt } from '@turner/cover/notebook-size';
 import {
+  type Box3,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -13,7 +14,9 @@ import {
   Shape,
   type Material,
   type Object3D,
+  type Raycaster,
   type Texture,
+  type Vector3,
 } from 'three';
 import { textureOf } from './artwork.ts';
 import { wireAt } from './coil.ts';
@@ -43,40 +46,64 @@ export class CoilBinding extends Group {
   readonly frontBoard = new Group();
   readonly backBoard = new Group();
   private readonly coil: Mesh;
-  private readonly textures: Texture[] = [];
+  private readonly front: Mesh;
+  private readonly map: Texture;
+  private readonly outside: MeshPhysicalMaterial;
+  private readonly inside: MeshPhysicalMaterial;
+  private readonly rim: MeshPhysicalMaterial;
+  private readonly wire: MeshStandardMaterial;
   private readonly materials: Material[] = [];
 
   constructor(dimensions: BookDimensions, art: NotebookArt) {
     super();
-    const map = textureOf(art.front);
-    this.textures.push(map);
-    const printed = this.plastic('#ffffff', map);
-    const outside = this.plastic(art.plastic);
-    const inside = this.plastic(art.inside);
-    // Light that has entered a coloured sheet comes out at its edges.
-    const rim = this.plastic(art.plastic);
-    rim.color.lerp(WHITE, 0.2);
-    rim.emissive.copy(rim.color).multiplyScalar(0.12);
-    const wire = this.keep(
-      // Drawn PVC: a soft, broad highlight on a body that light enters a little way.
-      new MeshStandardMaterial({ color: art.coil, roughness: 0.52, metalness: 0 }),
-    );
+    this.map = textureOf(art.front);
+    const printed = this.plastic(this.map);
+    const outside = (this.outside = this.plastic());
+    const inside = (this.inside = this.plastic());
+    const rim = (this.rim = this.plastic());
+    // Drawn PVC: a soft, broad highlight on a body that light enters a little way.
+    this.wire = this.keep(new MeshStandardMaterial({ roughness: 0.52, metalness: 0 }));
+    this.dye(art);
     const offset = coverOffset(dimensions);
     const thickness = dimensions.boardThickness;
     // Faces of the extruded sheet: lower, upper, rim.
-    const front = new Mesh(coverGeometry(dimensions, 1), [inside, printed, rim]);
+    const front = (this.front = new Mesh(coverGeometry(dimensions, 1), [inside, printed, rim]));
     front.position.set(boundEdge(dimensions, offset), offset - thickness, 0);
     const back = new Mesh(coverGeometry(dimensions, -1), [outside, inside, rim]);
     back.position.set(boundEdge(dimensions, offset), -offset, 0);
     this.frontBoard.add(front);
     this.backBoard.add(back);
-    this.coil = new Mesh(coilGeometry(dimensions), wire);
+    this.coil = new Mesh(coilGeometry(dimensions), this.wire);
     this.add(this.frontBoard, this.backBoard, this.coil);
     const shadow = this.keep(solidShadow());
     for (const mesh of [front, back, this.coil]) {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.customDepthMaterial = shadow;
     }
+  }
+
+  /** Shows its artwork again after that has been changed: other colours, and other marks on the canvas of its front. */
+  redress(art: NotebookArt): void {
+    this.dye(art);
+    this.map.needsUpdate = true;
+  }
+
+  /**
+   * The place on the front that a ray meets first, as shares of its width and height from the upper left corner, or null
+   * beside it.
+   */
+  pointOnFront(raycaster: Raycaster): { x: number; y: number } | null {
+    this.updateWorldMatrix(true, true);
+    const [hit] = raycaster.intersectObject(this.front, false);
+    return hit?.face && hit.uv && hit.face.normal.y > 0.5 ? { x: hit.uv.x, y: hit.uv.y } : null;
+  }
+
+  /** The same place in world space. */
+  placeOnFront({ x, y }: { x: number; y: number }, out: Vector3): Vector3 {
+    this.updateWorldMatrix(true, true);
+    const { min, max } = this.front.geometry.boundingBox ?? boundsOf(this.front.geometry);
+    out.set(x * max.x, max.y, min.z + y * (max.z - min.z));
+    return this.front.localToWorld(out);
   }
 
   update(pose: BookPose): void {
@@ -91,7 +118,7 @@ export class CoilBinding extends Group {
     this.traverse((object: Object3D) => {
       if (object instanceof Mesh) object.geometry.dispose();
     });
-    for (const texture of this.textures) texture.dispose();
+    this.map.dispose();
     for (const material of this.materials) material.dispose();
   }
 
@@ -100,10 +127,18 @@ export class CoilBinding extends Group {
     return material;
   }
 
-  private plastic(color: string, map: Texture | null = null): MeshPhysicalMaterial {
+  private dye({ plastic, inside, coil }: NotebookArt): void {
+    this.outside.color.set(plastic);
+    this.inside.color.set(inside);
+    this.wire.color.set(coil);
+    // Light that has entered a coloured sheet comes out at its edges.
+    this.rim.color.set(plastic).lerp(WHITE, 0.2);
+    this.rim.emissive.copy(this.rim.color).multiplyScalar(0.12);
+  }
+
+  private plastic(map: Texture | null = null): MeshPhysicalMaterial {
     return this.keep(
       new MeshPhysicalMaterial({
-        color,
         map,
         // Matt sheet: a polished one pales all over when it is tilted under a wide light.
         roughness: 0.52,
@@ -115,6 +150,11 @@ export class CoilBinding extends Group {
       }),
     );
   }
+}
+
+function boundsOf(geometry: BufferGeometry): Box3 {
+  geometry.computeBoundingBox();
+  return geometry.boundingBox!;
 }
 
 /**

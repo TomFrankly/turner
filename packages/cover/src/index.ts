@@ -53,3 +53,4 @@ export {
   type NotebookBox,
   type NotebookDimensions,
 } from './notebook-size.ts';
+export type { Writing, Written } from './written.ts';

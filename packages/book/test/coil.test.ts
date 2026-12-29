@@ -5,7 +5,7 @@ import {
   notebookBox,
   notebookDimensions,
 } from '@turner/cover/notebook-size';
-import { Box3, Vector3 } from 'three';
+import { Box3, Raycaster, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { bindBook } from '../src/bind.ts';
 import type { BookObject } from '../src/book-object.ts';
@@ -93,6 +93,26 @@ describe.each(SIZES)('a notebook of %i leaves', (leafCount) => {
       }
       expect(Math.abs(holeAt(coil, i)) + coil.hole.height / 2).toBeLessThan(d.pageHeight / 2 - 0.2);
     }
+  });
+
+  it('finds the place on its front under a point, and the point over a place', () => {
+    const { book } = new Rig({ display: 60, mouse: 125, notebook: leafCount, leavesTurned: 0 });
+    book.close('front');
+    for (let i = 0; i < 300; i++) book.update(1 / 60);
+    const binding = book.binding as CoilBinding;
+    const down = new Vector3(0, -1, 0);
+    for (const place of [
+      { x: 0.3, y: 0.1 },
+      { x: 0.8, y: 0.9 },
+    ]) {
+      const point = binding.placeOnFront(place, new Vector3());
+      expect(Math.sign(point.z)).toBe(Math.sign(place.y - 0.5));
+      const ray = new Raycaster(point.setY(50), down);
+      const found = binding.pointOnFront(ray)!;
+      expect(found.x).toBeCloseTo(place.x, 2);
+      expect(found.y).toBeCloseTo(place.y, 2);
+    }
+    expect(binding.pointOnFront(new Raycaster(new Vector3(90, 50, 0), down))).toBeNull();
   });
 
   it('closes to the box that a stand-in for it fills', () => {

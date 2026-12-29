@@ -6,8 +6,9 @@ import type { JacketFont } from './fonts.ts';
 import type { CoverImage } from './image.ts';
 import { coilOf, holeAt, OVERHANG } from './notebook-size.ts';
 import { hash } from './palette.ts';
-import { Press, type Context2D, type Rect } from './press.ts';
+import { Press, type Context2D, type Printed, type Rect, type Setting } from './press.ts';
 import { chance, pick, randomFrom } from './random.ts';
+import { write, type Writing, type Written } from './written.ts';
 import { emojiIn, wordsOf, type CoverWords } from './wording.ts';
 
 /** Coloured polypropylene, as it is sold for notebooks. */
@@ -73,6 +74,8 @@ export interface PaintNotebookOptions {
   icon?: CoverImage | undefined;
   /** Paints the holes as well, for a stand-in whose cover has none. */
   holes?: boolean;
+  /** Has this stand in place of the title, and says where. */
+  writing?: Writing | undefined;
 }
 
 /** Hundredths of a centimetre. */
@@ -82,15 +85,16 @@ const BOUND = 1.15;
 
 /**
  * Paints the front of a notebook, its coil on the left, into any part of any canvas. Load the typefaces first.
- * Text always fits; an `area` a few dozen pixels wide gets the same picture in small.
+ * Text always fits; an `area` a few dozen pixels wide gets the same picture in small. Returns where the letters are for a
+ * title that is being written.
  */
 export function paintNotebook(
   ctx: Context2D,
   area: Rect,
   design: NotebookDesign,
   dimensions: BookDimensions,
-  { icon, holes = false }: PaintNotebookOptions = {},
-): void {
+  { icon, holes = false, writing }: PaintNotebookOptions = {},
+): Written | undefined {
   const width = (dimensions.pageWidth + dimensions.boardSquare) * UNIT;
   const height = (dimensions.pageHeight + 2 * dimensions.boardSquare) * UNIT;
   ctx.save();
@@ -102,7 +106,13 @@ export function paintNotebook(
   paintPlastic(ctx, design, width, height);
   const free = { x: BOUND * UNIT, width: width - BOUND * UNIT };
   const paint = { ruled: paintRuled, card: paintCard, strip: paintStrip }[design.label];
-  paint(ctx, design, free, height, icon);
+  const setTitle: TitleSetter = (pen, box, setting) => {
+    if (!writing) return pen.set(design.words.title, TITLE, box, setting);
+    written = write(ctx, writing, { ...setting, ...box }, HANDWRITTEN, { width, height });
+    return undefined;
+  };
+  let written: Written | undefined;
+  paint(ctx, design, free, height, setTitle, icon);
   if (holes) {
     const coil = coilOf(dimensions);
     ctx.fillStyle = '#17181b';
@@ -115,6 +125,7 @@ export function paintNotebook(
     }
   }
   ctx.restore();
+  return written;
 }
 
 /** The back cover, or the inside of either: plain plastic. */
@@ -194,7 +205,19 @@ function paintIcon(
 }
 
 const TITLE = { font: 'Jacket Soft', leading: 1.1 } as const;
+type TitleSetter = (
+  pen: Press,
+  box: Rect,
+  setting: Setting & { comfort: number; lines: number; align: 'left' | 'center' },
+) => Printed | undefined;
 const SMALL = { font: 'Jacket Sans', capitals: true, spacing: 0.1 } as const;
+/** The same typeface, for `write`. */
+const HANDWRITTEN = {
+  family: '"Jacket Soft", Georgia, serif',
+  cap: 0.7,
+  leading: TITLE.leading,
+  ink: INK,
+};
 const HAND = { font: 'Jacket Text Italic' } as const;
 
 /** A school label: a double frame, the title, and rules with the date written on. */
@@ -203,6 +226,7 @@ function paintRuled(
   design: NotebookDesign,
   free: Span,
   height: number,
+  setTitle: TitleSetter,
   picture?: CoverImage,
 ) {
   const { words } = design;
@@ -229,15 +253,15 @@ function paintRuled(
     },
   );
   const start = top + (above ? 80 : 0);
-  pen.set(
-    words.title,
-    TITLE,
+  setTitle(
+    pen,
     { ...box, y: box.y + start, height: box.height - start - foot },
     {
       max: 128,
       min: 40,
       comfort: 60,
       lines: 5,
+      align: 'center',
       valign: 'middle',
     },
   );
@@ -257,6 +281,7 @@ function paintCard(
   design: NotebookDesign,
   free: Span,
   height: number,
+  setTitle: TitleSetter,
   picture?: CoverImage,
 ) {
   const { words } = design;
@@ -292,9 +317,8 @@ function paintCard(
     { max: 44, min: 28, align: 'left', valign: 'bottom', whole: true },
   );
   const pen = new Press(ctx, INK);
-  const title = pen.set(
-    words.title,
-    TITLE,
+  const title = setTitle(
+    pen,
     { ...box, y: card.y + head + 190, height: card.height - head - 620 },
     { max: 175, min: 44, comfort: 80, lines: 6, align: 'left' },
   );
@@ -322,6 +346,7 @@ function paintStrip(
   design: NotebookDesign,
   free: Span,
   height: number,
+  setTitle: TitleSetter,
   picture?: CoverImage,
 ) {
   const { words } = design;
@@ -333,9 +358,8 @@ function paintStrip(
   const box = { x: strip.x + 80, y: strip.y + 80, width: strip.width - 210, height: 460 };
   const pen = new Press(ctx, INK);
   const date = words.date ?? words.author;
-  pen.set(
-    words.title,
-    TITLE,
+  setTitle(
+    pen,
     { ...box, height: box.height - (date ? 120 : 0) },
     { max: 140, min: 40, comfort: 64, lines: 4, align: 'left', valign: 'middle' },
   );

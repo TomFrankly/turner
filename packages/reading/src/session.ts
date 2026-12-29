@@ -428,14 +428,40 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /** Whether a place in the window is on the closed book. */
   hits(clientX: number, clientY: number): boolean {
-    const { left, top, width, height } = this.#options.host.element.getBoundingClientRect();
     const { book } = this;
-    pointer.set(((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2);
-    raycaster.setFromCamera(pointer, this.stage.camera);
+    this.#aimAt(clientX, clientY);
     book.updateWorldMatrix(true, false);
     return raycaster.ray
       .applyMatrix4(this.#matrix.copy(book.matrixWorld).invert())
       .intersectsBox(book.closedBounds);
+  }
+
+  #aimAt(clientX: number, clientY: number): void {
+    const { left, top, width, height } = this.#options.host.element.getBoundingClientRect();
+    pointer.set(((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2);
+    raycaster.setFromCamera(pointer, this.stage.camera);
+  }
+
+  /** The place on the front cover of a shut notebook under a point in the window; see `CoilBinding`. */
+  pointOnFront(clientX: number, clientY: number): { x: number; y: number } | null {
+    const { binding } = this.book;
+    if (this.#phase !== 'closed' || !('pointOnFront' in binding)) return null;
+    this.#aimAt(clientX, clientY);
+    return binding.pointOnFront(raycaster);
+  }
+
+  /** Where a place on the front cover of a notebook is in the host's world. */
+  placeOnFront(point: { x: number; y: number }, out: Vector3): Vector3 | null {
+    const { binding } = this.book;
+    return 'placeOnFront' in binding ? binding.placeOnFront(point, out) : null;
+  }
+
+  /** Shows the cover again after the host has changed its artwork. Only for a notebook. */
+  redress(): void {
+    const { binding } = this.book;
+    if (!('redress' in binding) || !('plastic' in this.#cover)) return;
+    binding.redress(this.#cover);
+    this.book.needsRender = true;
   }
 
   /** Opens the book once it is here and its first pages have been drawn. */
