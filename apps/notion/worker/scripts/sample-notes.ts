@@ -4,7 +4,13 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { estimateLength, markdownToBlocks, notionToBook, type NotionBlock } from '@turner/notes';
+import {
+  estimateLength,
+  markdownToBlocks,
+  notionToBook,
+  type NotionBlock,
+  type NotionRichText,
+} from '@turner/notes';
 import { readNotes } from './import/note-files.ts';
 
 const folder = resolve(import.meta.dirname, '../../../../packages/notes/fixtures/cabinet');
