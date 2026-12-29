@@ -9,6 +9,8 @@ import type { Wording } from './wording.ts';
 
 /** What stands above the thing under the pointer. `anchor` is a point just above it, in world space. */
 export interface Caption {
+  /** Of the book that it is about, if it is about one. */
+  id?: string;
   title: string;
   detail?: string;
   anchor: Vector3;

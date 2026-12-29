@@ -35,12 +35,14 @@ const summary: LayoutSummary = {
 };
 const layout: Layout = {
   ready: Promise.resolve(summary),
+  opening: Promise.resolve(null),
   rasterizer: (pageCount, aspect) => ({
     pageCount,
     aspect,
     rasterize: () => new Promise(() => {}),
   }),
   edit: () => new Promise(() => {}),
+  prepareEdit: async () => {},
   read: async (pages) => pages.map(() => ''),
   links: async (pages) => pages.map(() => []),
   close() {},

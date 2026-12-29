@@ -91,6 +91,11 @@ interface Draft {
  */
 const SLIM_LENGTH = 40_000;
 
+/** How much text the opening of a book has at least, in characters: some eight pages. */
+const OPENING_LENGTH = 12_000;
+/** It takes time of its own to set, which is not to be a larger share of the whole than this. */
+const OPENING_SHARE = 0.3;
+
 export class BookTypesetter {
   readonly style: BookStyle;
   readonly metrics: PageMetrics;
@@ -143,10 +148,31 @@ export class BookTypesetter {
     return (yield* this.#layOut(book)).layout;
   }
 
+  /**
+   * The first pages of a long book, to be read while the rest is being set: all that comes before the text, and the
+   * first chapters of it. They are as they will be in the whole, but for the page numbers that a table of contents
+   * does not give yet. Null if there is little to be gained.
+   */
+  *openingSteps(book: Book): Steps<LaidOutBook | null> {
+    const whole = textLength(book);
+    const first = firstOfBody(book);
+    let length = 0;
+    let end = 0;
+    while (end < book.sections.length && (end <= first || length < OPENING_LENGTH))
+      length += textLength({ ...book, sections: [book.sections[end++]!] });
+    if (end === book.sections.length || length > OPENING_SHARE * whole) return null;
+    return (yield* this.#layOut(book, undefined, end)).layout;
+  }
+
   /** Sets a book that is to be edited. */
   edit(book: Book): LiveLayout {
+    return finish(this.editSteps(book));
+  }
+
+  /** The same in steps. */
+  *editSteps(book: Book): Steps<LiveLayout> {
     const memory = new LayoutMemory(this.style.flow === 'steady');
-    let current = finish(this.#layOut(book, memory));
+    let current = yield* this.#layOut(book, memory);
     memory.opened = true;
     return {
       get layout() {
@@ -170,6 +196,8 @@ export class BookTypesetter {
   *#layOut(
     book: Book,
     memory?: LayoutMemory,
+    /** The sections from here on are left out. */
+    end = Infinity,
   ): Steps<{ layout: LaidOutBook; carets: PageCarets[] }> {
     const { meta } = book;
     const language = patternLanguage(meta.language) ?? meta.language;
@@ -195,12 +223,10 @@ export class BookTypesetter {
     };
 
     const isDisplay = (s: Section): boolean => s.kind === 'dedication' || s.kind === 'epigraph';
-    const firstBody = Math.max(
-      0,
-      book.sections.findIndex((s) => s.kind === 'part' || s.kind === 'chapter'),
-    );
+    const firstBody = firstOfBody(book);
+    const isWhole = end >= book.sections.length;
     const front = book.sections.slice(0, firstBody);
-    const body = book.sections.slice(firstBody);
+    const body = book.sections.slice(firstBody, end);
 
     const bodyDrafts = yield* this.#body(body, composer, context, 0);
     const listed = book.sections.filter((s) => !isDisplay(s));
@@ -252,7 +278,7 @@ export class BookTypesetter {
         kind: s.kind,
         label: s.label,
         title: s.title,
-        folio: folios.get(s.id) ?? '0',
+        folio: folios.get(s.id) ?? (isWhole ? '0' : ''),
       }));
 
     const folios = new Map<string, string>();
@@ -264,14 +290,14 @@ export class BookTypesetter {
     number(yield* build(describe(folios)), roman);
     const frontDrafts = yield* build(describe(folios));
 
-    const end: Draft[] = [];
+    const back: Draft[] = [];
     const colophon = this.style.colophon === 'auto' ? !slim : this.style.colophon;
     if (colophon) {
-      if (bodyDrafts.length % 2 === 1) end.push(blank());
-      end.push(stamped('colophon', null, () => colophonPage(composer)));
+      if (bodyDrafts.length % 2 === 1) back.push(blank());
+      back.push(stamped('colophon', null, () => colophonPage(composer)));
     }
-    const drafts = [...frontDrafts, ...bodyDrafts, ...end];
-    while (drafts.length % 2 === 1 || drafts.length < 2 * this.style.minLeaves) {
+    const drafts = [...frontDrafts, ...bodyDrafts, ...(isWhole ? back : [])];
+    while (isWhole && (drafts.length % 2 === 1 || drafts.length < 2 * this.style.minLeaves)) {
       drafts.push(blank());
     }
 
@@ -611,8 +637,10 @@ function headText(head: RunningHead, book: Book, draft: Draft): string | null {
 const stampOf = (blocks: FlowBlock[], { placements }: PlannedPage): string =>
   placements
     .map(({ block, option, from, to, at }) => {
-      const { stamp, shift, options } = blocks[block]!;
-      return `${stamp} ${shift} ${options[option]!.lines} ${from}-${to}@${at}`;
+      const { stamp, shift, options, source } = blocks[block]!;
+      // Texts that are alike look the same, but a caret has to know them apart.
+      const origin = source ? `${source.piece} ${source.block}` : '';
+      return `${origin} ${stamp} ${shift} ${options[option]!.lines} ${from}-${to}@${at}`;
     })
     .join('|');
 
@@ -654,6 +682,12 @@ function missingCharacters(pages: Page[]): string[] {
   }
   return [...missing];
 }
+
+const firstOfBody = ({ sections }: Book): number =>
+  Math.max(
+    0,
+    sections.findIndex((s) => s.kind === 'part' || s.kind === 'chapter'),
+  );
 
 /** Drops a subtitle, then whole words, until the text fits. */
 function shorten(text: string, room: number, width: (text: string) => number): string {

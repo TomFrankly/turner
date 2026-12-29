@@ -1,5 +1,6 @@
 export {
   openText,
+  prepareType,
   ReadingSession,
   type JourneyOptions,
   type PageWriter,

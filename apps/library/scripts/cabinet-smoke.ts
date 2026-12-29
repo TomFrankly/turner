@@ -55,7 +55,7 @@ try {
     page.waitForFunction(
       (wanted) => {
         const session = window.__turner?.session;
-        const covered = !document.querySelector('.frontispiece')!.hasAttribute('data-gone');
+        const covered = !document.querySelector('.frontispiece')?.hasAttribute('data-gone');
         const at = wanted === undefined || session?.page === wanted;
         return !covered && session?.legible && session.book.state.settled && at;
       },

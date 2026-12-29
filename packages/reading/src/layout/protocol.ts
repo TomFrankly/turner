@@ -43,8 +43,17 @@ export interface PagePatch {
  */
 export interface LayoutCalls {
   open(layout: number, request: OpenRequest): Promise<LayoutSummary>;
-  /** Waits for `open` to finish. */
+  /**
+   * The first pages of a long book, which can be drawn and read long before `open` has finished. They are numbered as in
+   * the whole; `pageCount` is how many there are. Null if there are none before that.
+   */
+  opening(layout: number): Promise<LayoutSummary | null>;
+  /** Waits for `open` to finish, unless the page is one of the opening. */
   rasterize(layout: number, pageIndex: number, widthPx: number): Promise<PageImage>;
+  /** Loads what setting any text in this style takes, so that the first one need not wait for it. */
+  warmUp(request: Pick<OpenRequest, 'style' | 'font'>): Promise<void>;
+  /** Gets ready for the first `edit`, which takes as long as `open` did, in the time that other work leaves. */
+  prepareEdit(layout: number, book: Book): Promise<void>;
   /** Draws only what lies between two fractions of the page's height. */
   patch(
     layout: number,

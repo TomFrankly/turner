@@ -14,7 +14,7 @@ import {
 } from '@turner/reading';
 import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
 import type { Mood, Quality } from '@turner/scene';
-import { Preparations } from '@turner/scene/warm-up';
+import { type Preparation, Preparations } from '@turner/scene/warm-up';
 import type { ArtworkSource } from '@turner/shelf';
 import { EventDispatcher, Vector3 } from 'three';
 import {
@@ -56,6 +56,10 @@ const SHARE = { resting: 0.2, waiting: 0.4, unseen: 0.6 };
 const RETURN = 10_000;
 /** Pauses between attempts at a new graphics context, ms. A browser may refuse one for some time. */
 const RETRIES = [0, 300, 1000, 3000, 6000];
+/** A book that has been pointed at for so long may be taken next, and its text is fetched, ms. */
+const DWELL = 120;
+/** For how long a text fetched ahead is as good as a new one, ms: something may have been written elsewhere. */
+const FRESH = 60_000;
 /** Shelves that never rest do not hold them up longer than this, ms. */
 const RESTLESS = 2500;
 /** After this long without a sign of the reader the study is drawn less often, s: for its dust and its candle. */
@@ -228,6 +232,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #type: TypeChoices;
   #mood: Mood;
   #anchor: Vector3 | undefined;
+  #dwell: ReturnType<typeof setTimeout> | undefined;
+  /** The text of a book that has not been taken yet, but may be next. */
+  #ahead: { book: ShelfBook; words: Promise<Book | string>; until: number } | undefined;
   #returnFocus: HTMLElement | null = null;
   #waiting: ReturnType<typeof setTimeout> | undefined;
   #frame = 0;
@@ -402,6 +409,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#scene.abort();
     clearTimeout(this.#waiting);
     clearTimeout(this.#leisure);
+    clearTimeout(this.#dwell);
     this.#hints.withdraw();
     this.#forgetWriting();
     this.#reading?.dispose();
@@ -741,6 +749,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         if (stage !== this.#stage) return;
         this.#shelves!.setCaption(caption);
         this.#anchor = caption?.anchor.clone();
+        this.#expect(caption?.id);
       },
       place: () => stage === this.#stage && this.#lookAround(true),
       sound: (kind, strength) => this.#sounds.furniture(kind, strength),
@@ -823,6 +832,28 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (this.#goal === undefined) this.#place = furniture.place;
     if (this.#comeback) this.#comeback.at = this.#goal ?? this.#place;
     if (elsewhere) this.#hints.learned(this.#wording.first.skill);
+  }
+
+  /** Fetches the text of a book when the reader seems to be about to take it. */
+  #expect(id: string | undefined): void {
+    clearTimeout(this.#dwell);
+    const book = id !== undefined && this.#books.find((each) => each.id === id);
+    if (!book || this.#visit || !this.#canRead(book)) return;
+    this.#dwell = setTimeout(() => {
+      if (this.#visit || (this.#ahead?.book === book && performance.now() < this.#ahead.until))
+        return;
+      const words = this.#options.loadText(book);
+      const ahead = (this.#ahead = { book, words, until: performance.now() + FRESH });
+      words.catch(() => this.#ahead === ahead && (this.#ahead = undefined));
+    }, DWELL);
+  }
+
+  /** The words of a book that is taken: those fetched ahead serve once. */
+  #loadText(book: ShelfBook): Promise<Book | string> {
+    const { book: expected, words, until } = this.#ahead ?? {};
+    this.#ahead = undefined;
+    const isAhead = expected === book && performance.now() < until!;
+    return isAhead ? words! : this.#options.loadText(book);
   }
 
   /** Goes back to where the reader was, if that is there. */
@@ -922,7 +953,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       session.addEventListener(news, () => this.#note.say(''));
     clearTimeout(this.#waiting);
     this.#waiting = setTimeout(() => {
-      if (session.summary === undefined) this.#note.say('Setting the type…');
+      if (!session.summary && !session.legible) this.#note.say('Setting the type…');
     }, PATIENCE);
     session.ready.catch((error: unknown) => {
       if (this.#visit !== visit || visit.leaving) return;
@@ -982,6 +1013,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         },
       });
       host.append(this.#writing.bar.element);
+      const prepare = () => {
+        session.removeEventListener('rest', prepare);
+        editing.prepareWriting(session, book).catch((error: unknown) => console.warn(error));
+      };
+      if (session.idle) prepare();
+      else session.addEventListener('rest', prepare);
       // One piece of advice at a time: first how to turn a page.
       const advise = () => {
         if (this.#writing?.active || !this.#hints.knows('turn')) return;
@@ -1158,7 +1195,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       .catch(failed)
       .finally(() => (this.#rehearsed = true));
     this.#preparations.pages.add(studio.practise()).catch(failed);
+    this.#preparations.pages.add(this.#prepareType(bench, stage)).catch(failed);
     return this.#equipment;
+  }
+
+  *#prepareType({ prepareType }: Equipment['bench'], stage: LibraryStage): Preparation {
+    const book = this.#books.find((each) => this.#canRead(each));
+    if (book) yield prepareType(this.#layouts!, this.#textOf(book, stage.furniture), this.#type);
   }
 
   /** Goes on with preparations if there is time. True if the picture on the canvas has suffered. */
@@ -1191,7 +1234,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   #textOf(book: ShelfBook, furniture: Furniture): ReadingText {
     const { id, title, author } = book;
-    const { loadText, loadImage } = this.#options;
+    const { loadImage } = this.#options;
     const text: ReadingText = {
       id,
       title,
@@ -1203,7 +1246,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     };
     if (this.#canRead(book)) {
       let words: Promise<Book | string> | undefined;
-      text.book = () => (words ??= loadText(book));
+      text.book = () => (words ??= this.#loadText(book));
     }
     return text;
   }

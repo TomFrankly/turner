@@ -64,6 +64,27 @@ describe('a layout that is edited', () => {
     expect(live.layout).toEqual(afresh.layout);
   });
 
+  it('knows apart paragraphs that read the same', async () => {
+    const book = longNote(60);
+    const [section] = book.sections as [(typeof book.sections)[0]];
+    const alike = (ids: string[]): Book => ({
+      ...book,
+      sections: [
+        {
+          ...section,
+          blocks: ids.map((id) => ({ type: 'paragraph', id, inlines: [{ text: 'The same.' }] })),
+        },
+      ],
+    });
+    const { live } = await edit(alike(['a', 'b', 'c']));
+    live.update(alike(['a', 'c', 'd']));
+    expect(live.carets.flatMap(({ lines }) => lines.map((line) => line.block))).toEqual([
+      'a',
+      'c',
+      'd',
+    ]);
+  });
+
   it('says which pages have changed, and hands back the others as they were', async () => {
     const book = longNote(2000);
     const { live } = await edit(book);

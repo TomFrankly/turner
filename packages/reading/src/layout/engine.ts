@@ -34,13 +34,18 @@ interface Setting {
 
 interface Entry {
   setting: Promise<Setting>;
+  /** What there is to read until then, or null once there will be nothing. */
+  opening: Promise<Setting | null>;
+  /** Until all has been set. */
+  early?: Setting | undefined;
   abort: AbortController;
   request: OpenRequest;
   /** Used for measuring only, once the text is being edited. */
   loadImage: ImageLoader;
   loadPicture: ImageLoader;
-  /** Once the text is being edited. */
+  /** Once the text is being edited, or about to be. */
   live?: LiveLayout;
+  isEdited?: boolean;
   /** The last edit asked for. Each has to find the layout as the one before it has left it. */
   editing?: Promise<unknown>;
 }
@@ -71,14 +76,36 @@ export class LayoutEngine implements LayoutCalls {
     const loadImage: ImageLoader = request.picturesFromPage
       ? (src) => this.loadPicture(layout, src)
       : fetchImage;
-    const setting = this.#set(request, loadImage, abort.signal);
-    this.#entries.set(layout, { setting, abort, request, loadImage, loadPicture: loadImage });
-    return summarize((await setting).book);
+    let onOpening!: (opening: Setting | null) => void;
+    const opening = new Promise<Setting | null>((resolve) => (onOpening = resolve));
+    const setting = this.#set(request, loadImage, abort.signal, onOpening);
+    const entry: Entry = {
+      setting,
+      opening,
+      abort,
+      request,
+      loadImage,
+      loadPicture: loadImage,
+    };
+    this.#entries.set(layout, entry);
+    void opening.then((early) => early && (entry.early = early));
+    try {
+      return summarize((await setting).book);
+    } finally {
+      onOpening(null);
+      entry.early = undefined;
+    }
+  }
+
+  async opening(layout: number): Promise<LayoutSummary | null> {
+    const opening = await this.#entry(layout).opening;
+    return opening && summarize(opening.book);
   }
 
   async rasterize(layout: number, pageIndex: number, widthPx: number): Promise<PageImage> {
-    const { setting, abort } = this.#entry(layout);
-    const { book, painter } = await setting;
+    const entry = this.#entry(layout);
+    const { book, painter } = await this.#settingWith(entry, [pageIndex]);
+    const { abort } = entry;
     await painter.prepare(book, pageIndex);
     return this.#slicer.run(draw(book, painter, pageIndex, widthPx), 'now', abort.signal);
   }
@@ -105,13 +132,31 @@ export class LayoutEngine implements LayoutCalls {
   async edit(layout: number, text: Book, writing?: string): Promise<EditResult> {
     const entry = this.#entry(layout);
     const run = () => this.#edit(entry, text, writing);
+    // Somebody is waiting for what has not been prepared, or not all of it.
+    if (!entry.live) this.#slicer.hurried = true;
     const editing = entry.editing ? entry.editing.then(run, run) : run();
     entry.editing = editing;
     return editing;
   }
 
+  async prepareEdit(layout: number, text: Book): Promise<void> {
+    const entry = this.#entry(layout);
+    if (entry.editing) return;
+    const { setting, loadImage } = entry;
+    entry.editing = setting
+      .then(() => measureImages(text, loadImage))
+      .then((book) => this.#begin(entry, book));
+    await entry.editing;
+  }
+
+  async warmUp(request: Pick<OpenRequest, 'style' | 'font'>): Promise<void> {
+    const { style = {} } = request;
+    const typesetter = await createTypesetter({ loadFont: fontsFor(request), style, book: SAMPLE });
+    await this.#slicer.run(typesetter.layoutSteps(SAMPLE), 'soon');
+  }
+
   async #edit(entry: Entry, text: Book, writing?: string): Promise<EditResult> {
-    const { setting, abort, request } = entry;
+    const { setting, request } = entry;
     const { book: before, painter } = await setting;
     const book = await measureImages(text, entry.loadImage);
     /** The first bold or quoted word may bring a font that nothing before it used. */
@@ -120,7 +165,7 @@ export class LayoutEngine implements LayoutCalls {
       if (after.fonts.every(({ key }) => known.has(key))) return painter;
       return PagePainter.forBook(after, fontsFor(request), undefined, entry.loadPicture);
     };
-    if (entry.live) {
+    if (entry.live && entry.isEdited) {
       const { layout: after, carets, changedPages } = entry.live.update(book, { writing });
       entry.setting = Promise.resolve({ book: after, painter: await painterFor(after) });
       const changed = changedPages.map((page) => {
@@ -130,6 +175,22 @@ export class LayoutEngine implements LayoutCalls {
       return { summary: summarize(after), changed };
     }
 
+    const isPrepared = entry.live !== undefined;
+    const live = entry.live ?? (await this.#begin(entry, book));
+    if (isPrepared) live.update(book);
+    entry.isEdited = true;
+    entry.setting = Promise.resolve({ book: live.layout, painter: await painterFor(live.layout) });
+    const { pages, trim } = live.layout;
+    const changed = pages.map((after, page) => {
+      const band = difference(before.pages[page], after, trim.height);
+      return { page, carets: live.carets[page]!, ...(band && { band }) };
+    });
+    return { summary: summarize(live.layout), changed };
+  }
+
+  /** Sets a text as one that is to be edited. */
+  async #begin(entry: Entry, book: Book): Promise<LiveLayout> {
+    const { abort, request } = entry;
     const { style = {} } = request;
     // Without saying which book it is for, all faces are loaded: any may be wanted by what is yet to be written.
     const typesetter = await createTypesetter({
@@ -154,18 +215,16 @@ export class LayoutEngine implements LayoutCalls {
       }
       return { ...(await size), close: () => {} } as ImageBitmap;
     };
-    const live = (entry.live = typesetter.edit(book));
-    entry.setting = Promise.resolve({ book: live.layout, painter: await painterFor(live.layout) });
-    const { pages, trim } = live.layout;
-    const changed = pages.map((after, page) => {
-      const band = difference(before.pages[page], after, trim.height);
-      return { page, carets: live.carets[page]!, ...(band && { band }) };
-    });
-    return { summary: summarize(live.layout), changed };
+    try {
+      const steps = this.#slicer.run(typesetter.editSteps(book), 'soon', abort.signal);
+      return (entry.live = await steps);
+    } finally {
+      this.#slicer.hurried = false;
+    }
   }
 
   async read(layout: number, pageIndices: number[]): Promise<string[]> {
-    const { book } = await this.#entry(layout).setting;
+    const { book } = await this.#settingWith(this.#entry(layout), pageIndices);
     return pageIndices.map((index) => {
       const page = book.pages[index];
       return page ? pageText(page) : '';
@@ -173,7 +232,7 @@ export class LayoutEngine implements LayoutCalls {
   }
 
   async links(layout: number, pageIndices: number[]): Promise<LinkItem[][]> {
-    const { book } = await this.#entry(layout).setting;
+    const { book } = await this.#settingWith(this.#entry(layout), pageIndices);
     return pageIndices.map((index) =>
       (book.pages[index]?.items ?? []).filter((item) => item.type === 'link'),
     );
@@ -189,26 +248,44 @@ export class LayoutEngine implements LayoutCalls {
     this.#entries.clear();
   }
 
+  /** That of the opening if these pages are in it, for as long as there is no other. */
+  async #settingWith(entry: Entry, pages: number[]): Promise<Setting> {
+    // Asked for before there is any, they are not to wait for the whole.
+    await entry.opening;
+    const { early, setting } = entry;
+    return early && pages.every((page) => page < early.book.pages.length) ? early : setting;
+  }
+
   #entry(layout: number): Entry {
     const entry = this.#entries.get(layout);
     if (!entry) throw new DOMException('This layout has been closed.', 'AbortError');
     return entry;
   }
 
-  async #set(request: OpenRequest, loadImage: ImageLoader, signal: AbortSignal): Promise<Setting> {
+  async #set(
+    request: OpenRequest,
+    loadImage: ImageLoader,
+    signal: AbortSignal,
+    onOpening: (opening: Setting) => void,
+  ): Promise<Setting> {
+    const settingOf = async (book: LaidOutBook): Promise<Setting> => ({
+      book,
+      painter: await PagePainter.forBook(book, fontsFor(request), undefined, loadImage),
+    });
+    const onFirst = (book: LaidOutBook) => settingOf(book).then(onOpening, () => {});
     const book =
       typeof request.layout === 'string'
         ? await fetchJson<LaidOutBook>(request.layout, signal)
-        : (request.layout ?? (await this.#layOut(request, loadImage, signal)));
+        : (request.layout ?? (await this.#layOut(request, loadImage, signal, onFirst)));
     signal.throwIfAborted();
-    const painter = await PagePainter.forBook(book, fontsFor(request), undefined, loadImage);
-    return { book, painter };
+    return settingOf(book);
   }
 
   async #layOut(
     request: OpenRequest,
     loadImage: ImageLoader,
     signal: AbortSignal,
+    onOpening: (book: LaidOutBook) => void,
   ): Promise<LaidOutBook> {
     const { bookId, style = {} } = request;
     const source =
@@ -218,7 +295,7 @@ export class LayoutEngine implements LayoutCalls {
     const typeset = async () => {
       const book = await measureImages(JSON.parse(source) as Book, loadImage);
       signal.throwIfAborted();
-      return this.#typeset(book, request, signal);
+      return this.#typeset(book, request, signal, onOpening);
     };
     if (!VERSION) return typeset();
 
@@ -233,14 +310,35 @@ export class LayoutEngine implements LayoutCalls {
     return layout;
   }
 
-  async #typeset(book: Book, request: OpenRequest, signal: AbortSignal): Promise<LaidOutBook> {
+  async #typeset(
+    book: Book,
+    request: OpenRequest,
+    signal: AbortSignal,
+    onOpening: (book: LaidOutBook) => void,
+  ): Promise<LaidOutBook> {
     const { style = {} } = request;
     const typesetter = await createTypesetter({ loadFont: fontsFor(request), style, book });
+    const opening = await this.#slicer.run(typesetter.openingSteps(book), 'soon', signal);
+    if (opening) onOpening(opening);
     return this.#slicer.run(typesetter.layoutSteps(book), 'soon', signal);
   }
 }
 
-const fontsFor = ({ font }: OpenRequest): FontLoader =>
+/** A text with which the typesetter is tried out. */
+const SAMPLE: Book = {
+  meta: { title: 'Turner', author: '', language: 'en' },
+  sections: [
+    {
+      id: 'sample',
+      kind: 'chapter',
+      blocks: [
+        { type: 'paragraph', inlines: [{ text: 'A page has two sides, and a book many pages.' }] },
+      ],
+    },
+  ],
+};
+
+const fontsFor = ({ font }: Pick<OpenRequest, 'font'>): FontLoader =>
   font ? withPersonalFonts(loadFont, [font]) : loadFont;
 
 function picturesIn({ pages }: LaidOutBook): number {

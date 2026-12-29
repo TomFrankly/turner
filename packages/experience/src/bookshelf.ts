@@ -44,7 +44,7 @@ export class Bookshelf implements Furniture {
 
   watch({ caption }: FurnitureEvents): void {
     this.scene.addEventListener('hover', ({ book, anchor }) =>
-      caption(book && { title: book.title, detail: book.author, anchor }),
+      caption(book && { id: book.id, title: book.title, detail: book.author, anchor }),
     );
   }
 

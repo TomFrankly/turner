@@ -46,7 +46,7 @@ export class FilingCabinet implements Furniture {
     this.scene.addEventListener('hover', ({ what, label, book, anchor }) => {
       if (!what) return caption(null);
       const detail = book ? designNotebook(book).words.date : notes(this.#countOf(what));
-      caption({ title: label, ...(detail && { detail }), anchor });
+      caption({ ...(book && { id: book.id }), title: label, ...(detail && { detail }), anchor });
     });
     this.scene.addEventListener('motion', ({ kind, strength }) => sound(kind, strength));
     this.#browser.addEventListener('placechange', place);

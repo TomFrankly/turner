@@ -1,6 +1,7 @@
 import type { PageRasterizer } from '@turner/core';
-import { type Preparation, uploadInStrips } from '@turner/scene/warm-up';
+import { type Preparation, STRIP, uploadInStrips } from '@turner/scene/warm-up';
 import {
+  Box2,
   LinearFilter,
   LinearMipmapLinearFilter,
   SRGBColorSpace,
@@ -186,7 +187,18 @@ export class PageTextures {
   ): void {
     const texture = this.cacheOf(key).get(key);
     if (texture && renderer) {
-      renderer.copyTextureToTexture(patch, texture, null, corner.set(0, row));
+      const { width, height } = patch.image as { width: number; height: number };
+      const rows = Math.max(1, Math.floor(STRIP / width));
+      const { generateMipmaps } = texture;
+      for (let y = 0; y < height; y += rows) {
+        // In pieces, for which drivers have room already; a large one can make them set aside more, and keep it.
+        const end = Math.min(height, y + rows);
+        strip.min.set(0, y);
+        strip.max.set(width, end);
+        texture.generateMipmaps = generateMipmaps && end === height;
+        renderer.copyTextureToTexture(patch, texture, strip, corner.set(0, row + y));
+      }
+      texture.generateMipmaps = generateMipmaps;
       this.dirty = true;
     } else if (texture) this.stale.set(key, { from: 0, to: 1 });
     patch.dispose();
@@ -277,6 +289,7 @@ export class PageTextures {
 }
 
 const corner = new Vector2();
+const strip = new Box2();
 
 /** Frees the pixels of a bitmap now rather than when it is collected. */
 function close(image: unknown): void {

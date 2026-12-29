@@ -86,7 +86,7 @@ export class Preparations {
 }
 
 /** Pixels sent at a time, about 1 MB: a millisecond or less. */
-const STRIP = 250_000;
+export const STRIP = 250_000;
 
 /**
  * Sends the picture of a texture to the graphics card in strips. All at once, that of a page takes longer than a

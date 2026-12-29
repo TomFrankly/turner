@@ -190,8 +190,8 @@ export class Visit {
   }
 
   /** The book is in the hand, and there is nothing to be done with it until its text has been set. */
-  #isWaiting({ summary, sealed, travelling }: ReadingSession): boolean {
-    return !summary && !sealed && !travelling && !this.#leaving;
+  #isWaiting({ summary, legible, sealed, travelling }: ReadingSession): boolean {
+    return !summary && !legible && !sealed && !travelling && !this.#leaving;
   }
 
   /** Whether an open book is here to be read, and not merely on its way. */

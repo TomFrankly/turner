@@ -92,6 +92,12 @@ const APPLE = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
  * nothing typed while a page turns is lost. Dispatches `change` when the text, the
  * selection or what `kind` and `styles` say may have changed.
  */
+/** Fetches and prepares, in idle time, what a `Writer` for this text would begin with. */
+export async function prepareWriting(session: ReadingSession, book: Book): Promise<void> {
+  await import('./engine/index.ts');
+  await session.prepareText(bookOf(documentOf(book)));
+}
+
 export class Writer extends EventTarget implements PageWriter {
   readonly #session: ReadingSession;
   readonly #options: WriterOptions;

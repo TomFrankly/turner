@@ -200,6 +200,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   readonly #text: TextPointer;
   #type: TypeChoices;
   #summary: LayoutSummary | undefined;
+  /** The first pages can be read, of a book that is still being set. */
+  #hasOpening = false;
   #folios = new Folios([]);
   #phase: BookPhase = 'closed';
   /** The view chosen by hand; otherwise it follows from the shape of the frame. */
@@ -224,13 +226,14 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Another setting of the text, bound and waiting for its pages to be drawn. */
   #proof: { volume: Volume; summary: LayoutSummary; page: number } | undefined;
   #restyling = 0;
+  #lastRestyled = -Infinity;
   /** The text as it has been written since the book was opened. */
   #written: Book | undefined;
   #writer: PageWriter | null = null;
   /** As of the last edit, by page. A layout tells of all pages with the first, and then only of those changed. */
   #carets: { of: Layout; pages: PageCarets[] } | undefined;
   #marks: readonly PageMarks[] = [];
-  #thickening = false;
+  #rebinding = false;
   readonly #lift = new Spring(0);
   #rested: string | null = null;
   /** The book as its text has turned out to be, to be put in place of the first in the next step. */
@@ -376,7 +379,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /** Whether the text has been set and the pages in view can be read. */
   get legible(): boolean {
-    return this.#summary !== undefined && !this.#revised && this.book.legible;
+    const isSet = this.#summary !== undefined || this.#hasOpening;
+    return isSet && !this.#revised && this.book.legible;
   }
 
   /** Whether the book lies open and at rest, with its pages drawn and nobody's hand on it. */
@@ -527,6 +531,13 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return result;
   }
 
+  /** Has everything made ready for the first call of `setText`, in idle time. */
+  async prepareText(book: Book): Promise<void> {
+    const { layout } = this.#volume;
+    await layout.ready;
+    if (!this.#disposed && layout === this.#volume.layout) await layout.prepareEdit(book);
+  }
+
   /** Where a caret can stand on every page, once `setText` has been called for the present layout. */
   get carets(): readonly PageCarets[] {
     return this.#carets?.of === this.#volume.layout ? this.#carets.pages : [];
@@ -638,7 +649,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const turn = ++this.#restyling;
     this.#dropProof();
     const stale = () => this.#disposed || turn !== this.#restyling;
-    await new Promise((resolve) => setTimeout(resolve, SECOND_THOUGHTS));
+    // Whoever tries one after the other is to see the last of them, and not wait for those in between.
+    const now = performance.now();
+    const isAnother = now - this.#lastRestyled < SECOND_THOUGHTS;
+    this.#lastRestyled = now;
+    if (isAnother) await new Promise((resolve) => setTimeout(resolve, SECOND_THOUGHTS));
     if (stale()) return;
     const layout = openText(this.#layouts, this.#presentText, type);
     try {
@@ -836,6 +851,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       (summary) => this.#disposed || this.#onLayout(summary),
       () => {}, // Whoever awaits `ready` hears of it.
     );
+    // Nobody can be taken to a later page before the book has been set as far as that.
+    const isNew = !this.#options.startAt && memory.recallPlace(this.text.id, 2) === undefined;
+    if (isNew) void layout.opening.then((first) => (this.#hasOpening = first !== null));
     return layout;
   }
 
@@ -843,6 +861,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #onLayout(summary: LayoutSummary): void {
     this.#summary = summary;
     this.#folios = new Folios(summary.folios);
+    if (this.#hasOpening && this.#phase !== 'closed') {
+      this.#present(undefined);
+      void this.#complete();
+      return;
+    }
     const { layout } = this.#volume;
     // Binding a book takes a while, and so does drawing it for the first time.
     const revise = (dimensions: BookDimensions, page: number) =>
@@ -882,14 +905,32 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return { ...text, book: this.#written };
   }
 
-  /** Binds more leaves in when the text has come near the end, unseen: the pages stay as they are. */
+  /** Binds more leaves in when the text has come near the end. */
   async #thicken(): Promise<void> {
     const needed = this.#summary!.pageCount;
-    if (this.#thickening || this.#proof || needed <= this.pageCount - 2 * FEW_LEAVES) return;
-    this.#thickening = true;
+    if (this.#rebinding || this.#proof || needed <= this.pageCount - 2 * FEW_LEAVES) return;
+    await this.#rebind();
+  }
+
+  /** Gives a book that has been opened before it was set the leaves that it turns out to have, and all its pages. */
+  async #complete(): Promise<void> {
+    await this.#rebind();
+    if (this.#disposed || this.#phase !== 'closed' || this.#proof) return;
+    // Shut in the meantime, it can be exchanged at once.
+    const { page } = this;
+    const dimensions = this.#dimensionsFor(this.#summary!.pageCount, this.#type);
+    const volume = this.#bind(this.#volume.layout, dimensions, page);
+    if (!this.travelling) this.#revised = { volume, page };
+    else volume.book.dispose();
+  }
+
+  /** Puts the open book into boards for as many pages as there are, unseen: the pages in view stay as they are. */
+  async #rebind(): Promise<void> {
+    this.#rebinding = true;
     const turn = this.#restyling;
     const stale = () => this.#disposed || turn !== this.#restyling;
     try {
+      const needed = this.#summary!.pageCount;
       const dimensions = this.#dimensionsFor(needed, this.#type);
       this.#cover = (await this.#options.coverFor?.(jacketSize(dimensions))) ?? this.#cover;
       while (!stale()) {
@@ -915,7 +956,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         await this.#until(() => stale() || this.#canSwap() || this.#phase === 'closed');
       }
     } finally {
-      this.#thickening = false;
+      this.#rebinding = false;
     }
   }
 
@@ -1316,6 +1357,20 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   }
 }
 
+/** Has all that it takes to set a text loaded before the first is chosen. `text` is any of them. */
+export async function prepareType(
+  layouts: LayoutService,
+  text: ReadingText,
+  type: TypeChoices = {},
+): Promise<void> {
+  await layouts.warmUp(looksOf(text, type));
+}
+
+function looksOf(text: ReadingText, type: TypeChoices) {
+  const font = type.typeface === 'personal' ? ownHand.current : undefined;
+  return { style: styleOf(text, isStandard(type) ? undefined : readingStyle(type, font)), font };
+}
+
 /** Begins setting a text, before there is a session or even a renderer to show it. */
 export function openText(
   layouts: LayoutService,
@@ -1324,24 +1379,23 @@ export function openText(
 ): Layout {
   const { id, book, loadImage } = text;
   if (book === undefined) return NO_TEXT;
-  const designed = isStandard(type);
-  const hand = type.typeface === 'personal' ? ownHand.current : undefined;
-  const style = styleOf(text, designed ? undefined : readingStyle(type, hand));
   // A finished layout is of the book as designed.
-  const layout = designed ? text.layout : undefined;
+  const layout = isStandard(type) ? text.layout : undefined;
   const words = typeof book === 'function' ? book() : book;
-  return layouts.open({ bookId: id, book: words, style, layout, font: hand }, loadImage);
+  return layouts.open({ bookId: id, book: words, layout, ...looksOf(text, type) }, loadImage);
 }
 
 /** Of a book that nobody can open. */
 const NO_TEXT: Layout = {
   ready: new Promise<never>(() => {}),
+  opening: new Promise<never>(() => {}),
   rasterizer: (pageCount, aspect) => ({
     pageCount,
     aspect,
     rasterize: () => new Promise<never>(() => {}),
   }),
   edit: () => new Promise<never>(() => {}),
+  prepareEdit: () => new Promise<never>(() => {}),
   read: async (pages) => pages.map(() => ''),
   links: async (pages) => pages.map(() => []),
   close: () => {},

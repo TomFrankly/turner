@@ -55,6 +55,7 @@ export class Face {
   readonly #shaped = new Map<string, Map<string, Shaped>>();
   readonly #language: string;
   readonly #known = new Map<string, boolean>();
+  readonly #bounds = new Map<number, GlyphBounds>();
   readonly #tags: ReadonlySet<string>;
   readonly #alternates: Readonly<Record<number, number>>;
 
@@ -140,6 +141,12 @@ export class Face {
   }
 
   bounds(glyph: number): GlyphBounds {
+    let bounds = this.#bounds.get(glyph);
+    if (!bounds) this.#bounds.set(glyph, (bounds = this.#boundsOf(glyph)));
+    return bounds;
+  }
+
+  #boundsOf(glyph: number): GlyphBounds {
     const e = this.#font.glyphExtents(glyph);
     if (!e) return { xMin: 0, xMax: 0, yMin: 0, yMax: 0 };
     // HarfBuzz gives the top edge and a negative height.

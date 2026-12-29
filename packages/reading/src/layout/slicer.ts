@@ -18,6 +18,8 @@ interface Job {
 export class Slicer {
   /** Length of a slice, ms. */
   budget: number;
+  /** Set while somebody waits for all that is being done: it is then done without pauses. */
+  hurried = false;
   readonly #now: Job[] = [];
   readonly #soon: Job[] = [];
   #running = false;
@@ -49,7 +51,7 @@ export class Slicer {
         job.signal?.throwIfAborted();
         let step;
         do step = job.steps.next();
-        while (!step.done && performance.now() < until);
+        while (!step.done && (this.hurried || performance.now() < until));
         if (!step.done) continue;
         this.#remove(job);
         job.resolve(step.value as never);

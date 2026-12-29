@@ -1,8 +1,9 @@
-import type { GlyphRun, Page } from '@turner/core';
-import { describe, expect, it } from 'vitest';
+import type { Block, Book, GlyphRun, Page } from '@turner/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { finish } from '@turner/typeset';
+import { loadBundledFont } from '../../typeset/src/node.ts';
 import { fingerprint } from '../src/layout/cache.ts';
-import { difference } from '../src/layout/engine.ts';
+import { difference, LayoutEngine } from '../src/layout/engine.ts';
 import { Folios, sectionAt } from '../src/layout/folios.ts';
 import { pageText } from '../src/layout/page-text.ts';
 
@@ -145,5 +146,87 @@ describe('difference', () => {
     const one = run('one', 100);
     expect(difference(page(one), page({ ...one, glyphs: [1, 2, 3] }), 400)).not.toBeNull();
     expect(difference(page(one), page({ ...one, color: 'muted' }), 400)).not.toBeNull();
+  });
+});
+
+describe('LayoutEngine', () => {
+  beforeAll(() =>
+    vi.stubGlobal('fetch', async (url: string) => {
+      const font = await loadBundledFont(url.split('/').at(-1)!);
+      return new Response(font);
+    }),
+  );
+  afterAll(() => vi.unstubAllGlobals());
+
+  const loadPicture = () => Promise.reject(new Error('There are no pictures.'));
+  const paragraph = (id: string, text: string): Block => ({
+    type: 'paragraph',
+    id,
+    inlines: [{ text }],
+  });
+  const book: Book = {
+    meta: { title: 'Notes', author: '', language: 'en' },
+    sections: [
+      {
+        id: 'a',
+        kind: 'chapter',
+        blocks: Array.from({ length: 40 }, (_, i) =>
+          paragraph(`b${i}`, 'The tide clock on the wall gains fifty minutes a week. '.repeat(6)),
+        ),
+      },
+    ],
+  };
+  const edited: Book = {
+    ...book,
+    sections: [
+      {
+        ...book.sections[0]!,
+        blocks: book.sections[0]!.blocks.map((block, i) =>
+          i === 3 ? paragraph('b3', 'Another thing altogether.') : block,
+        ),
+      },
+    ],
+  };
+
+  it.each(['before it is asked for', 'at the same time', 'never'])(
+    'gives the same first edit if it is prepared %s',
+    async (when) => {
+      const engine = new LayoutEngine(5, loadPicture);
+      const plain = new LayoutEngine(5, loadPicture);
+      for (const each of [engine, plain]) await each.open(1, { bookId: 'notes', book });
+      if (when !== 'never') {
+        const prepared = engine.prepareEdit(1, book);
+        if (when === 'before it is asked for') await prepared;
+      }
+      const [result, expected] = [await engine.edit(1, edited), await plain.edit(1, edited)];
+      expect(result).toEqual(expected);
+      expect(result.changed.map(({ page }) => page)).toEqual(
+        result.summary.folios.map((_, i) => i),
+      );
+      expect(result.changed.some(({ band }) => band)).toBe(true);
+      expect(await engine.edit(1, book, 'b3')).toEqual(await plain.edit(1, book, 'b3'));
+    },
+  );
+
+  it('has the opening of a long book to be read before the whole', async () => {
+    const chapters = Array.from({ length: 12 }, (_, i) => ({
+      ...book.sections[0]!,
+      id: `c${i}`,
+      title: `Chapter ${i}`,
+    }));
+    const engine = new LayoutEngine(5, loadPicture);
+    let isSet = false;
+    const whole = engine
+      .open(1, { bookId: 'long', book: { ...book, sections: chapters } })
+      .finally(() => (isSet = true));
+    const opening = await engine.opening(1);
+    expect(isSet).toBe(false);
+    const [first] = await engine.read(1, [opening!.pageCount - 1]);
+    expect(isSet).toBe(false);
+    const summary = await whole;
+    expect(summary.pageCount).toBeGreaterThan(3 * opening!.pageCount);
+    expect(await engine.read(1, [opening!.pageCount - 1])).toEqual([first]);
+    await engine.open(2, { bookId: 'notes', book });
+    expect(await engine.opening(2)).toBeNull();
   });
 });

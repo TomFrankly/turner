@@ -25,10 +25,14 @@ export type LayoutThread = 'auto' | 'worker' | 'main';
 /** One book being set or read. Every method may be called before `ready`, and waits for it. */
 export interface Layout {
   readonly ready: Promise<LayoutSummary>;
+  /** What can be read before `ready`; see `LayoutCalls`. */
+  readonly opening: Promise<LayoutSummary | null>;
   /** The caller states the size it has built the book for; pages beyond it are never asked for. */
   rasterizer(pageCount: number, aspect: number): PageRasterizer & Partial<PatchingRasterizer>;
   /** Sets a changed text in place of the present one; see `LayoutCalls`. The pages are drawn anew from then on. */
   edit(book: Book, writing?: string): Promise<EditResult>;
+  /** Gets ready for that in idle time. */
+  prepareEdit(book: Book): Promise<void>;
   /** The words on each page, for assistive technology. */
   read(pageIndices: number[]): Promise<string[]>;
   /** The parts of each page that lead somewhere, in points. */
@@ -93,6 +97,11 @@ export class LayoutService {
     if (this.#engine) this.#engine.budget = urgent ? LONG_SLICE : SLICE;
   }
 
+  /** Loads what the first text in this style would otherwise have to wait for. */
+  async warmUp(request: Parameters<LayoutCalls['warmUp']>[0]): Promise<void> {
+    await (await this.#calls).warmUp(request);
+  }
+
   /** `loadImage` fetches pictures where their `src` is not simply a URL that can be read from here. */
   open(request: LayoutRequest, loadImage?: ImageLoader): Layout {
     const id = ++this.#lastLayout;
@@ -109,10 +118,22 @@ export class LayoutService {
     ready.catch(() => {}); // The caller may not be listening yet.
     // `ready` tells of a text that never came; its pages have nothing to add, and stay blank.
     const drawn = opened.catch(() => new Promise<never>(() => {}));
+    const opening = opened.then(({ calls }) => calls.opening(id)).catch(() => null);
+    /** Pages there are for now. */
+    let known = Infinity;
+    void opening.then((summary) => summary && (known = summary.pageCount));
+    ready.then(
+      () => (known = Infinity),
+      () => {},
+    );
     return {
       ready,
+      opening,
       rasterizer: (pageCount, aspect) => ({
-        pageCount,
+        // What cannot be drawn yet must not hold up what can.
+        get pageCount() {
+          return Math.min(known, pageCount);
+        },
         aspect,
         rasterize: async (pageIndex, widthPx) =>
           (await drawn).calls.rasterize(id, pageIndex, widthPx),
@@ -120,6 +141,7 @@ export class LayoutService {
           (await drawn).calls.patch(id, pageIndex, widthPx, from, to),
       }),
       edit: async (book, writing) => (await opened).calls.edit(id, book, writing),
+      prepareEdit: async (book) => (await opened).calls.prepareEdit(id, book),
       read: async (pageIndices) => (await opened).calls.read(id, pageIndices),
       links: async (pageIndices) => (await opened).calls.links(id, pageIndices),
       close: () => {
@@ -212,6 +234,10 @@ class WorkerCalls implements LayoutCalls {
     return this.#ask('open', args);
   }
 
+  opening(...args: Parameters<LayoutCalls['opening']>) {
+    return this.#ask('opening', args);
+  }
+
   rasterize(...args: Parameters<LayoutCalls['rasterize']>) {
     return this.#ask('rasterize', args);
   }
@@ -222,6 +248,14 @@ class WorkerCalls implements LayoutCalls {
 
   edit(...args: Parameters<LayoutCalls['edit']>) {
     return this.#ask('edit', args);
+  }
+
+  prepareEdit(...args: Parameters<LayoutCalls['prepareEdit']>) {
+    return this.#ask('prepareEdit', args);
+  }
+
+  warmUp(...args: Parameters<LayoutCalls['warmUp']>) {
+    return this.#ask('warmUp', args);
   }
 
   read(...args: Parameters<LayoutCalls['read']>) {

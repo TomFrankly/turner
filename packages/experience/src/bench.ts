@@ -4,6 +4,7 @@ export {
   DISSOLVE,
   LayoutService,
   openText,
+  prepareType,
   ReadingSession,
   ReadingStudio,
 } from '@turner/reading';

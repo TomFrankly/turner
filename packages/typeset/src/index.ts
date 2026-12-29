@@ -8,8 +8,11 @@ export interface Typesetter {
   layout(book: Book): LaidOutBook;
   /** The same layout in steps, for callers that share a thread with an animation. */
   layoutSteps(book: Book): Steps<LaidOutBook>;
+  /** The first pages of a long book as they will be in that, but for numbers in the contents; null for other books. */
+  openingSteps(book: Book): Steps<LaidOutBook | null>;
   /** The same layout, to be set again after every change, with the places where a caret can stand. */
   edit(book: Book): LiveLayout;
+  editSteps(book: Book): Steps<LiveLayout>;
   /** Draws one page, `widthPx` wide, at the origin of the context. */
   drawPage(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void;
 }
@@ -21,7 +24,9 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
   return {
     layout: (book) => typesetter.layout(book),
     layoutSteps: (book) => typesetter.layoutSteps(book),
+    openingSteps: (book) => typesetter.openingSteps(book),
     edit: (book) => typesetter.edit(book),
+    editSteps: (book) => typesetter.editSteps(book),
     drawPage(ctx, book, pageIndex, widthPx) {
       painter ??= new PagePainter(typesetter.faces());
       painter.draw(ctx, book, pageIndex, widthPx);
