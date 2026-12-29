@@ -4,6 +4,9 @@ import type { FilingTag } from './file.ts';
 /**
  * Puts new notes and drawers where a library comes from. What the source cannot do is left out, and is then not offered.
  * Every method rejects with an `Error` whose message can be shown to the reader.
+ *
+ * What there is may change: a source that turns out to refuse something takes the method away. So look for a method each time
+ * the books are set and after each rejection, and call it on this object rather than keep it.
  */
 export interface Filer {
   /**

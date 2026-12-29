@@ -18,8 +18,10 @@ const source =
     ? { type: 'project' as const, path: './block' }
     : { type: 'static' as const, path: './site' };
 
-const grants = (dataSources: string[], hosts: string[], writable: string) => [
-  { action: 'page.update', resource: `data_source:${writable}` },
+/** @param open those to which the block can add pages */
+const grants = (dataSources: string[], hosts: string[], open: string[] = []) => [
+  ...dataSources.map((key) => ({ action: 'page.update', resource: `data_source:${key}` })),
+  ...open.map((key) => ({ action: 'page.insert', resource: `data_source:${key}` })),
   ...dataSources.map((key) => ({ action: 'page.read', resource: `data_source:${key}` })),
   ...[...hosts, editsWebhook && new URL(editsWebhook).origin]
     .filter((host) => host !== '')
@@ -83,7 +85,7 @@ worker.customBlock('library', {
       },
     },
   },
-  grants: grants([booksKey], [filesHost, booksHost, ...coverHosts], booksKey),
+  grants: grants([booksKey], [filesHost, booksHost, ...coverHosts]),
 });
 
 worker.customBlock('cabinet', {
@@ -132,5 +134,5 @@ worker.customBlock('cabinet', {
       },
     },
   },
-  grants: grants([notesKey, tagsKey], [filesHost, ...coverHosts], notesKey),
+  grants: grants([notesKey, tagsKey], [filesHost, ...coverHosts], [notesKey, tagsKey]),
 });

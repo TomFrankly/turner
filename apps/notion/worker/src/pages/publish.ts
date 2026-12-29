@@ -19,7 +19,7 @@ export type PublishResult =
   | 'published'
   /** The page's text and images are the same as when it was last published. */
   | 'unchanged'
-  /** The page has no text; a book published earlier has been taken away. */
+  /** The page has no text and cannot be written in; a book published earlier has been taken away. */
   | 'empty'
   /** Not a row of a data source that has the property. */
   | 'ignored';
@@ -170,9 +170,9 @@ async function publish(
     const isCommented = isEditable ? await commentsOn(notion, pageId, blocks) : undefined;
     const book = toBook(blocks, page.title, images, isEditable, isCommented);
     const hasEdits = !isEmptyLedger(ledger);
-    // A text that a reader has emptied can be written on.
-    if (isEmpty(book) && !hasEdits)
-      return !present.length || (await write([])) ? 'empty' : undefined;
+    // One that can be written in is published without any text too.
+    const isBlank = isEmpty(book) && !hasEdits;
+    if (isBlank && !isEditable) return !present.length || (await write([])) ? 'empty' : undefined;
     // The text, and not the page's last edited time, decides: attaching the file is itself an edit of the page. Images are
     // in the text by the names of their copies, which stay the same as long as the images do.
     const hash = createHash('sha256').update(`${converter}${JSON.stringify(book.sections)}`);
@@ -197,8 +197,9 @@ async function publish(
      */
     async function write(names: string[]): Promise<boolean> {
       let isFresh = false;
-      if (page.edits !== undefined && (hadEdits || hasEdits)) {
-        // The list of edits in the book must not go back to what it was before another run.
+      if (page.edits !== undefined && (hadEdits || hasEdits || isBlank)) {
+        // The list of edits in the book must not go back to what it was before another run. On a new page, that may be
+        // carrying out the first edits.
         isClaimed = true;
         if (!claim.isHeld) return false;
         try {

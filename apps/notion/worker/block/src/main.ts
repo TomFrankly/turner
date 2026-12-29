@@ -52,6 +52,7 @@ function start(): void {
     loadImage: (id, src) => library.loadImage(id, src),
     coverUrl: (id, failed) => library.coverUrl(id, failed),
     iconUrl: (id, failed) => library.iconUrl(id, failed),
+    ...(library.filer && { filer: library.filer }),
     openLink: (href) => void openExternalUrl(href),
     openPage: (id) => void open(id),
   };
@@ -63,7 +64,10 @@ function start(): void {
 
   library.subscribe((state) => {
     if (state.kind === 'ready') ({ books, filing } = state);
-    const stocked = state.kind === 'ready' && books.length > 0;
+    // Empty drawers are worth showing if something can be put in them.
+    const { createNote } = library.filer ?? {};
+    const isFillable = createNote !== undefined && (filing?.drawers.length ?? 0) > 0;
+    const stocked = state.kind === 'ready' && (books.length > 0 || isFillable);
     notice.textContent = messageFor(state, messages);
     shelf.hidden = !stocked;
     // The shelves say themselves that they are on their way.

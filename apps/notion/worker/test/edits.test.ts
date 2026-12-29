@@ -37,12 +37,13 @@ const worker = new Worker();
 addPageBooks(worker);
 
 /** Has the Worker hear of something, as Notion would tell it. */
-async function hear(type = 'page.properties_updated') {
-  const body = { type, entity: { id: 'page', type: 'page' } };
+const hear = (type?: string) => hearOf(worker, 'page', type);
+async function hearOf(from: Worker, id: string, type = 'page.properties_updated') {
+  const body = { type, entity: { id, type: 'page' } };
   const rawBody = JSON.stringify(body);
   const signature = await signWebhookPayload({ body: rawBody, verificationToken: 'secret' });
   const headers = { 'x-notion-signature': signature };
-  await worker.run('pageChanged', [{ deliveryId: '1', method: 'POST', body, rawBody, headers }], {
+  await from.run('pageChanged', [{ deliveryId: '1', method: 'POST', body, rawBody, headers }], {
     concreteOutput: true,
   });
 }
@@ -54,10 +55,11 @@ const leave = (...batches: EditBatch[]) => {
     .match(/[\s\S]{1,2000}/g)!
     .map((text) => richText(text));
 };
-const published = (): Book => {
-  const file = page.properties.Book.files.find(({ name }: { name: string }) => /json$/.test(name));
-  return JSON.parse(api.uploads.get(file.file_upload.id)!.body);
-};
+const published = (): Book => bookIn(page)!;
+function bookIn({ properties }: Row): Book | undefined {
+  const file = properties.Book.files.find(({ name }: { name: string }) => /json$/.test(name));
+  return file && JSON.parse(api.uploads.get(file.file_upload.id)!.body);
+}
 const lines = () =>
   api
     .childrenOf('page')
@@ -295,6 +297,7 @@ async function open(...texts: string[]) {
     texts.map((words) => block('paragraph', words)),
   );
   return {
+    minutes,
     edits: minutes.properties.Edits,
     ids: api.childrenOf(uuid).map(({ id }) => id as string),
   };
@@ -333,6 +336,66 @@ it('adds text once, however runs in different processes overlap', async () => {
     expect(edits.rich_text).toEqual([]);
   }
 }, 60_000);
+
+describe('a page with nothing on it', () => {
+  const first: BookEdit = {
+    type: 'insert',
+    id: 'new-first',
+    after: null,
+    parent: null,
+    kind: 'paragraph',
+    inlines: [],
+  };
+
+  it('is published to be written in, and again only once it has been', async () => {
+    await start();
+    expect(published().sections.flatMap(({ blocks }) => blocks)).toEqual([]);
+    expect(published().writing!.title).toEqual(text('Minutes'));
+    expect(property()).toBe('');
+    api.requests.length = 0;
+    await hear('page.content_updated');
+    expect(writes()).toEqual([]);
+
+    const edits = [first, change('new-first', '', 'Dear diary'), add('2', 'new-first', 'More')];
+    leave(batch(1, edits));
+    await hear();
+    expect(lines()).toEqual(['Dear diary', 'More']);
+    expect(property()).toBe('');
+    leave(batch(2, [change('new-first', 'Dear diary', 'Diary')]));
+    await hear();
+    expect(lines()).toEqual(['Diary', 'More']);
+  });
+
+  it('takes the first edits once, though its book is just being published', async () => {
+    Object.assign(pace, { settle: 60, poll: 20 });
+    const workers = [await otherWorker(), await otherWorker()];
+    for (let round = 0; round < 12; round++) {
+      const { edits, minutes } = await open();
+      api.slow(() => 1 + ((round * 5) % 11));
+      const created = hearOf(await otherWorker(), uuid, 'page.created');
+      await new Promise((resolve) => setTimeout(resolve, round * 12));
+      const mine = batch(1, [first, change('new-first', '', 'Dear diary')]);
+      const isThere = () =>
+        edits.rich_text.some((item: { plain_text: string }) => item.plain_text.includes('"seq"'));
+      // As the block does, which adds to what is there.
+      const add = () => {
+        const there = edits.rich_text.map((item: { plain_text: string }) => item.plain_text);
+        edits.rich_text = [richText([...there, writeBatches([mine])].join('\n'))];
+      };
+      add();
+      await Promise.all([created, ...workers.map((from) => call(from, uuid))]);
+      // A run may write over them before it has seen them. The block then finds them in neither place.
+      if (!isThere() && !bookIn(minutes)?.edits) add();
+      // Notion tells of the change as well, later.
+      await hearOf(workers[0]!, uuid);
+      expect(api.childrenOf(uuid).map((value) => value.paragraph.rich_text[0].plain_text)).toEqual([
+        'Dear diary',
+      ]);
+      expect(bookIn(minutes)!.edits!.done).toEqual({ a: 1 });
+      expect(edits.rich_text).toEqual([]);
+    }
+  }, 60_000);
+});
 
 it('takes over from a run that was cut off', async () => {
   const [first] = await start('One');

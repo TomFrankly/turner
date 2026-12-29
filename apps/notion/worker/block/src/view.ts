@@ -1,5 +1,5 @@
 import type { Book, BookSaver, ShelfBook } from '@turner/core';
-import type { Filing } from '@turner/library';
+import type { Filer, Filing } from '@turner/library';
 
 /**
  * What draws the library. The rest of the block knows nothing else about it, so a list and a room full of bookcases are
@@ -30,6 +30,8 @@ export interface LibraryServices {
   readonly form: 'block' | 'page';
   /** Tells this instance of the block from the others in a browser. */
   readonly instance: string;
+  /** Takes new notes and drawers. What it offers may be another each time that `setBooks` is called. */
+  readonly filer?: Filer;
   /** The words. Rejects with a message for the reader. */
   loadBook(bookId: string): Promise<Book>;
   /**

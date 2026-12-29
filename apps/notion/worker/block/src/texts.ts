@@ -35,8 +35,10 @@ export class Texts {
   }
 
   async load(book: ShelfBook): Promise<Book> {
-    const file = this.pages.known(book.id);
     const url = gutenbergUrl(book);
+    const own = this.pages.known(book.id);
+    // A page with nothing on it has a text too, to write in.
+    const file = url && wordsIn(own?.name) === 0 ? undefined : own;
     const key = file?.name ?? url;
     if (!key) throw new Error(`“${book.title}” has no text`);
     this.#opened.set(book.id, this.pages.all(book.id));

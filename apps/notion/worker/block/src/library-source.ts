@@ -1,5 +1,5 @@
 import { withEdits, type Book, type BookSaver } from '@turner/core';
-import { fromRows, type Filing } from '@turner/library';
+import { fromRows, type Filer, type Filing } from '@turner/library';
 import type {
   DataSourceQueryItem,
   DataSourceQuerySnapshot,
@@ -8,7 +8,9 @@ import type {
 } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPage, NotionPageData } from '@notionhq/custom-blocks/pages';
 import { Bell } from './bell.ts';
+import { blankBook, FirstLine, MadePages } from './blank.ts';
 import { followRows } from './follow-rows.ts';
+import { addRow, hasColumn, NewRows, Refusal, today, words } from './new-rows.ts';
 import { Outbox, pagesWithEdits } from './outbox.ts';
 import { NotSaved, PageSaver, type PageDesk } from './page-saver.ts';
 import { RowFiles, type RowFile } from './row-files.ts';
@@ -17,9 +19,9 @@ import {
   columns,
   coverFiles,
   editsText,
-  editsValue,
   iconFiles,
   rowValues,
+  UNTITLED,
 } from './rows.ts';
 import { Texts } from './texts.ts';
 import type { PageBook } from './view.ts';
@@ -45,6 +47,8 @@ export type LibraryState =
 /** Where the books come from, and what they are made of. */
 export interface LibrarySource {
   subscribe(listener: (state: LibraryState) => void): () => void;
+  /** Takes new books, if the viewer may add any. What it offers changes with the state. */
+  readonly filer?: Filer;
   /** The row that a book came from. */
   page(bookId: string): NotionPage | undefined;
   loadBook(bookId: string): Promise<Book>;
@@ -69,6 +73,13 @@ export class NotionLibrary implements LibrarySource {
   #hasLooked = false;
   readonly #bell = new Bell();
   readonly #savers = new Map<string, PageSaver>();
+  readonly #new = new NewRows();
+  readonly #made = new MadePages();
+  readonly #firstLines = new Map<string, FirstLine>();
+  #binding: DataSourceState = { status: 'success', type: 'loading' };
+  #snapshot: DataSourceQuerySnapshot | undefined;
+  #isRefused = false;
+  #tell: () => void = () => {};
 
   constructor(source: NotionDataSource, reach: { fromBothEnds?: boolean } = {}) {
     this.#source = source;
@@ -86,23 +97,82 @@ export class NotionLibrary implements LibrarySource {
   async loadBook(bookId: string): Promise<Book> {
     const book = this.#books.get(bookId);
     if (!book) throw new Error('This book is no longer in the library');
-    const text = await this.#texts.load(book);
-    if (!this.#texts.pages.known(bookId)) return text;
+    const isBlank = this.#isBlank(bookId);
+    const text = isBlank
+      ? blankBook(book.title === UNTITLED ? '' : book.title)
+      : await this.#texts.load(book);
+    if (!isBlank && !this.#texts.pages.known(bookId)) return text;
     // What the reader wrote last time may still be on its way.
-    return withEdits(text, this.#outbox(bookId).all());
+    return this.#firstLine(bookId).in(withEdits(text, this.#outbox(bookId).all()));
+  }
+
+  /** Whether the page was made here and the Worker has not published its text yet. */
+  #isBlank(bookId: string): boolean {
+    return !this.#texts.pages.known(bookId) && this.#made.has(bookId);
+  }
+
+  #firstLine(bookId: string): FirstLine {
+    let line = this.#firstLines.get(bookId);
+    if (!line) this.#firstLines.set(bookId, (line = new FirstLine()));
+    return line;
+  }
+
+  /** Whether a page can be added that can then be written in. */
+  get canAdd(): boolean {
+    return (
+      !this.#isRefused &&
+      hasColumn(this.#binding, 'edits', 'rich_text') &&
+      hasColumn(this.#binding, 'book', 'files')
+    );
+  }
+
+  /** @param tagIds pages that its Tags are to lead to */
+  async add({
+    title,
+    tagIds,
+    color,
+  }: Parameters<NonNullable<Filer['createNote']>>[0]): Promise<PageBook> {
+    try {
+      const item = await addRow(
+        this.#source,
+        this.#binding,
+        {
+          title: words('title', title.trim()),
+          date: { type: 'date', date: { start: today() } },
+          ...(tagIds.length > 0 && {
+            tags: { type: 'relation', relation: tagIds.map((id) => ({ id })) },
+          }),
+          ...(color && { colour: words('rich_text', color) }),
+        },
+        'The note',
+      );
+      const { pageId } = item.page.target;
+      this.#made.add(pageId);
+      this.#new.add(item);
+      this.#tell();
+      const book = this.#books.get(pageId);
+      if (!book) throw new Refusal('The note was made, but cannot be shown here.', false);
+      return book;
+    } catch (error) {
+      if (error instanceof Refusal && error.isFinal) {
+        this.#isRefused = true;
+        this.#tell();
+      }
+      throw error;
+    }
   }
 
   /** Takes what readers write in a book, if the page has a property for that. */
   saver(bookId: string): BookSaver | undefined {
-    if (editsText(this.row(bookId)) === undefined || !this.#texts.pages.known(bookId))
-      return undefined;
+    if (editsText(this.row(bookId)) === undefined) return undefined;
+    if (!this.#texts.pages.known(bookId) && !this.#isBlank(bookId)) return undefined;
     let saver = this.#savers.get(bookId);
     if (!saver) {
       saver = new PageSaver(this.#outbox(bookId), this.#desk(bookId));
       this.#savers.set(bookId, saver);
       saver.check();
     }
-    return saver;
+    return this.#firstLine(bookId).for(saver);
   }
 
   /** Sends what readers have written and not yet sent. The page may be about to go. */
@@ -132,7 +202,9 @@ export class NotionLibrary implements LibrarySource {
       },
       ledger: async () => (file ? this.#texts.ledger(file) : { done: {}, made: {} }),
       write: async (edits) => {
-        const result = await page().updateByKey({ properties: { edits: editsValue(edits) } });
+        const result = await page().updateByKey({
+          properties: { edits: words('rich_text', edits) },
+        });
         if (result.status === 'error') throw notSaved(result.error);
       },
       announce: (isLast) => this.#bell.ring(bookId, isLast),
@@ -152,22 +224,21 @@ export class NotionLibrary implements LibrarySource {
   }
 
   subscribe(listener: (state: LibraryState) => void): () => void {
-    let binding: DataSourceState = { status: 'success', type: 'loading' };
-    let snapshot: DataSourceQuerySnapshot | undefined;
     const update = () => {
-      const problem = problemOf(binding, snapshot);
+      const problem = problemOf(this.#binding, this.#snapshot);
       if (problem) return listener(problem);
-      const { items, hasMore } = snapshot!;
-      listener({ kind: 'ready', books: this.#read(items), truncated: hasMore });
+      const { items, hasMore } = this.#snapshot!;
+      listener({ kind: 'ready', books: this.#read(this.#new.with(items)), truncated: hasMore });
     };
+    this.#tell = update;
     const stopBinding = this.#source.subscribe((state) => {
-      binding = state;
+      this.#binding = state;
       update();
     });
     const stopQuery = followRows(
       this.#source,
       (next) => {
-        snapshot = next;
+        this.#snapshot = next;
         update();
       },
       this.#reach,
@@ -190,7 +261,11 @@ export class NotionLibrary implements LibrarySource {
         return { ...rowValues(item), cover, words: this.#texts.wordCount(id) };
       }),
       columns,
-    ).map((book): PageBook => ({ ...book, readable: this.#texts.has(book) }));
+    ).map((book): PageBook => {
+      const isBlank = this.#isBlank(book.id);
+      if (!isBlank) this.#made.forget(book.id);
+      return { ...book, readable: isBlank || this.#texts.has(book) };
+    });
     this.#books = new Map(books.map((book) => [book.id, book]));
     if (!this.#hasLooked && items.length > 0) {
       this.#hasLooked = true;

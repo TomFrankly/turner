@@ -1,7 +1,7 @@
 import '@turner/experience/style.css';
 import './shelf-view.css';
 import type { ShelfBook } from '@turner/core';
-import type { Filing } from '@turner/library';
+import type { Filer, Filing } from '@turner/library';
 import { LibraryExperience } from '@turner/experience';
 import { ownJackets } from './jackets.ts';
 import { canFetch, sameOrNew } from './same-book.ts';
@@ -19,6 +19,8 @@ export const createShelfView: CreateLibraryView = (container, services) => {
   let theme: 'light' | 'dark' = 'light';
   let books = new Map<string, ShelfBook>();
   let filing: Filing | undefined;
+  /** What could be made when the books were last set. */
+  let offers = '';
   let experience: LibraryExperience | undefined;
   if (form === 'block') leaveTheWheelToThePage(host, abort.signal);
 
@@ -28,11 +30,14 @@ export const createShelfView: CreateLibraryView = (container, services) => {
       const order = [...books.values()];
       const refiled = JSON.stringify(nextFiling) !== JSON.stringify(filing);
       if (refiled) filing = nextFiling;
+      const nowOffers = offersOf(services.filer);
       const changed =
         refiled ||
+        nowOffers !== offers ||
         next.size !== books.size ||
         [...next.values()].some((book, i) => book !== order[i]);
       books = next;
+      offers = nowOffers;
       experience ??= open();
       this.ready ??= experience.ready;
       if (changed) experience.setBooks([...books.values()], filing);
@@ -69,12 +74,16 @@ export const createShelfView: CreateLibraryView = (container, services) => {
       loadImage: ({ id }, src) => services.loadImage(id, src),
       coverUrl: (id, failed) => services.coverUrl(id, failed).then(fetchable),
       iconUrl: (id, failed) => services.iconUrl(id, failed).then(fetchable),
+      ...(services.filer && { filer: services.filer }),
       openPage: ({ id }) => services.openPage(id),
       pageLabel: 'Open in Notion',
       openLink: services.openLink,
     });
   }
 };
+
+const offersOf = (filer: Filer = {}) =>
+  [filer.createNote, filer.createTag, filer.renameTag].map(Boolean).join();
 
 const moodOf = (theme: 'light' | 'dark') => (theme === 'dark' ? 'evening' : 'afternoon');
 
