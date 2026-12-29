@@ -25,6 +25,17 @@ export async function createTypesetter(options: TypesetterOptions): Promise<Type
   };
 }
 
+export { caretAt, moveCaret, positionAt, rangeRects } from './carets.ts';
+export type {
+  BlockBox,
+  CaretLine,
+  CaretMove,
+  CaretPlace,
+  PageCarets,
+  TextPosition,
+  TextRect,
+} from './carets.ts';
+export type { LayoutChange, LiveLayout, UpdateOptions } from './live.ts';
 export { createPageRasterizer, defaultInk, PagePainter } from './raster.ts';
 export type { Context2D, PageInk, PageRasterizerOptions } from './raster.ts';
 export { finish, type Steps } from './steps.ts';

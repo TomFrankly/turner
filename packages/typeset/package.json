@@ -10,6 +10,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./places": "./src/places.ts",
+    "./carets": "./src/carets.ts",
     "./reading": "./src/reading.ts",
     "./style": "./src/style.ts"
   },
