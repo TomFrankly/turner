@@ -38,6 +38,14 @@ export function describe(book: ShelfBook): Note {
   };
 }
 
+const largest = notebookBox(notebookDimensions(LEAVES.most));
+/** What the thickest notebook takes up, coil included, cm. */
+export const LARGEST: BookSize = {
+  width: largest.width,
+  height: largest.height,
+  thickness: largest.thickness,
+};
+
 /** Coil included, as a `BookObject` measures itself. */
 export const sizeOf = ({ box: { width, height, thickness } }: Note): BookSize => ({
   width,

@@ -28,6 +28,7 @@ import {
   fanView,
   FIELD_OF_VIEW,
   roomReach,
+  heldBefore,
   roomView,
   standpoint,
   type View,
@@ -56,9 +57,6 @@ const RATE = 4.7;
 const DRAGGED = 26;
 
 const UP = new Vector3(0, 1, 0);
-const ACROSS = new Vector3(1, 0, 0);
-/** From a standing book's axes, the front cover along +x, to a cover that faces +z. */
-const FACING = new Quaternion().setFromAxisAngle(UP, -Math.PI / 2);
 const ROOM: CabinetPlace = { level: 'room' };
 
 /** Moves the reader from the cabinets to a drawer and a folder, and back. Counterpart of `ShelfBrowser`. */
@@ -265,22 +263,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
    * reader, with a little of the coil's side showing.
    */
   presentation(size: BookSize): Pose {
-    const camera = this.toWorld(standpoint(this.goal(), pose()));
-    const spread = Math.tan(MathUtils.degToRad(this.camera.fov / 2));
-    const distance = Math.max(
-      size.height / (0.7 * 2 * spread),
-      size.width / (0.72 * 2 * spread * this.camera.aspect),
-    );
-    const quaternion = new Quaternion()
-      .setFromAxisAngle(UP, 0.22)
-      .premultiply(new Quaternion().setFromAxisAngle(ACROSS, -0.05))
-      .multiply(FACING)
-      .premultiply(camera.quaternion);
-    const position = new Vector3(0, -size.height / 2, 0)
-      .applyQuaternion(quaternion)
-      .add(new Vector3(0, 0, -distance).applyQuaternion(camera.quaternion))
-      .add(camera.position);
-    return { position, quaternion };
+    const eye = standpoint(this.goal(), pose());
+    return this.toWorld(heldBefore(eye, size, this.camera.aspect));
   }
 
   /** Takes a notebook out and holds it up, from wherever the reader is. */

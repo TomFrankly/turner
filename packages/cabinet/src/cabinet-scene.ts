@@ -26,6 +26,7 @@ import {
   MeshStandardMaterial,
   type PerspectiveCamera,
   Quaternion,
+  type Ray,
   type Raycaster,
   type Texture,
   Vector2,
@@ -53,6 +54,7 @@ import {
 import { Notebooks } from './notebooks.ts';
 import { composeNotebook, describe, type Note, PictureBox, sizeOf } from './notes.ts';
 import { cutBoards, Oak } from './oak.ts';
+import { fanPose, smoother, towardHand } from './reach.ts';
 import { Runner } from './runner.ts';
 import type {
   CabinetEventMap,
@@ -78,13 +80,15 @@ const CARD_BYTES = 12e6;
 
 /** A drawer is drawn out this far under the pointer, cm. */
 const NUDGE = 1.7;
-/** A notebook comes this much nearer. */
-const NEARER = 1.6;
 /** Share of the sun that falls on a fan, which the reader stands before: white labels would glare in all of it. */
 const SHADE = 0.42;
 /** Seconds from the folder to its place in the fan, and between one notebook and the next. */
 const RISE = 0.85;
 const AFTER = 0.045;
+/** All have set off after this long at most, however many there are, s. */
+const LAST = 0.7;
+/** Share of its way up at which a notebook may leave for the hand. */
+const UP_ENOUGH = 0.93;
 /** Seconds from the fan to the hand, and back. */
 const TAKE = 1.05;
 const RETURN = 0.95;
@@ -132,7 +136,10 @@ interface Loose {
   risen: number;
   /** Time until it sets off, s. */
   wait: number;
-  near: Spring;
+  /** Pointed at. */
+  wanted: boolean;
+  /** 0 in its row, 1 drawn up out of it. */
+  drawn: Spring;
   hand: Hand | null;
   visible: boolean;
   /** 0 bare plastic, 1 printed. */
@@ -142,16 +149,11 @@ interface Loose {
 
 const drawingBuffer = new Vector2();
 const UP = new Vector3(0, 1, 0);
-const FACING = new Quaternion().setFromAxisAngle(UP, -Math.PI / 2);
 const NOTHING = new Float32Array(4);
 const turn = new Quaternion();
 const v = new Vector3();
 const matrix = new Matrix4();
-
-const smoother = (t: number): number => {
-  const s = Math.min(1, Math.max(0, t));
-  return s * s * s * (s * (6 * s - 15) + 10);
-};
+const inFan = pose();
 
 /**
  * Filing cabinets with what is in them, the room and its light. Belongs in any scene. In its frame, in centimetres,
@@ -407,18 +409,25 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const offer = (distance: number, target: CabinetTarget) => {
       if (distance < nearest) [nearest, found] = [distance, target];
     };
-    for (const { pull, sheets, folderId, open } of this.spreads) {
+    for (const { pull, sheets, folderId, open, fan, frame } of this.spreads) {
       if (!open) continue;
-      for (const { note, pose: at, visible, risen } of sheets) {
+      for (const { note, k, pose: at, visible, risen, hand, wanted } of sheets) {
         if (!visible || risen < 0.3) continue;
-        const { width, height, thickness } = sizeOf(note);
-        const inverse = at.quaternion.clone().invert();
-        const from = ray.origin.clone().sub(at.position).applyQuaternion(inverse);
-        const box = new Box3(
-          new Vector3(-thickness / 2, 0, -width / 2),
-          new Vector3(thickness / 2, height, width / 2),
-        );
-        offer(enter(from, ray.direction.clone().applyQuaternion(inverse), box), {
+        const size = sizeOf(note);
+        let distance: number;
+        if (risen < 1 || hand) distance = strike(ray, at, size);
+        else {
+          // Where it stands in its row, however far it is drawn up; what is pointed at also keeps the place it is
+          // drawn up to. So nothing slips from under the pointer, or comes under it, by moving.
+          const place = fan.places[k]!;
+          distance = strike(ray, fanPose(place, frame, 0, size.height, inFan), size);
+          if (wanted)
+            distance = Math.min(
+              distance,
+              strike(ray, fanPose(place, frame, 1, size.height, inFan), size),
+            );
+        }
+        offer(distance, {
           kind: 'notebook',
           drawerId: pull.plan.id,
           folderId,
@@ -468,8 +477,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
           : null,
       );
     for (const { sheets } of this.spreads)
-      for (const { note, near } of sheets)
-        near.goal = target?.kind === 'notebook' && target.bookId === note.book.id ? 1 : 0;
+      for (const each of sheets)
+        each.wanted = target?.kind === 'notebook' && target.bookId === each.note.book.id;
     // What may be asked for next is painted now.
     if (target?.kind === 'folder' && !this.opened) this.prepare(target.drawerId, target.folderId);
     this.dispatchEvent({
@@ -498,8 +507,13 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (target.kind === 'notebook') {
       const loose = this.looseOf(target.bookId);
       if (loose) {
-        at.set(0, sizeOf(loose.note).height + 0.6, 0);
-        at.applyQuaternion(loose.pose.quaternion).add(loose.pose.position);
+        // Above where it is drawn up to.
+        const { fan, frame } = loose.spread;
+        const { height } = sizeOf(loose.note);
+        fanPose(fan.places[loose.k]!, frame, 1, height, inFan);
+        at.set(0, height + 0.6, 0)
+          .applyQuaternion(inFan.quaternion)
+          .add(inFan.position);
       }
     } else if (target.kind === 'folder') {
       const index = pull?.contents.indexOf(target.folderId) ?? null;
@@ -584,7 +598,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         k,
         risen: 0,
         wait: 0,
-        near: new Spring(0),
+        wanted: false,
+        drawn: new Spring(0),
         hand: null,
         visible: true,
         ink: 0,
@@ -595,7 +610,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     spread.open = true;
     this.layFan(spread);
     for (const each of spread.sheets) {
-      each.wait = 0.18 + each.k * AFTER;
+      each.wait = 0.18 + each.k * Math.min(AFTER, LAST / spread.sheets.length);
       if (options.immediate) each.risen = 1;
     }
     pull.contents.empty(folder);
@@ -654,6 +669,10 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const share = immediate ? 1 : (loose.hand?.share ?? 0);
     const at = this.toLocal(options.to);
     loose.hand = { at, share, out: true, immediate, arrive, taken, time: 0 };
+    if (immediate) {
+      loose.drawn.goal = 1;
+      loose.drawn.snap();
+    }
     loose.visible = true;
     this.fronts.want([note]);
     this.changed = true;
@@ -1070,7 +1089,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const last = spread.sheets.length - 1;
     for (const each of spread.sheets) {
       each.wait = Math.min(0.25, (last - each.k) * AFTER * 0.6);
-      each.near.goal = 0;
+      each.wanted = false;
     }
   }
 
@@ -1116,6 +1135,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       const ready = !open || pull.runner.x > ROOM * TRAVEL;
       // What moves with the drawer moves with it.
       if (!pull.runner.atRest) moving = true;
+      const first = this.direct(spread);
       for (const each of sheets) {
         if (each.risen !== goal) {
           moving = true;
@@ -1125,11 +1145,11 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
             each.risen = Math.min(1, Math.max(0, way));
           }
         }
-        const { near } = each;
-        if (near.value !== near.goal || near.velocity) {
-          near.step(dt, 11);
-          if (Math.abs(near.value - near.goal) < 0.003 && Math.abs(near.velocity) < 0.02)
-            near.snap();
+        const { drawn } = each;
+        if (drawn.value !== drawn.goal || drawn.velocity) {
+          drawn.step(time, 11);
+          if (Math.abs(drawn.value - drawn.goal) < 0.003 && Math.abs(drawn.velocity) < 0.02)
+            drawn.snap();
           moving = true;
         }
         if (each.ink < 1 && this.fronts.find(each.note.book.id)) {
@@ -1137,7 +1157,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
           each.ink = each.risen < 0.25 ? 1 : Math.min(1, each.ink + dt * 5);
           moving = true;
         }
-        if (each.hand && this.reach(each, each.hand, time)) moving = true;
+        if (each.hand && this.reach(each, each.hand, time, each === first)) moving = true;
       }
       if (open || sheets.some(({ risen, hand }) => risen > 0 || hand)) continue;
       this.close(spread);
@@ -1168,13 +1188,42 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (!this.stirred.isEmpty()) this.stirred.expandByScalar(26);
   }
 
-  /** Moves a notebook toward the hand, or away from it. Returns false once there is nothing more to see of it. */
-  private reach(loose: Loose, hand: Hand, dt: number): boolean {
+  /**
+   * Decides which notebooks of a fan are drawn up, and returns the one that may go to the hand or come back from
+   * it: one at a time, and only while all others are in their rows, so that none passes through another.
+   */
+  private direct({ open, sheets }: Spread): Loose | null {
+    const between = sheets.filter(({ hand }) => hand && !(hand.out && hand.share === 1));
+    const turn =
+      between.find(({ hand }) => hand!.share > 0 && hand!.share < 1) ?? between[0] ?? null;
+    const handled = sheets.some(({ hand }) => hand);
+    const settled = sheets.every(({ risen }) => risen === 1);
+    for (const each of sheets) {
+      const away = each.hand !== null && each.hand.share > 0;
+      each.drawn.goal =
+        open && (away || (settled && (handled ? each === turn : each.wanted))) ? 1 : 0;
+    }
+    // Once it has left the others it goes on, and into a folder that is closing it goes straight away.
+    if (!open || !turn || turn.hand!.share > 0) return turn;
+    const clear =
+      settled &&
+      turn.drawn.value > UP_ENOUGH &&
+      sheets.every(
+        (each) => each === turn || (each.hand && each.hand.share > 0) || each.drawn.value < 0.02,
+      );
+    return clear ? turn : null;
+  }
+
+  /**
+   * Moves a notebook toward the hand, or away from it, if the way is clear. Returns false once there is nothing
+   * more to see of it.
+   */
+  private reach(loose: Loose, hand: Hand, dt: number, clear: boolean): boolean {
     hand.time += dt;
     if (hand.out && hand.share === 1) return loose.visible && !this.reducedMotion;
-    // It is drawn out of the folder first.
-    if (hand.out && loose.risen > 0.62) hand.share = Math.min(1, hand.share + dt / TAKE);
-    else if (!hand.out) hand.share = Math.max(0, hand.share - dt / RETURN);
+    if (!clear) return true;
+    if (hand.out) hand.share = Math.min(1, hand.share + dt / TAKE);
+    else hand.share = Math.max(0, hand.share - dt / RETURN);
     if (hand.out && hand.share === 1) {
       hand.time = 0;
       hand.arrive();
@@ -1187,32 +1236,22 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 
   /** Works out where a notebook is. */
   private pose(loose: Loose): void {
-    const { spread, k, risen, near, hand, pose: out } = loose;
+    const { spread, k, risen, drawn, hand, pose: out } = loose;
     const { pull, folder, fan, frame } = spread;
     const slot = this.plan.slots[pull.index]!;
     const size = sizeOf(loose.note);
     pull.contents.homeOf(folder, k, out);
     out.position.add(v.set(slot.x, faceFoot(slot.row), CABINET.depth + pull.runner.x));
     if (risen > 0) {
-      const place = fan.places[k]!;
       const across = smoother((risen - 0.22) / 0.78);
       // Straight up out of the folder, and only then away.
       out.position.add(v.set(0, 25 * smooth(risen / 0.55), 0).applyQuaternion(out.quaternion));
-      const quaternion = new Quaternion()
-        .setFromAxisAngle(new Vector3(0, 0, 1), place.roll)
-        .multiply(FACING)
-        .premultiply(frame.quaternion);
-      const foot = new Vector3(place.x, place.y, place.z + near.value * NEARER)
-        .applyQuaternion(frame.quaternion)
-        .add(frame.position)
-        .add(v.set(0, -size.height / 2, 0).applyQuaternion(quaternion));
-      out.position.lerp(foot, across);
-      out.quaternion.slerp(quaternion, across);
+      fanPose(fan.places[k]!, frame, drawn.value, size.height, inFan);
+      out.position.lerp(inFan.position, across);
+      out.quaternion.slerp(inFan.quaternion, across);
     }
     if (!hand) return;
-    const share = smoother(hand.share);
-    out.position.lerp(hand.at.position, share);
-    out.quaternion.slerp(hand.at.quaternion, share);
+    towardHand(out, hand.at, frame, hand.share);
     if (hand.out && hand.share === 1 && !this.reducedMotion) {
       // A hand is never quite still.
       const ease = Math.min(1, hand.time / 1.5);
@@ -1254,6 +1293,20 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const tall = distance / distanceOf(1);
     this.radius = Math.round((Math.max(1, camera.aspect) * tall) / 2 / 10) * 10;
   }
+}
+
+/** Distance at which a ray meets a standing book, or infinity. */
+function strike(ray: Ray, at: Pose, { width, height, thickness }: BookSize): number {
+  const inverse = at.quaternion.clone().invert();
+  const box = new Box3(
+    new Vector3(-thickness / 2, 0, -width / 2),
+    new Vector3(thickness / 2, height, width / 2),
+  );
+  return enter(
+    ray.origin.clone().sub(at.position).applyQuaternion(inverse),
+    ray.direction.clone().applyQuaternion(inverse),
+    box,
+  );
 }
 
 /** Distance at which a ray enters a box, or infinity. */
