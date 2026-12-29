@@ -186,6 +186,51 @@ describe('images of a page', () => {
   });
 });
 
+describe('what can be written in a page', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const published = [{ text: 'Regatta', bold: true }];
+  async function writingOf(title: string, writing?: Book['writing'], words = 'Regatta') {
+    const book: Book = {
+      meta: { title: words, author: '', language: 'en' },
+      sections: [],
+      ...(writing && { writing }),
+    };
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(book)));
+    const file = upload('signed', Date.now() + 60 * minute, 'page-0123456789abcdef-420.json');
+    const row = { page: { target: { pageId: 'a' } }, data: data({ book: [file] }) };
+    const texts = new Texts();
+    texts.pages.update([row as unknown as DataSourceQueryItem]);
+    return (await texts.load({ id: 'a', title } as ShelfBook)).writing;
+  }
+
+  it('is as its text says', async () => {
+    expect(await writingOf('Regatta', { title: published })).toEqual({ title: published });
+    expect(await writingOf('Regatta', {})).toEqual({});
+    expect(await writingOf('Regatta')).toBeUndefined();
+  });
+
+  it('has the title that the row has now', async () => {
+    const renamed = { title: [{ text: 'Summer regatta' }] };
+    expect(await writingOf('Summer regatta', { title: published })).toEqual(renamed);
+    expect(await writingOf('Summer regatta', {})).toEqual({});
+  });
+
+  it('keeps a title that only reads differently in the row', async () => {
+    const quoted = { title: [{ text: 'The ‘Tern’', italic: true }] };
+    expect(await writingOf("The 'Tern'", quoted, 'The ‘Tern’')).toEqual(quoted);
+    const day = { text: 'March 5, 2024', atom: true as const };
+    const dated = { title: [{ text: 'Regatta on ' }, day] };
+    expect(await writingOf('Regatta on 2024-03-05', dated, 'Regatta on March 5, 2024')).toEqual(
+      dated,
+    );
+  });
+
+  it('leaves out a title that is gone or hidden', async () => {
+    expect(await writingOf('Untitled', { title: published })).toEqual({});
+  });
+});
+
 describe('a book on the shelf', () => {
   const page = (changes: Partial<PageBook> = {}): PageBook => ({
     id: 'a',

@@ -26,12 +26,15 @@ export const columns: ColumnMapping = {
   url: 'url',
 };
 
+/** The title of a row that has none, or whose title cannot be seen. */
+export const UNTITLED = 'Untitled';
+
 /** The plain values of a row, by the property keys declared in the Worker. */
 export function rowValues({ page, data }: DataSourceQueryItem): Record<string, unknown> {
   const value = (key: string) => plainValue(data.getPropertyByKey(key));
   return {
     id: page.target.pageId,
-    title: value('title') ?? 'Untitled',
+    title: value('title') ?? UNTITLED,
     author: value('author'),
     year: value('year'),
     date: value('date'),

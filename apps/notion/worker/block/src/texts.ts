@@ -1,8 +1,15 @@
-import type { Book, EditLedger, ShelfBook } from '@turner/core';
+import {
+  isAtom,
+  sameWords,
+  type Book,
+  type EditLedger,
+  type Inline,
+  type ShelfBook,
+} from '@turner/core';
 import bundled from 'virtual:bundled-books';
 import { booksHost } from '../../src/config.ts';
 import { RowFiles, type RowFile } from './row-files.ts';
-import { bookFiles, wordsIn } from './rows.ts';
+import { bookFiles, UNTITLED, wordsIn } from './rows.ts';
 
 /** Texts kept, for a reader who goes back and forth; a long novel takes some 10 MB. */
 const KEPT = 3;
@@ -40,13 +47,15 @@ export class Texts {
       text.catch(() => this.#cache.delete(key));
       if (this.#cache.size > KEPT) this.#cache.delete(this.#cache.keys().next().value!);
     }
-    const { meta, sections, edits } = await text;
+    const { meta, sections, edits, writing } = await text;
     if (!file) return { meta, sections };
-    // The row may have been renamed since its text was published.
+    const title = writing?.title && titleNow(writing.title, meta.title, book.title);
     return {
+      // The row may have been renamed since its text was published.
       meta: { ...meta, title: book.title, author: book.author, year: book.year },
       sections,
       ...(edits && { edits }),
+      ...(writing && { writing: { ...(title && { title }) } }),
     };
   }
 
@@ -91,6 +100,18 @@ export class Texts {
       return download(renewed.url);
     }
   }
+}
+
+/**
+ * The title to write in: that of the text, or the new one if the row has been renamed since, as an edit has to be based on
+ * what the page says. The row has it in plain words only.
+ */
+function titleNow(published: Inline[], words: string, now: string): Inline[] | undefined {
+  if (sameWords([{ text: words }], [{ text: now }])) return published;
+  // Dates and names of pages read differently in a row, so the two cannot be compared. The Worker does it before it writes.
+  if (published.some(isAtom)) return published;
+  // This may also be a title that is hidden.
+  return now === UNTITLED ? undefined : [{ text: now }];
 }
 
 function gutenbergUrl(book: ShelfBook): string | undefined {
