@@ -8,10 +8,10 @@ import {
   type EditBatch,
   type Inline,
 } from '@turner/core';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pace } from '../src/pages/claim.ts';
 import { addPageBooks } from '../src/pages/index.ts';
-import { block, notionApi, richText, row } from './notion-api.ts';
+import { block, commented, notionApi, richText, row } from './notion-api.ts';
 
 type Row = ReturnType<typeof row>;
 let api: Awaited<ReturnType<typeof notionApi>>;
@@ -336,3 +336,154 @@ it('looks once more if a call comes before the edits', async () => {
   await run;
   expect(api.childrenOf(uuid)[0]!.paragraph.rich_text[0].plain_text).toBe('Two');
 }, 10_000);
+
+const say = (...rich_text: object[]) => block('paragraph', { rich_text });
+/** The words under each comment, which only this pretence of Notion knows. */
+const comments = () =>
+  Object.fromEntries(
+    api
+      .childrenOf('page')
+      .flatMap((value) =>
+        value[value.type].rich_text.flatMap((item: { comments?: string[]; plain_text: string }) =>
+          (item.comments ?? []).map((name) => [name, item.plain_text]),
+        ),
+      ),
+  );
+const markdownCalls = () => api.requests.filter((request) => request.endsWith('/markdown'));
+
+describe('comments on words', () => {
+  let reader = 0;
+  /** A page with a comment, and an edit that leaves the words under it alone. */
+  async function startCommented(): Promise<EditBatch> {
+    api.setBody('page', [
+      say(richText('One word, a '), commented('remark', 'a'), richText(' on it')),
+      block('paragraph', 'One word more'),
+    ]);
+    await hear('page.created');
+    api.requests.length = 0;
+    const [first, second] = api.childrenOf('page').map(({ id }) => id as string);
+    return batch(
+      1,
+      [
+        change(first!, 'One word, a remark on it', 'One name, a remark on it'),
+        change(second!, 'One word more', 'One word less'),
+      ],
+      `reader-${++reader}`,
+    );
+  }
+  const after = ['One name, a remark on it', 'One word less'];
+
+  it('stay when other words of the block are changed', async () => {
+    leave(await startCommented());
+    await hear();
+    expect(lines()).toEqual(after);
+    expect(comments()).toEqual({ a: 'remark' });
+    expect(api.markdowns).toHaveLength(1);
+    expect(api.markdowns[0]).toHaveLength(1);
+    expect(property()).toBe('');
+  });
+
+  it('cost a page without them one request', async () => {
+    const [first, second] = await start('One', 'Two');
+    api.requests.length = 0;
+    leave(batch(1, [change(first!, 'One', 'Three'), change(second!, 'Two', 'Four')]));
+    await hear();
+    expect(lines()).toEqual(['Three', 'Four']);
+    expect(markdownCalls()).toEqual(['GET /v1/pages/page/markdown']);
+  });
+
+  it('are not asked for if no text is changed', async () => {
+    const [first] = await start('One');
+    api.requests.length = 0;
+    leave(batch(1, [add('1', first!, 'New')]));
+    await hear();
+    expect(markdownCalls()).toEqual([]);
+  });
+
+  it('come through a failure of any request', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const request of [/GET .*markdown/, /PATCH .*markdown/])
+      for (const carriedOut of [false, true])
+        for (const past of [0, 1]) {
+          leave(await startCommented());
+          api.fail({
+            request,
+            status: 500,
+            code: 'internal_server_error',
+            carriedOut,
+            after: past,
+          });
+          await hear().catch(() => {});
+          api.recover();
+          await hear();
+          expect(lines()).toEqual(after);
+          expect(comments()).toEqual({ a: 'remark' });
+          expect(property()).toBe('');
+        }
+  });
+
+  it('go, and the words are saved, if Notion does not show or change the Markdown', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const [request, status, code] of [
+      [/GET .*markdown/, 403, 'restricted_resource'],
+      [/PATCH .*markdown/, 400, 'validation_error'],
+    ] as const) {
+      leave(await startCommented());
+      api.fail({ request, status, code });
+      await hear();
+      expect(lines()).toEqual(after);
+      expect(comments()).toEqual({});
+      expect(property()).toBe('');
+    }
+  });
+
+  it('leave a version of someone else as it is', async () => {
+    const edits = await startCommented();
+    leave(edits);
+    // Between the look at the block and the change.
+    const [first] = api.childrenOf('page');
+    api.fail({ request: /PATCH .*markdown/, status: 400, code: 'validation_error' });
+    const meddle = setInterval(() => {
+      if (api.requests.includes('PATCH /v1/pages/page/markdown'))
+        first!.paragraph.rich_text[0] = richText('Another word, a ');
+    }, 0);
+    api.slow(() => 3);
+    await hear();
+    clearInterval(meddle);
+    expect(lines()).toEqual(['Another word, a remark on it', ...after]);
+    expect(comments()).toEqual({ a: 'remark' });
+  });
+
+  it('stay in the part of a page that its Markdown leaves out', async () => {
+    const edits = await startCommented();
+    const [first, second] = api.childrenOf('page').map(({ id }) => id as string);
+    api.hidden.add(first!);
+    leave(edits);
+    await hear();
+    expect(lines()).toEqual(after);
+    expect(comments()).toEqual({ a: 'remark' });
+    expect(markdownCalls()).not.toContain(`GET /v1/pages/${second}/markdown`);
+  });
+
+  it('stay for several edits, the text of which is split and changed again', async () => {
+    api.setBody('page', [
+      say(richText('First. '), commented('Second', 'a'), richText('. Third.')),
+      say(commented('Other', 'b'), richText(' words')),
+    ]);
+    await hear('page.created');
+    const [first, second] = api.childrenOf('page').map(({ id }) => id as string);
+    leave(
+      batch(1, [
+        change(first!, 'First. Second. Third.', 'First. Second.'),
+        add('1', first!, 'Third.'),
+      ]),
+      batch(2, [
+        change(first!, 'First. Second.', '1st. Second!'),
+        change(second!, 'Other words', 'Other *words*'),
+      ]),
+    );
+    await hear();
+    expect(lines()).toEqual(['1st. Second!', 'Third.', 'Other *words*']);
+    expect(comments()).toEqual({ a: 'Second', b: 'Other' });
+  });
+});

@@ -464,8 +464,18 @@ a block may change the properties of a page, with the reader's own access, but n
   next run, which otherwise recognizes it.
 - Between the Worker's last look at a block and its change lies a fraction of a second. What someone types in that block in
   Notion during it is written over, and is then only in the page's history.
-- Whether comments on a stretch of text survive when the API writes the text of the block is not documented.† The words
-  they hang on may be rewritten even where they are unchanged, since the API replaces the text of a block as a whole.
+- Comments on a whole block are safe. **Comments on some of its words** come off when the API writes the block's text, also
+  if those words stay the same. So the Worker looks at the page's Markdown before the first change of a text, one request
+  for the page, and in a block with such comments replaces only the words that differ, through the Markdown.
+  - A comment on words that a reader corrects stays on the new words. One on words that are deleted goes with them.
+  - The replacement is worked out and read back beforehand, and compared with the block afterwards. Where that fails, the
+    text is written as a whole: the reader's words are kept, the page does not have them twice, and the comments on words
+    of that block are lost. The log of the run counts such blocks. This is so where a reader adds a line break or moves a
+    mention in from another block, and where Notion refuses to give or change the page as Markdown, as it may for very
+    long ones.
+  - They are lost as well where a block gets another type or is joined to the one before, since it is then deleted.
+  - The Markdown is read with the capability to read content. If Notion leaves the comments out of it for a connection
+    that may not read comments, the Worker cannot know of them: allow the connection to read comments.†
 - Edits that have not reached **Edits** are in one browser only. They go out when the block is opened there again. A
   browser that keeps nothing for frames of other sites loses them; the block says so.
 - How much text Notion takes from a block in one property is not documented.† The block stops at 170,000 characters,

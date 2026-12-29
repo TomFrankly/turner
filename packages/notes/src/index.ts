@@ -16,6 +16,7 @@ export {
   type EditCounts,
   type EditedPage,
   type NotionPen,
+  type PageMarkdown,
 } from './apply.ts';
 export { isOwnContent } from './convert.ts';
 export { estimateLength, type LengthEstimate } from './length.ts';

@@ -1,6 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buffer } from 'node:stream/consumers';
+import {
+  fromMarkdown,
+  replaceIn,
+  toMarkdown,
+  withoutComments,
+} from '../../../../packages/notes/test/notion-markdown.ts';
 
 type Json = Record<string, any>;
 
@@ -23,6 +29,43 @@ export function block(type: string, body: string | Json, children: Json[] = []):
     created_time: new Date().toISOString(),
   };
 }
+
+/** Words of a block that someone has commented on. The API does not tell of it, except in the page's Markdown. */
+export const commented = (text: string, discussion: string): Json => ({
+  ...richText(text),
+  comments: [discussion],
+});
+
+/** A block as it is given out. */
+function given({ children: _, ...block }: Json): Json {
+  const { rich_text, ...body } = block[block.type];
+  if (!rich_text) return block;
+  return { ...block, [block.type]: { ...body, rich_text: withoutComments(rich_text) } };
+}
+
+const MARKS: Record<string, string> = {
+  heading_1: '# ',
+  heading_2: '## ',
+  heading_3: '### ',
+  bulleted_list_item: '- ',
+  numbered_list_item: '1. ',
+  quote: '> ',
+};
+
+/** Blocks as Markdown, one string for each. */
+const written = (blocks: Json[], depth = 0): { block: Json; mark: string; text: string }[] =>
+  blocks.flatMap((block) => {
+    const { rich_text = [], checked } = block[block.type];
+    const mark = block.type === 'to_do' ? `- [${checked ? 'x' : ' '}] ` : (MARKS[block.type] ?? '');
+    const texts = rich_text.map((item: Json) => ({
+      ...item,
+      comments: item.comments?.map((name: string) => `discussion://page/${block.id}/${name}`),
+    }));
+    return [
+      { block, mark: '\t'.repeat(depth) + mark, text: toMarkdown(texts) },
+      ...written(block.children, depth + 1),
+    ];
+  });
 
 /** Throws where Notion would refuse blocks: its documented limits, counting UTF-16 units to be on the safe side. */
 function checkBlocks(blocks: Json[], depth = 0): number {
@@ -101,6 +144,8 @@ export async function notionApi(
   const uploads = new Map<string, { filename: string; body: string; data: Buffer }>();
   /** Served at `/files/<name>`, as Notion's file store would. */
   const files = new Map<string, Buffer>();
+  const hidden = new Set<string>();
+  const markdowns: { old_str: string; new_str: string }[][] = [];
   let throttled = 0;
   /** How long a request is on its way, and its answer, milliseconds. */
   let lag = () => 0;
@@ -217,7 +262,7 @@ export async function notionApi(
       const more = start + pageSize < all.length;
       return send({
         object: 'list',
-        results: all.slice(start, start + pageSize).map(({ children: _, ...rest }) => rest),
+        results: all.slice(start, start + pageSize).map(given),
         has_more: more,
         next_cursor: more ? String(start + pageSize) : null,
       });
@@ -244,8 +289,46 @@ export async function notionApi(
           stored([{ type: found.type, [found.type]: body }])[0]![found.type],
         );
       }
-      const { children: _, ...rest } = found;
-      return send(rest);
+      return send(given(found));
+    }
+    if (kind === 'pages' && action === 'markdown') {
+      if (url.searchParams.get('markdown_version') !== 'v2' && json.markdown_version !== 'v2')
+        return refuse('not in this version');
+      const own = known.get(id!);
+      const parts = () => {
+        const all = written(own ? [own] : (children.get(id!) ?? []));
+        const isMissing = ({ block }: { block: Json }) => !own && hidden.has(block.id);
+        return all.filter((part) => !isMissing(part));
+      };
+      const whole = () => parts().map(({ mark, text }) => mark + text);
+      const answer = () => ({
+        object: 'page_markdown',
+        id,
+        markdown: whole().join('\n\n'),
+        truncated: hidden.size > 0,
+        unknown_block_ids: own ? [] : [...hidden],
+      });
+      if (request.method === 'GET') return send(answer());
+      const updates = json.update_content.content_updates;
+      markdowns.push(updates);
+      let next: string[];
+      try {
+        const all = written(children.get(id!) ?? []);
+        const before = all.map(({ mark, text }) => mark + text);
+        next = replaceIn(before.join('\n\n'), updates).split('\n\n');
+        if (next.length !== before.length)
+          throw new Error('This pretence keeps blocks as they are');
+        all.forEach(({ block, mark }, i) => {
+          if (next[i] === before[i]) return;
+          block[block.type].rich_text = fromMarkdown(next[i]!.slice(mark.length)).map((item) => ({
+            ...item,
+            comments: item.comments!.map((url) => url.split('/').at(-1)),
+          }));
+        });
+      } catch (error) {
+        return refuse((error as Error).message);
+      }
+      return send(answer());
     }
     if (kind === 'pages' && request.method === 'GET') {
       const page = structuredClone(pages[id!]!);
@@ -308,9 +391,14 @@ export async function notionApi(
     requests,
     uploads,
     files,
+    /** What has been replaced in Markdown. */
+    markdowns,
+    /** Blocks that the Markdown of a page leaves out, as of a very long one. */
+    hidden,
     setBody,
     childrenOf: (id: string) => children.get(id) ?? [],
     fail: (failure: Failure) => failures.push(failure),
+    recover: () => void failures.splice(0),
     throttle: (times: number) => (throttled = times),
     slow: (times: () => number) => (lag = times),
     close: () => server.close(),

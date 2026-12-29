@@ -13,6 +13,7 @@ import {
   type Insert,
   type TextKind,
 } from '@turner/core';
+import { commentedBlocks, hasText, isWritten, replacements, type Replacement } from './anchors.ts';
 import { isOwnContent } from './convert.ts';
 import { canEdit, original, says, takenFrom, writeText, type Taken } from './edit-text.ts';
 import { rawInlines, type Reading } from './inline.ts';
@@ -34,6 +35,16 @@ export interface NotionPen {
     after?: string | null,
   ): Promise<string[]>;
   trash(id: string): Promise<void>;
+  /** The page as Markdown, or one of its blocks; `undefined` if Notion does not give it. */
+  markdown?(id?: string): Promise<PageMarkdown | undefined>;
+  /** Replaces text in the page's Markdown. */
+  replace?(changes: Replacement[]): Promise<PageMarkdown>;
+}
+
+export interface PageMarkdown {
+  text: string;
+  /** Blocks that are not in it, with what is inside them. */
+  missing: readonly string[];
 }
 
 export interface EditedPage {
@@ -52,6 +63,8 @@ export interface EditCounts {
   copied: number;
   /** Left as they are in Notion, because they were changed there, have others in them, or are of another kind. */
   kept: number;
+  /** Texts written as a whole although there were comments on some of their words, which are gone. */
+  uncommented: number;
 }
 
 /** No request may have more. */
@@ -77,7 +90,10 @@ export async function applyEdits(
   /** As the book was made. */
   reading: Reading = { language: 'en', linkedPage: ENGLISH.linkedPage },
 ): Promise<EditCounts> {
-  const counts: EditCounts = { changed: 0, copied: 0, kept: 0 };
+  const counts: EditCounts = { changed: 0, copied: 0, kept: 0, uncommented: 0 };
+  // Asked for once, and only if a text is to be changed.
+  let markdown: Promise<PageMarkdown | undefined> | undefined;
+  const comments = async () => (markdown ??= pen.markdown?.() ?? Promise.resolve(undefined));
   const byClient = new Map<string, EditBatch[]>();
   for (const batch of pendingBatches(batches, ledger))
     byClient.set(batch.client, [...(byClient.get(batch.client) ?? []), batch]);
@@ -86,13 +102,16 @@ export async function applyEdits(
       own.flatMap(({ edits }) => edits),
       (id) => resolveId(ledger, client, id),
     );
-    const run = new Run(await page(), plan, { client, since: own[0]!.at, ledger, pen, reading });
+    const since = own[0]!.at;
+    const context = { client, since, ledger, pen, reading, comments };
+    const run = new Run(await page(), plan, context);
     try {
       await run.all();
     } finally {
       counts.changed += run.counts.changed;
       counts.copied += run.counts.copied;
       counts.kept += run.counts.kept;
+      counts.uncommented += run.counts.uncommented;
     }
     ledger.done[client] = own.at(-1)!.seq;
   }
@@ -105,10 +124,12 @@ interface Context {
   ledger: EditLedger;
   pen: NotionPen;
   reading: Reading;
+  /** The page as Markdown before anything was changed. */
+  comments: () => Promise<PageMarkdown | undefined>;
 }
 
 class Run {
-  readonly counts: EditCounts = { changed: 0, copied: 0, kept: 0 };
+  readonly counts: EditCounts = { changed: 0, copied: 0, kept: 0, uncommented: 0 };
   readonly #page: EditedPage;
   readonly #plan: EditPlan;
   readonly #context: Context;
@@ -183,8 +204,7 @@ class Run {
       if (sameRuns(this.#words(block), inlines)) return;
       const text = writeText(inlines, from, this.#taken);
       if (text.length <= MOST_ITEMS) {
-        const body = { [block.type!]: { rich_text: text } };
-        if (await this.#allowed(() => pen.update(block.id!, body))) return;
+        if (await this.#rewrite(block, text)) return;
       }
     }
     // Notion's version stays, and the reader's is put after it.
@@ -198,6 +218,55 @@ class Run {
     const ids = await this.#put(made, block ? id : undefined, null);
     ledger.made[copy] = ids.at(-1)!;
     this.counts.copied++;
+  }
+
+  /** @returns whether the block has the text now. If not, someone else may have changed it. */
+  async #rewrite(block: NotionBlock, text: Record<string, unknown>[]): Promise<boolean> {
+    const { pen, reading } = this.#context;
+    const id = block.id!;
+    const isAlone = await this.#isApart(id);
+    const page = isAlone ? await pen.markdown?.(id) : await this.#context.comments();
+    const commented = commentedBlocks(page?.text ?? '');
+    const isCommented = commented.has(bareId(id));
+    if (pen.replace && (isCommented || commented.has(true))) {
+      // Other blocks may have been changed since.
+      const now = await pen.markdown?.(isAlone ? id : undefined);
+      const changes = now && replacements(now.text, block, text, !isAlone);
+      if (changes?.length === 0) return true;
+      if (changes) {
+        let result: PageMarkdown | undefined;
+        try {
+          result = await pen.replace(changes);
+        } catch (error) {
+          if (!(error instanceof Refused)) throw error;
+        }
+        const isDone = result && isWritten(result.text, id, text);
+        const left = isDone ? undefined : await pen.read(id);
+        if (isDone || (left && hasText(left, text))) {
+          this.counts.changed++;
+          return true;
+        }
+        if (!left || (!result && !says(left, [this.#words(block)], reading))) return false;
+      }
+    }
+    // Better than to lose what the reader has written, or to have the text twice.
+    const isDone = await this.#allowed(() =>
+      pen.update(id, { [block.type!]: { rich_text: text } }),
+    );
+    if (isDone && isCommented) this.counts.uncommented++;
+    return isDone;
+  }
+
+  /** Whether a block is missing from the page's Markdown, which has only so many. */
+  async #isApart(id: string): Promise<boolean> {
+    const missing = (await this.#context.comments())?.missing ?? [];
+    if (missing.length === 0) return false;
+    // No more than these are named.
+    if (missing.length >= 100) return true;
+    const ids = new Set(missing.map(bareId));
+    for (let at: string | undefined = id; at; at = this.#find(at)?.parent)
+      if (ids.has(bareId(at))) return true;
+    return false;
   }
 
   #words = (block: NotionBlock): Inline[] =>

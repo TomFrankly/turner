@@ -104,10 +104,38 @@ export async function carryOut(
     async trash(id: string) {
       await refusable(notion.blocks.delete({ block_id: id }));
     },
+    async markdown(id = pageId) {
+      try {
+        return pageMarkdown(
+          await notion.pages.retrieveMarkdown({ page_id: id, markdown_version: 'v2' }),
+        );
+      } catch (error) {
+        const isRefused =
+          isFinal(error) ||
+          (isNotionClientError(error) && error.code === APIErrorCode.RestrictedResource);
+        if (!isRefused) throw error;
+        // What a reader has written counts for more than comments that may be there.
+        console.warn(`${pageId}: comments on words cannot be seen: ${(error as Error).message}`);
+        return undefined;
+      }
+    },
+    async replace(content_updates: { old_str: string; new_str: string }[]) {
+      await check();
+      return pageMarkdown(
+        await refusable(
+          notion.pages.updateMarkdown({
+            page_id: pageId,
+            markdown_version: 'v2',
+            type: 'update_content',
+            update_content: { content_updates },
+          }),
+        ),
+      );
+    },
   };
-  const { changed, copied, kept } = await applyEdits(page, batches, ledger, pen);
+  const { changed, copied, kept, uncommented } = await applyEdits(page, batches, ledger, pen);
   console.log(
-    `${pageId}: edits: ${changed} blocks changed, ${copied} versions added, ${kept} left`,
+    `${pageId}: edits: ${changed} blocks changed, ${copied} versions added, ${kept} left, ${uncommented} without the comments on their words`,
   );
 }
 
@@ -116,9 +144,15 @@ async function refusable<T>(request: Promise<T>): Promise<T> {
   try {
     return await request;
   } catch (error) {
-    const isFinal =
-      isNotionClientError(error) &&
-      (error.code === APIErrorCode.ValidationError || error.code === APIErrorCode.ObjectNotFound);
-    throw isFinal ? new Refused(error.message) : error;
+    throw isFinal(error) ? new Refused(error.message) : error;
   }
 }
+
+const isFinal = (error: unknown): error is Error =>
+  isNotionClientError(error) &&
+  (error.code === APIErrorCode.ValidationError || error.code === APIErrorCode.ObjectNotFound);
+
+const pageMarkdown = (page: { markdown: string; unknown_block_ids: string[] }) => ({
+  text: page.markdown,
+  missing: page.unknown_block_ids,
+});

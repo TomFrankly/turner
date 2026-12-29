@@ -85,7 +85,7 @@ export function says(
 }
 
 /** A piece of rich text as the API takes it. */
-interface Piece {
+export interface Piece {
   /** One character for a mention or equation. */
   text: string;
   annotations: NotionAnnotations;
@@ -127,7 +127,7 @@ export function original(block: NotionBlock, base: readonly Inline[]): Original 
   };
 }
 
-function piecesOf(item: NotionRichText): Piece[] {
+export function piecesOf(item: NotionRichText): Piece[] {
   const annotations = item.annotations ?? {};
   if (isSolid(item)) {
     const { type = '' } = item.mention ?? {};
@@ -188,7 +188,7 @@ type Step = { kept: [number, number] } | { removed: [number, number]; added: [nu
 const MOST_CHANGES = 400;
 
 /** The shortest way from one list of tokens to another, after Myers. */
-function compare(a: readonly Token[], b: readonly Token[]): Step[] {
+export function compare(a: readonly { key: string }[], b: readonly { key: string }[]): Step[] {
   const same = (i: number, j: number) => a[i]!.key === b[j]!.key;
   let head = 0;
   while (head < a.length && head < b.length && same(head, head)) head++;
@@ -412,7 +412,7 @@ function written(run: Inline, unit: string, before: Piece | undefined): Piece[] 
 
 const isGround = (color: string): boolean => /_(?:background|bg)$/.test(color);
 
-const PLAIN = ['bold', 'italic', 'underline', 'strikethrough', 'code'] as const;
+export const PLAIN = ['bold', 'italic', 'underline', 'strikethrough', 'code'] as const;
 
 function annotationsOf(run: Inline): NotionAnnotations {
   const has = (style: InlineStyle) => run.styles?.includes(style) ?? false;
