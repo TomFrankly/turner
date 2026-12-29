@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@parasolui/editor": "0.1.0",
     "@turner/core": "0.1.0",
     "@turner/reading": "0.1.0",
     "@turner/typeset": "0.1.0"

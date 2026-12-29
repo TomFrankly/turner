@@ -1,0 +1,33 @@
+{
+  "name": "@parasolui/editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The part of Parasol UI's editor that is used here: text blocks, flat lists, links, Markdown and undo on ProseMirror.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "dependencies": {
+    "@parasolui/uploads": "0.1.0",
+    "chrono-node": "2.10.2",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.1",
+    "prosemirror-inputrules": "1.5.1",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-tables": "1.8.5",
+    "prosemirror-transform": "1.12.5",
+    "prosemirror-view": "1.42.9"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TomFrankly/parasolui.git",
+    "directory": "packages/editor"
+  }
+}

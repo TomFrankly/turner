@@ -4,3 +4,4 @@ package-lock.json
 **/public
 books
 apps/notion/worker/src/generated
+parasol/*/src

@@ -113,3 +113,15 @@ Used at run time, under permissive licences.
 | [harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs)             | MIT     |
 | [hyphen](https://github.com/ytiurin/hyphen), with TeX's patterns | ISC     |
 | [parse5](https://github.com/inikulin/parse5)                     | MIT     |
+
+## The editor
+
+Notes are written with the editor of [Parasol UI](https://github.com/TomFrankly/parasolui), MIT licence. `parasol/` holds
+unchanged copies of the files that are needed, with the kit's licence and the commit they are from; `parasol/copy.mjs`
+brings them up to date. They bring these packages into the page, all under the MIT licence, with their notices in
+`parasol/THIRD-PARTY.txt`:
+
+- [ProseMirror](https://prosemirror.net): `prosemirror-commands`, `-history`, `-inputrules`, `-keymap`, `-model`, `-state`,
+  `-tables`, `-transform` and `-view`
+- [`orderedmap`](https://github.com/marijnh/orderedmap), [`rope-sequence`](https://github.com/marijnh/rope-sequence) and
+  [`w3c-keyname`](https://github.com/marijnh/w3c-keyname)

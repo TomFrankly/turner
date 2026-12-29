@@ -1,0 +1,21 @@
+{
+  "name": "@parasolui/uploads",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./take": "./src/take.ts",
+    "./any": "./src/any.ts",
+    "./show": "./src/show.ts"
+  },
+  "dependencies": {
+    "dompurify": "3.5.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TomFrankly/parasolui.git",
+    "directory": "packages/uploads"
+  }
+}
