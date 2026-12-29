@@ -11,7 +11,7 @@ import {
 } from './edits.ts';
 import { Claim, sleep, Superseded } from './claim.ts';
 import { copyImages, isBookImage } from './images.ts';
-import { readBlocks } from './read-blocks.ts';
+import { readBlocks, type BlockTree } from './read-blocks.ts';
 import { bookLength, isEmpty, toBook, uploadedImages, type EditLedger } from './to-book.ts';
 import { uploadFile } from './upload.ts';
 
@@ -85,26 +85,51 @@ async function publish(
     write: writeEdits,
   });
   let isClaimed = false;
+  /** The page as last read, and when that was asked for. */
+  let latest: { page: Awaited<ReturnType<typeof ask>>; at: number } | undefined;
+  /** By the name of the book, in which there is a fingerprint of them. */
+  const ledgers = new Map<string, Promise<EditLedger>>();
+  const ledgerOf = (file: PageFile): Promise<EditLedger> => {
+    const known = ledgers.get(file.name) ?? ledgerIn(file);
+    ledgers.set(file.name, known);
+    return known;
+  };
   try {
     for (let attempt = 0; attempt < 8; attempt++) {
-      if (isClaimed && !claim.isHeld && !(await claim.take())) return 'ignored';
-      const page = await read();
+      let page: Awaited<ReturnType<typeof ask>>;
+      if (isClaimed && !claim.isHeld) {
+        if (!(await claim.take())) return 'ignored';
+        page = latest?.page;
+      } else page = await read();
       if (!page) return 'ignored';
-      const isEditable = page.edits !== undefined && !page.isLocked;
-      const { batches } = readEdits(page.edits ?? '');
+      let isEditable = page.edits !== undefined && !page.isLocked;
+      let { batches } = readEdits(page.edits ?? '');
       if (ifEdited && failure === undefined && (batches.length === 0 || !isEditable)) {
         if (attempt > 0 || !isEditable || !lookAgain) return 'unchanged';
         await sleep(lookAgain);
         continue;
       }
 
-      const former = page.files.find((file) => isOurs(file) && isEdited(file.name));
-      if (former) ledger = mergeLedgers(await ledgerIn(former), ledger);
+      let former = page.files.find((file) => isOurs(file) && isEdited(file.name));
+      if (isEditable && failure === undefined && batches.length > 0 && !claim.isHeld) {
+        // Most probably they are to be carried out. The claim takes a while, in which what has been done can be fetched.
+        isClaimed = true;
+        const known = former && ledgerOf(former);
+        known?.catch(() => {});
+        if (!(await claim.take({ text: page.edits ?? '', at: latest!.at }))) return 'ignored';
+        page = latest!.page;
+        if (!page) return 'ignored';
+        ({ batches } = readEdits(page.edits ?? ''));
+        isEditable = page.edits !== undefined && !page.isLocked;
+        former = page.files.find((file) => isOurs(file) && isEdited(file.name));
+      }
+      if (former) ledger = mergeLedgers(await ledgerOf(former), ledger);
+      let blocks: Promise<BlockTree[]> | undefined;
       try {
         if (isEditable && failure === undefined && isPending(batches, ledger)) {
-          isClaimed = true;
-          if (!claim.isHeld) continue;
-          await carryOut(notion, pageId, batches, ledger, () => claim.check());
+          await carryOut(notion, pageId, batches, ledger, async () => void (await claim.check()));
+          blocks = readBlocks(notion, pageId);
+          blocks.catch(() => {});
           // The title may be another now.
           page.title = (await read())?.title ?? page.title;
         }
@@ -114,10 +139,10 @@ async function publish(
         failure = error;
       }
 
-      const result = await attach(page, isEditable, former !== undefined);
+      const result = await attach(page, isEditable, former !== undefined, blocks);
       // Another run has published in the meantime, and may know of edits that this one does not.
       if (result === undefined) continue;
-      if (page.edits !== undefined) await clear();
+      if (claim.isLeft || page.edits) await clear();
       if (failure !== undefined) throw failure;
       return result;
     }
@@ -128,11 +153,13 @@ async function publish(
   }
 
   async function attach(
-    page: NonNullable<Awaited<ReturnType<typeof read>>>,
+    page: NonNullable<Awaited<ReturnType<typeof ask>>>,
     isEditable: boolean,
     hadEdits: boolean,
+    /** As they are after the edits, if there were any. */
+    edited: Promise<BlockTree[]> | undefined,
   ): Promise<PublishResult | undefined> {
-    const blocks = await readBlocks(notion, pageId);
+    const blocks = await (edited ?? readBlocks(notion, pageId));
     const present = page.files.filter(isOurs).map(({ name }) => name);
     const { images, uploads } = await copyImages(
       notion,
@@ -164,22 +191,27 @@ async function publish(
       uploads.set(name, await uploadFile(notion, name, JSON.stringify(book), 'application/json'));
     return (await write(wanted)) ? 'published' : undefined;
 
-    /** Makes these the Worker's files on the page, from those just uploaded and those there already. */
+    /**
+     * Makes these the Worker's files on the page, from those just uploaded and those there already, and takes the edits
+     * that are in the book out of the property.
+     */
     async function write(names: string[]): Promise<boolean> {
+      let isFresh = false;
       if (page.edits !== undefined && (hadEdits || hasEdits)) {
         // The list of edits in the book must not go back to what it was before another run.
         isClaimed = true;
         if (!claim.isHeld) return false;
         try {
-          await claim.check();
+          isFresh = await claim.check();
         } catch (error) {
           if (error instanceof Superseded) return false;
           throw error;
         }
       }
       // An update replaces the whole list, and reading the page took time in which people may have added files.
-      const current = (await read())?.files;
-      if (!current) return true;
+      const now = isFresh ? latest!.page : await read();
+      if (!now) return true;
+      const { files: current, edits } = now;
       const booksIn = (files: { name: string; type?: string }[]) =>
         files.flatMap((file) => (isOurs(file) && isBook(file.name) ? file.name : [])).join();
       if (booksIn(current) !== booksIn(page.files)) return false;
@@ -190,13 +222,26 @@ async function publish(
             uploads.get(name) ?? current.find((file) => isOurs(file) && file.name === name) ?? [],
         ),
       ];
-      await update({ [properties.book]: { files } });
+      const left = edits === undefined ? undefined : remaining(edits);
+      await update({
+        [properties.book]: { files },
+        ...(left !== edits && { [properties.edits!]: { rich_text: pieces(left!) } }),
+      });
+      page.edits = '';
+      claim.isHeld = claim.isLeft = false;
       return true;
     }
   }
 
-  /** What the page is called and has in the properties, if it is a row that has the one for the book. */
   async function read() {
+    const at = Date.now();
+    const page = await ask();
+    latest = { page, at };
+    return page;
+  }
+
+  /** What the page is called and has in the properties, if it is a row that has the one for the book. */
+  async function ask() {
     const page = await notion.pages.retrieve({ page_id: pageId });
     if (!('properties' in page) || page.in_trash) return undefined;
     const target = page.properties[properties.book];
@@ -218,11 +263,16 @@ async function publish(
   async function clear(): Promise<void> {
     const text = (await read())?.edits;
     if (text) {
-      const left = claim.without(withoutDone(text, ledger));
+      const left = remaining(text);
       if (left !== text) await writeEdits(left);
     }
     claim.isHeld = false;
     claim.isLeft = false;
+  }
+
+  /** What is to stay in the property once the edits in the ledger have been published. */
+  function remaining(text: string): string {
+    return claim.without(withoutDone(text, ledger));
   }
 
   async function writeEdits(text: string): Promise<void> {

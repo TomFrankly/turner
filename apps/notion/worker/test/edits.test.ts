@@ -137,6 +137,37 @@ it('does the same work once when events come together or twice', async () => {
   expect(lines()).toEqual(['Two', 'New']);
 });
 
+it('asks Notion no more than it has to, and clears the edits away as it publishes them', async () => {
+  const [first] = await start('One', 'Two');
+  const seen: string[] = [];
+  for (const [seq, before, after] of [
+    [1, 'One', 'One!'],
+    [2, 'One!', 'One?'],
+  ] as const) {
+    leave(batch(seq, [change(first!, before, after)]));
+    const former = page.properties.Book.files;
+    const { rich_text } = page.properties.Edits;
+    // Whatever moment a block looks at the page, an edit is in the property or in the book.
+    let text = rich_text;
+    Object.defineProperty(page.properties.Edits, 'rich_text', {
+      configurable: true,
+      enumerable: true,
+      get: () => text,
+      set(next) {
+        text = next;
+        if (property() === '' && page.properties.Book.files === former) seen.push('too early');
+      },
+    });
+    api.requests.length = 0;
+    await hear();
+    expect(property()).toBe('');
+    expect(published().edits?.done).toEqual({ a: seq });
+    expect(api.requests.filter((request) => !request.includes('/files/')).length).toBe(13);
+  }
+  expect(lines()).toEqual(['One?', 'Two']);
+  expect(seen).toEqual([]);
+});
+
 it('keeps what is written while it works', async () => {
   const [first] = await start('One');
   leave(batch(1, [change(first!, 'One', 'Two')]));

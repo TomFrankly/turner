@@ -43,13 +43,17 @@ export class Claim {
     this.#text = text;
   }
 
-  /** @returns false if the property is gone */
-  async take(): Promise<boolean> {
+  /**
+   * @param seen what has just been read, and when that was asked for
+   * @returns false if the property is gone
+   */
+  async take(seen?: { text: string; at: number }): Promise<boolean> {
     this.isHeld = false;
     const end = Date.now() + pace.patience;
     while (Date.now() < end) {
-      const start = Date.now();
-      const text = await this.#text.read();
+      const start = seen?.at ?? Date.now();
+      const text = seen ? seen.text : await this.#text.read();
+      seen = undefined;
       if (text === undefined) return false;
       const other = claimIn(text);
       if (other && other.run !== this.#run && other.until > start) {
@@ -66,18 +70,22 @@ export class Claim {
     throw new Error('Another run has been at work on the page for too long');
   }
 
-  /** To be called right before anything that must not be done twice. Throws `Superseded`. */
-  async check(): Promise<void> {
+  /**
+   * To be called right before anything that must not be done twice. Throws `Superseded`.
+   * @returns whether nothing has been written or waited for since the property was read
+   */
+  async check(): Promise<boolean> {
     const text = (await this.#text.read()) ?? '';
     const claim = claimIn(text);
     if (!this.isHeld || claim?.run !== this.#run) this.#lose();
     const left = claim!.until - Date.now();
-    if (left > pace.life / 2) return;
+    if (left > pace.life / 2) return true;
     await this.#write(text);
-    if (left > pace.settle) return;
+    if (left > pace.settle) return false;
     // It had run out, though nobody had noticed when it was read.
     await sleep(pace.settle);
     if (claimIn((await this.#text.read()) ?? '')?.run !== this.#run) this.#lose();
+    return true;
   }
 
   #lose(): never {

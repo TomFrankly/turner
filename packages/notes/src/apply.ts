@@ -289,7 +289,11 @@ class Run {
   }
 
   async #write(id: string, { known, inlines }: { known: Inline[][]; inlines: Inline[] }) {
-    const { client, ledger, pen } = this.#context;
+    const { client, ledger, pen, comments } = this.#context;
+    const found = this.#find(this.#now(id))?.block;
+    // It will be wanted, unless the block says what it should already.
+    if (found && this.#isText(found) && !sameRuns(this.#words(found), inlines))
+      comments().catch(() => {});
     let block = await this.#fresh(id);
     // Notion refuses mentions of pages that the connection may not see.
     for (const withMentions of hasMention(inlines) ? [true, false] : [true]) {

@@ -472,6 +472,10 @@ a block may change the properties of a page, with the reader's own access, but n
 - Whatever Worker runs come late, twice or in another order: batches are counted for each reader, and each is carried out
   once. Of a run that fails halfway, the next one takes up the rest.
 - IDs in an edit count only if the block is on that page, as the token reaches further than the reader does.
+- An edit of words takes the Worker 13 requests. Most of the time goes by in the second and a half described below and in
+  requests that have to wait for each other: blocks are read only once the page is certainly this run's own, and the file
+  is attached last, by the same request that takes the edits out of **Edits**. Blocks inside of others are read three at
+  a time, the first twelve of a page.
 - The Worker's own changes send events too. With nothing in **Edits**, such an event costs one request.
 
 ### What can go wrong

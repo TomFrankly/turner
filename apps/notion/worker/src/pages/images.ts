@@ -33,6 +33,8 @@ const maximumFiles = 25;
 /** How long to go on starting downloads, and to wait for each, milliseconds. */
 const budget = 60_000;
 const timeout = 15_000;
+/** Downloads at a time. */
+const abreast = 3;
 
 /** `page-image-<fingerprint of the file>.<type>`, a form that no one arrives at by chance. */
 export const isBookImage = (name: string): boolean =>
@@ -58,10 +60,19 @@ export async function copyImages(
   const names = new Set<string>();
   const end = Date.now() + budget;
   let total = 0;
-  for (const { id, url } of found) {
+  const downloads: Promise<Buffer>[] = [];
+  for (const [i, { id }] of found.entries()) {
     if (names.size >= most || total >= maximumTotal || Date.now() > end) break;
+    // The next ones are on their way while this one is dealt with, as far as they are sure to be wanted.
+    const ahead = i + Math.min(abreast, most - names.size);
+    for (const { url } of found.slice(downloads.length, ahead)) {
+      const next = download(url, maximumBytes);
+      next.catch(() => {});
+      downloads.push(next);
+    }
     try {
-      const data = await download(url, Math.min(maximumBytes, maximumTotal - total));
+      const data = await downloads[i]!;
+      if (data.length > maximumTotal - total) throw new Error('too large');
       total += data.length;
       const type = imageType(data);
       if (!type) throw new Error('not an image that browsers show');

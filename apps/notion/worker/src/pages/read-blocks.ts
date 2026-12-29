@@ -8,11 +8,17 @@ export type BlockTree = BlockObjectResponse & { children: BlockTree[] };
 const maximumBlocks = 20_000;
 
 /**
- * Reads the body of a page. Requests run one after another, which keeps a page within Notion's rate limit of about three
- * a second; the client waits and retries when told to.
+ * Notion's rate limit is about three requests a second on average, and lets short bursts pass. So the first requests for
+ * what is inside of blocks run side by side, and those of a page with many such blocks one after another. The client waits
+ * and retries when told to.
  */
+const burst = 12;
+const abreast = 3;
+
+/** Reads the body of a page. */
 export async function readBlocks(notion: Client, pageId: string): Promise<BlockTree[]> {
   let count = 0;
+  let asked = 0;
   return read(pageId);
 
   async function read(parent: string): Promise<BlockTree[]> {
@@ -21,9 +27,12 @@ export async function readBlocks(notion: Client, pageId: string): Promise<BlockT
         throw new Error(`Page has more than ${maximumBlocks} blocks`);
     });
     const trees = blocks.map((block): BlockTree => ({ ...block, children: [] }));
-    for (const tree of trees) {
-      // What belongs to other pages is not even asked for.
-      if (tree.has_children && belongsToPage(tree)) tree.children = await read(tree.id);
+    // What belongs to other pages is not even asked for.
+    const nested = trees.filter((tree) => tree.has_children && belongsToPage(tree));
+    while (nested.length > 0) {
+      const together = nested.splice(0, asked < burst ? abreast : 1);
+      asked += together.length;
+      await Promise.all(together.map(async (tree) => (tree.children = await read(tree.id))));
     }
     return trees;
   }
