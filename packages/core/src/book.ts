@@ -1,3 +1,5 @@
+import type { EditLedger } from './edit.ts';
+
 /**
  * Semantic book model: what a source parser produces and the typesetter consumes.
  * It carries meaning (this is a chapter, this is a letter), never appearance.
@@ -22,6 +24,8 @@ export interface BookMeta {
 export interface Book {
   meta: BookMeta;
   sections: Section[];
+  /** Which of its readers' edits are in it. */
+  edits?: EditLedger;
 }
 
 export type SectionKind = 'dedication' | 'epigraph' | 'preface' | 'part' | 'chapter' | 'appendix';
@@ -41,7 +45,7 @@ export interface Section {
 /** Where a block comes from, in books that can be edited. See `edit.ts`. */
 export interface SourceBlock {
   /**
-   * The source block that this is all of, including what is nested in it. New text can be put after it. A list item, quote
+   * The source block that this is all of, including what is nested in it, or the last part of. New text can be put after it. A list item, quote
    * or callout begins with its own text, as a paragraph that has the same id. `editable`, on a paragraph or heading, says
    * that its words may be changed; other blocks are to be left as they are.
    */

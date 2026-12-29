@@ -1,4 +1,4 @@
-import type { Block, Inline, InlineStyle } from '@turner/core';
+import { isAtom, type Block, type Inline, type InlineStyle } from '@turner/core';
 import { collapseInlines, plainText, sameStyles, typographicInlines } from '@turner/prose';
 import { dateInWords } from './date.ts';
 import { groupLines, readGroup } from './lines.ts';
@@ -7,6 +7,8 @@ import { texToText } from './tex.ts';
 
 /** Stands in for text that typography must not touch. A letter, so that quotation marks beside it still curl. */
 const STAND_IN = '\ua66e';
+/** The same for a run that must stay by itself. */
+const ATOM_STAND_IN = '\ua8fb';
 
 /**
  * Text with a form of its own: addresses, paths, command-line flags, arrows, telephone numbers, and identifiers
@@ -28,23 +30,44 @@ const LITERAL = new RegExp(
   'gu',
 );
 
+const STAND_INS = new RegExp(`[${STAND_IN}${ATOM_STAND_IN}]`, 'g');
+
+/** Parts atoms from the text that they have been joined with. */
+function apart({ atom: _atom, break: lineBreak, ...run }: Inline): Inline[] {
+  const parts = run.text.split(new RegExp(`(${ATOM_STAND_IN})`)).filter((text) => text !== '');
+  if (parts.length === 0) parts.push('');
+  return parts.map((text, i) => ({
+    ...run,
+    text,
+    ...(text === ATOM_STAND_IN && { atom: true as const }),
+    ...(lineBreak && i === parts.length - 1 && { break: true }),
+  }));
+}
+
 /** Collapses whitespace and, in English, sets typographic punctuation, but not in code, equations or addresses. */
 export function polish(inlines: readonly Inline[], language: string): Inline[] {
   const kept: string[] = [];
-  const keep = (text: string): string => {
+  const keep = (text: string, mark = STAND_IN): string => {
     kept.push(text);
-    return STAND_IN;
+    return mark;
   };
   const masked = inlines.map((run) => {
     if (run.text === '') return run;
+    if (run.atom) return { ...run, text: keep(run.text, ATOM_STAND_IN) };
     const isAddress = run.link !== undefined && /^\S+[./]\S+$/.test(run.text);
     const literal = run.styles?.includes('code') || run.equation !== undefined || isAddress;
-    return { ...run, text: literal ? keep(run.text) : run.text.replace(LITERAL, keep) };
+    return {
+      ...run,
+      text: literal ? keep(run.text) : run.text.replace(LITERAL, (text) => keep(text)),
+    };
   });
   const collapsed = collapseInlines(masked);
   const set = /^en\b/i.test(language) ? typographicInlines(collapsed) : collapsed;
   let next = 0;
-  return set.map((run) => ({ ...run, text: run.text.replaceAll(STAND_IN, () => kept[next++]!) }));
+  return set.flatMap(apart).map((run) => ({
+    ...run,
+    text: run.text.replace(STAND_INS, () => kept[next++]!),
+  }));
 }
 
 const STYLES: InlineStyle[] = [
@@ -101,6 +124,8 @@ export interface Reading {
   language: string;
   /** Stands for every mention that is not of a person or a date, so as not to tell the title of another page. */
   linkedPage?: string;
+  /** Marks mentions as atoms. */
+  atoms?: boolean;
 }
 
 /** The words of one item, for display. */
@@ -143,6 +168,7 @@ export function rawInlines(items: readonly NotionRichText[], reading: Reading): 
       return equation ? [{ ...run(texToText(equation)), equation }] : [];
     }
     const text = wordsOf(item, reading);
+    if (isMention && reading.atoms) return text.trim() ? [{ ...run(text), atom: true }] : [];
     const lines = text.split(/\r\n|[\n\r\v\u2028]/);
     return lines.map((line, i) => ({
       ...run(line),
@@ -161,7 +187,7 @@ export function rawInlines(items: readonly NotionRichText[], reading: Reading): 
 }
 
 const isSameRun = (a: Inline, b: Inline): boolean =>
-  sameStyles(a, b) && a.link === b.link && !a.equation && !b.equation;
+  sameStyles(a, b) && a.link === b.link && !isAtom(a) && !isAtom(b);
 
 /** Rich text on one line, as in a heading or a table cell, unless its breaks are kept. */
 export function inlinesOf(items: readonly NotionRichText[], reading: Reading): Inline[] {

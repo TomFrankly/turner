@@ -86,4 +86,6 @@ export interface NoteOptions {
    */
   imageSource?: (url: string, block: NotionBlock) => string | ImageSource | null;
   labels?: Partial<Labels>;
+  /** Names the block that each part of the book is from, and says which text can be changed. See `SourceBlock`. */
+  editable?: boolean;
 }

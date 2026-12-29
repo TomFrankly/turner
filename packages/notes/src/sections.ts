@@ -132,13 +132,20 @@ function build(
       const own = isOwn(item);
       const level = own ? levelOf(item) : current + 1 + item.depth;
       if (own) current = level;
-      return { type: 'heading', level: clampLevel(level), inlines: singleLine(item.inlines) };
+      return {
+        type: 'heading',
+        level: clampLevel(level),
+        ...(item.id && { id: item.id }),
+        ...(item.editable && { editable: true }),
+        inlines: singleLine(item.inlines),
+      };
     });
     const kind: SectionKind = hasParts && heading?.level === 1 ? 'part' : 'chapter';
     return {
       id: `section-${i + 1}`,
       kind,
       ...(heading && readHeading(plainText(heading.inlines))),
+      ...(heading?.id && { headingId: heading.id }),
       blocks: trimRules(blocks),
     };
   });

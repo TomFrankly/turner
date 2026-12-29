@@ -1,5 +1,6 @@
 import type { Block, Inline, ListBlock, ListItem } from '@turner/core';
 import { dateInWords } from './date.ts';
+import { canEdit } from './edit-text.ts';
 import {
   inlinesOf,
   isTemporary,
@@ -40,6 +41,9 @@ export type FlowItem =
       pages: number;
       /** Number of toggles or tabs around it. */
       depth: number;
+      /** Of the block it is from, if the book names those. */
+      id?: string;
+      editable?: true;
       inlines: Inline[];
     };
 
@@ -52,6 +56,8 @@ interface Place {
   pages: number;
   /** Synced blocks being copied, against loops. */
   copying: ReadonlySet<string>;
+  /** Inside something that belongs to another page or that Notion made, which readers cannot change. */
+  foreign?: boolean;
 }
 
 const TOP: Place = { nested: false, depth: 0, pages: 0, copying: new Set() };
@@ -83,7 +89,11 @@ export class Converter {
   constructor(options: ConverterOptions) {
     this.#options = options;
     const { language, labels, ownContentOnly } = options;
-    this.#reading = { language, ...(ownContentOnly && { linkedPage: labels.linkedPage }) };
+    this.#reading = {
+      language,
+      ...(ownContentOnly && { linkedPage: labels.linkedPage }),
+      ...(options.editable && { atoms: true }),
+    };
   }
 
   page(blocks: readonly NotionBlock[]): FlowItem[] {
@@ -116,6 +126,25 @@ export class Converter {
     return passagesOf(richText(items), this.#reading);
   }
 
+  #idOf(block: NotionBlock, place: Place): { id?: string } {
+    return this.#options.editable && block.id && !place.foreign ? { id: block.id } : {};
+  }
+
+  /** Names the block that its own text is from, and says whether that can be changed. */
+  #named(own: Block[], block: NotionBlock, place: Place): Block[] {
+    const { id } = this.#idOf(block, place);
+    const last = own.at(-1);
+    if (!id || !last) return own;
+    if (own.length > 1 || last.type !== 'paragraph') last.id = id;
+    else
+      Object.assign(
+        last,
+        { id },
+        canEdit(block, last.inlines, this.#reading) && { editable: true },
+      );
+    return own;
+  }
+
   #flow(blocks: readonly NotionBlock[], place: Place): FlowItem[] {
     if (this.#level > DEEPEST) {
       this.#drop('malformed', `${blocks.length} blocks nested too deeply`, blocks[0]);
@@ -138,7 +167,7 @@ export class Converter {
         if (list) out.push({ kind: 'block', block: list });
         i += run.length;
       } else {
-        out.push(...this.#block(block, place));
+        out.push(...this.#solid(this.#block(block, place), block, place));
         i++;
       }
     }
@@ -146,12 +175,33 @@ export class Converter {
     return out;
   }
 
+  /** Names the block that a picture, table or the like is from, so that text can be put after it. */
+  #solid(items: FlowItem[], block: NotionBlock, place: Place): FlowItem[] {
+    const [item] = items;
+    if (
+      (items.length === 1 && item?.kind === 'block' && !childrenOf(block).length) ||
+      block.type === 'table'
+    )
+      for (const found of items)
+        if (found.kind === 'block' && found.block.id === undefined && found.block.type !== 'list')
+          Object.assign(found.block, this.#idOf(block, place));
+    return items;
+  }
+
   /** Blocks inside another block, where headings are only headings. */
   #nested(blocks: readonly NotionBlock[], place: Place): Block[] {
     return this.#flow(blocks, { ...place, nested: true }).map((item) => {
       if (item.kind === 'block') return item.block;
-      if (item.role === 'label') return paragraph(withStyle(item.inlines, 'bold'));
-      return { type: 'heading', level: clampLevel(item.level), inlines: item.inlines };
+      if (item.role === 'label')
+        return { ...(item.id && { id: item.id }), ...paragraph(withStyle(item.inlines, 'bold')) };
+      const { id, editable } = item;
+      return {
+        type: 'heading',
+        level: clampLevel(item.level),
+        ...(id && { id }),
+        ...(editable && { editable }),
+        inlines: item.inlines,
+      };
     });
   }
 
@@ -163,6 +213,15 @@ export class Converter {
     return children;
   }
 
+  /** The text of a block that is around others. What is not all of the text does not have the block's name. */
+  #own(block: NotionBlock, place: Place): { blocks: Block[]; attribution: Block | null } {
+    const blocks = this.#paragraphs(bodyOf(block).rich_text);
+    const attribution =
+      block.type === 'quote' && blocks.length > 0 ? splitAttribution(blocks) : null;
+    if (blocks.length === 1 && !attribution) this.#named(blocks, block, place);
+    return { blocks, attribution };
+  }
+
   #list(
     blocks: readonly NotionBlock[],
     marker: ListBlock['marker'],
@@ -171,12 +230,18 @@ export class Converter {
     const items = blocks.flatMap((block): ListItem[] => {
       const body = bodyOf(block);
       const contents = [
-        ...this.#paragraphs(body.rich_text),
+        ...this.#own(block, place).blocks,
         ...this.#nested(this.#children(block), place),
       ];
       // An empty numbered item still counts.
       if (contents.length === 0 && marker !== 'number') return [];
-      return [{ blocks: contents, ...(marker === 'todo' && { checked: body.checked === true }) }];
+      return [
+        {
+          ...this.#idOf(block, place),
+          blocks: contents,
+          ...(marker === 'todo' && { checked: body.checked === true }),
+        },
+      ];
     });
     if (items.every((item) => item.blocks.length === 0)) return null;
     const start = bodyOf(blocks[0]!).list_start_index;
@@ -184,13 +249,19 @@ export class Converter {
   }
 
   /** A title with contents: a heading where there is room for one, otherwise a line in bold. */
-  #titled(title: Inline[], contents: readonly NotionBlock[], place: Place): FlowItem[] {
+  #titled(
+    title: Inline[],
+    contents: readonly NotionBlock[],
+    place: Place,
+    named: { id?: string } = {},
+  ): FlowItem[] {
     const inner = this.#flow(contents, { ...place, depth: place.depth + 1 });
     if (title.length === 0) return inner;
-    if (inner.length === 0) return [{ kind: 'block', block: paragraph(title) }];
+    if (inner.length === 0) return [{ kind: 'block', block: { ...named, ...paragraph(title) } }];
     const text = oneLine(title);
     if (text.length > LABEL_LENGTH) {
-      return [{ kind: 'block', block: paragraph(withStyle(title, 'bold')) }, ...inner];
+      const block = { ...named, ...paragraph(withStyle(title, 'bold')) };
+      return [{ kind: 'block', block }, ...inner];
     }
     return [
       {
@@ -199,6 +270,7 @@ export class Converter {
         level: 4,
         pages: place.pages,
         depth: place.depth,
+        ...named,
         inlines: title,
       },
       ...inner,
@@ -226,7 +298,7 @@ export class Converter {
     switch (type) {
       case 'paragraph':
         return [
-          ...plain(this.#paragraphs(body.rich_text)),
+          ...plain(this.#named(this.#paragraphs(body.rich_text), block, place)),
           ...this.#flow(this.#children(block), place),
         ];
 
@@ -240,31 +312,52 @@ export class Converter {
         const role = place.depth > 0 || place.nested ? 'inner' : 'heading';
         const level = Number(type.at(-1));
         return [
-          { kind: 'heading', role, level, pages: place.pages, depth: place.depth, inlines },
+          {
+            kind: 'heading',
+            role,
+            level,
+            pages: place.pages,
+            depth: place.depth,
+            ...this.#idOf(block, place),
+            ...(this.#idOf(block, place).id &&
+              canEdit(block, inlines, this.#reading) && { editable: true as const }),
+            inlines,
+          },
           ...contents,
         ];
       }
 
       case 'quote': {
-        const own = this.#paragraphs(body.rich_text);
-        const attribution = own.length > 0 ? splitAttribution(own) : null;
+        const { blocks: own, attribution } = this.#own(block, place);
         const blocks = [...own, ...this.#nested(this.#children(block), place)];
         if (attribution) blocks.push(attribution);
-        return blocks.length > 0 ? single({ type: 'quote', blocks }) : [];
+        return blocks.length > 0
+          ? single({ type: 'quote', ...this.#idOf(block, place), blocks })
+          : [];
       }
 
       case 'callout': {
         const blocks = [
-          ...this.#paragraphs(body.rich_text),
+          ...this.#own(block, place).blocks,
           ...this.#nested(this.#children(block), place),
         ];
         const icon = body.icon?.emoji;
         if (blocks.length === 0) return [];
-        return single({ type: 'callout', blocks, ...(typeof icon === 'string' && { icon }) });
+        return single({
+          type: 'callout',
+          ...this.#idOf(block, place),
+          blocks,
+          ...(typeof icon === 'string' && { icon }),
+        });
       }
 
       case 'toggle':
-        return this.#titled(this.#text(body.rich_text), this.#children(block), place);
+        return this.#titled(
+          this.#text(body.rich_text),
+          this.#children(block),
+          place,
+          this.#idOf(block, place),
+        );
 
       case 'tab':
         return this.#children(block).flatMap((tab) =>
@@ -329,7 +422,7 @@ export class Converter {
             this.#drop('not-loaded', oneLine(name), block);
           }
           const reference = this.#reference('page', name, body.url);
-          return [...reference, ...this.#flow(contents, place)];
+          return [...reference, ...this.#flow(contents, { ...place, foreign: true })];
         }
         return [
           {
@@ -340,7 +433,7 @@ export class Converter {
             depth: place.depth,
             inlines: name,
           },
-          ...this.#flow(contents, { ...place, pages: place.pages + 1 }),
+          ...this.#flow(contents, { ...place, pages: place.pages + 1, foreign: true }),
         ];
       }
 
@@ -374,7 +467,8 @@ export class Converter {
 
   #synced(block: NotionBlock, body: BlockBody, place: Place): FlowItem[] {
     const own = childrenOf(block);
-    if (own.length > 0) return this.#flow(own, place);
+    if (own.length > 0)
+      return this.#flow(own, body.synced_from === null ? place : { ...place, foreign: true });
     const source = bareId(body.synced_from?.block_id);
     const original = this.#originals.get(source);
     if (!original || place.copying.has(source)) {
@@ -384,7 +478,7 @@ export class Converter {
       return [];
     }
     const copying = new Set([...place.copying, source]);
-    return this.#flow(childrenOf(original), { ...place, copying });
+    return this.#flow(childrenOf(original), { ...place, copying, foreign: true });
   }
 
   #table(block: NotionBlock, body: BlockBody): FlowItem[] {
@@ -483,7 +577,8 @@ export class Converter {
     return [{ kind: 'block', block: paragraph(out) }];
   }
 
-  #meeting(block: NotionBlock, body: BlockBody, place: Place): FlowItem[] {
+  #meeting(block: NotionBlock, body: BlockBody, around: Place): FlowItem[] {
+    const place = { ...around, foreign: true };
     const { labels, language } = this.#options;
     const record = body as {
       title?: readonly NotionRichText[];

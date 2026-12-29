@@ -9,6 +9,13 @@ import { metaFrom, readPage, type PropertyNames } from './properties.ts';
 import { leadingTitle, makeSections, sameTitle } from './sections.ts';
 
 export { bookToBlocks, type BlockRequest, type TextRequest } from './pack.ts';
+export {
+  applyEdits,
+  editedPage,
+  type EditCounts,
+  type EditedPage,
+  type NotionPen,
+} from './apply.ts';
 export { isOwnContent } from './convert.ts';
 export { estimateLength, type LengthEstimate } from './length.ts';
 export { markdownToBlocks, readFrontMatter, type MarkdownOptions } from './markdown.ts';
