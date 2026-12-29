@@ -32,6 +32,8 @@ export interface CaretLine {
    * always where the next begins. One shorter than `xs`.
    */
   ends?: number[];
+  /** Of a line in a table: its row, and the edges of its column. */
+  cell?: { row: string; left: number; right: number };
 }
 
 /** A thing to click, or to step over: the box of a to-do, or a block without text of its own to edit. */
@@ -84,10 +86,23 @@ export function positionAt(
   y: number,
 ): TextPosition | null {
   const lines = pages[page]?.lines ?? [];
+  /** From the top to the foot of each row, as a short cell takes up all of it. */
+  const depths = new Map<string, { top: number; foot: number }>();
+  for (const { cell, top, height } of lines) {
+    if (!cell) continue;
+    const depth = depths.get(cell.row) ?? { top, foot: top };
+    depths.set(cell.row, {
+      top: Math.min(depth.top, top),
+      foot: Math.max(depth.foot, top + height),
+    });
+  }
   let nearest = -1;
   let least = Infinity;
-  for (const [i, { top, height }] of lines.entries()) {
-    const away = Math.max(top - y, y - top - height, 0) + Math.abs(top + height / 2 - y) / 1e3;
+  for (const [i, line] of lines.entries()) {
+    const { top, height, cell } = line;
+    const deep = cell ? depths.get(cell.row)! : { top, foot: top + height };
+    const outside = Math.max(deep.top - y, y - deep.foot, 0) + aside(line, x);
+    const away = outside + Math.abs(top + height / 2 - y) / 1e3;
     if (away < least) [nearest, least] = [i, away];
   }
   if (nearest < 0) return null;
@@ -121,7 +136,7 @@ export function moveCaret(
     return { position: positionOf(pages, { page, line, stop }), goalX: here.xs[stop]! };
   }
   const goal = goalX ?? here.xs[from.stop]!;
-  const next = neighbour(pages, from, move === 'up' ? -1 : 1);
+  const next = beyond(pages, from, move === 'up' ? -1 : 1, goal);
   if (!next) return null;
   const across = goal + pages[next.page]!.left - pages[page]!.left;
   const stop = nearestStop(pages[next.page]!.lines[next.line]!, across);
@@ -147,6 +162,8 @@ export function rangeRects(
     const last = page === to.page ? to.line : lines.length - 1;
     for (let n = first; n <= last; n++) {
       const line = lines[n]!;
+      // Beside the parts of a cell on two pages stand those of its neighbours.
+      if (line.cell && a.block === b.block && line.block !== a.block) continue;
       const isFirst = page === from.page && n === first;
       const isLast = page === to.page && n === last;
       const start = isFirst ? from.stop : 0;
@@ -180,9 +197,11 @@ function find(pages: readonly PageCarets[], position: TextPosition): Found | nul
   const { block, offset, affinity } = position;
   let found: Found | null = null;
   for (const [page, { lines }] of pages.entries()) {
-    for (const [line, { block: here, offsets }] of lines.entries()) {
+    for (const [line, { block: here, offsets, cell }] of lines.entries()) {
       if (here !== block) {
-        if (found) return found;
+        // A row on two pages has all its cells on the first before any goes on.
+        if (found && !(cell && cell.row === pages[found.page]!.lines[found.line]!.cell?.row))
+          return found;
         continue;
       }
       // Spaces swallowed between two lines belong to the end of the first.
@@ -211,6 +230,37 @@ function neighbour(
     if (lines[at]) return { page: p, line: at };
   }
   return null;
+}
+
+/** How far a place is from the column that a line is in. */
+const aside = ({ cell }: CaretLine, x: number): number =>
+  cell ? Math.max(cell.left - x, x - cell.right, 0) : 0;
+
+/** The line above or below. In a table that is in the same cell, or in the same column of the next row. */
+function beyond(
+  pages: readonly PageCarets[],
+  from: Found,
+  by: 1 | -1,
+  goal: number,
+): Omit<Found, 'stop'> | null {
+  const lineAt = ({ page, line }: Omit<Found, 'stop'>): CaretLine => pages[page]!.lines[line]!;
+  const here = lineAt(from);
+  let next = neighbour(pages, from, by);
+  while (next && here.cell && lineAt(next).block !== here.block) {
+    if (lineAt(next).cell?.row !== here.cell.row) break;
+    next = neighbour(pages, next, by);
+  }
+  const row = next && lineAt(next).cell?.row;
+  if (!next || !row || row === here.cell?.row) return next;
+  let best = next;
+  let least = Infinity;
+  for (let at: typeof next | null = next; at; at = neighbour(pages, at, by)) {
+    const line = lineAt(at);
+    if (line.cell?.row !== row) break;
+    const away = aside(line, goal + pages[at.page]!.left - pages[from.page]!.left);
+    if (away < least) [best, least] = [at, away];
+  }
+  return best;
 }
 
 function nearestStop({ xs }: CaretLine, x: number): number {

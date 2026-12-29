@@ -8,6 +8,7 @@ import type {
   ListBlock,
   TableBlock,
 } from '@turner/core';
+import { partId } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { makeInitial } from './initial.ts';
 import { graphemes, IDEOGRAPH } from './fallback.ts';
@@ -609,16 +610,20 @@ export class FlowBuilder {
             },
           }),
     });
-    yield* this.#caption(block.caption, column);
+    yield* this.#caption(block, column);
     this.#space(1);
     this.#flush = false;
   }
 
   /** Small italics under a figure, which they follow onto the next page. */
-  *#caption(inlines: readonly Inline[] | undefined, column: Column): Steps<void> {
-    if (!inlines?.some((i) => i.text.trim())) return;
-    const { shaper } = this.#context;
-    this.#id = undefined;
+  *#caption(block: CodeBlock | ImageBlock | TableBlock, column: Column): Steps<void> {
+    const { shaper, memory } = this.#context;
+    const inlines = block.caption ?? [];
+    const { id, captionEditable } = block as Block & ImageBlock;
+    this.#id = memory && id && captionEditable ? partId(id, 'caption') : undefined;
+    // One without words has no line until the caret is in it.
+    const isBegun = this.#id !== undefined && this.#id === memory?.writing;
+    if (!isBegun && !inlines.some((i) => i.text.trim())) return;
     this.#keepWithPrevious('firm');
     const inset = 1.5 * this.#base;
     const style = shaper.body({ face: 'italic', size: column.size * 0.92 });
@@ -681,7 +686,7 @@ export class FlowBuilder {
       },
     });
     this.#offset++;
-    yield* this.#caption(block.caption, column);
+    yield* this.#caption(block, column);
     this.#space(1);
     this.#flush = false;
   }
@@ -773,10 +778,12 @@ export class FlowBuilder {
       line: number;
       x: number;
     }
-    const rows: { cells: Line[][]; lines: number; offset: number }[] = [];
-    for (const row of cells) {
+    const rows: { cells: Line[][]; lines: number; offset: number; carets: CaretsOf[][] }[] = [];
+    for (const [r, row] of cells.entries()) {
       const offset = this.#offset;
       const lines: Line[][] = [];
+      const carets: CaretsOf[][] = [];
+      const written = this.#context.memory && block.rowSources?.[r];
       let x = left;
       for (const [c, runs] of row.entries()) {
         const shape: ParagraphShape = {
@@ -785,16 +792,25 @@ export class FlowBuilder {
           left: () => 0,
         };
         const at: Line[] = [];
-        for (const { runs: piece } of splitAtBreaks(runs)) {
-          const { paragraph } = yield* this.#compose(piece, shape);
-          for (let n = 0; n < paragraph.bestCount; n++) at.push({ paragraph, line: n, x });
+        const places: CaretsOf[] = [];
+        const isWritten = written?.editable && c < block.rows[r]!.length;
+        const source = isWritten ? { block: partId(written.id, c), piece: 0 } : undefined;
+        for (const [i, piece] of splitAtBreaks(runs, isWritten).entries()) {
+          const { paragraph } = yield* this.#compose(piece.runs, shape);
+          const found = this.#caretsOf(piece.runs, piece.at + i, source);
+          for (let n = 0; n < paragraph.bestCount; n++) {
+            at.push({ paragraph, line: n, x });
+            if (found) places.push(found);
+          }
         }
         lines.push(at);
+        carets.push(places);
         this.#advance(runs);
         this.#offset++;
         x += set[c]! + gap;
       }
-      rows.push({ cells: lines, lines: Math.max(1, ...lines.map((l) => l.length)), offset });
+      const deepest = Math.max(1, ...lines.map((l) => l.length));
+      rows.push({ cells: lines, lines: deepest, offset, carets });
     }
 
     const turned = rows.some((row) => row.lines > 1);
@@ -808,7 +824,7 @@ export class FlowBuilder {
       ...(muted ? { color: 'muted' as const } : {}),
     });
     this.#space(1);
-    for (const [r, { cells: lines, lines: count, offset }] of rows.entries()) {
+    for (const [r, { cells: lines, lines: count, offset, carets }] of rows.entries()) {
       const last = r === rows.length - 1;
       const heads = !!block.headerRow && r === 0;
       const whole = count <= SHORT_BLOCK;
@@ -842,11 +858,22 @@ export class FlowBuilder {
             }
             return items;
           },
+          carets: (_, line, x, y) => ({
+            boxes: [],
+            lines: carets.flatMap((places, c) => {
+              const at = lines[c]![line];
+              if (!at || !places[line]) return [];
+              const edges = { left: x + at.x - gap / 2, right: x + at.x + set[c]! + gap / 2 };
+              const { paragraph } = at;
+              const place = places[line].line(paragraph, paragraph.bestCount, at.line, x + at.x, y);
+              return [{ ...place, cell: { row: block.rowSources![r]!.id, ...edges } }];
+            }),
+          }),
         },
         offset,
       );
     }
-    yield* this.#caption(block.caption, column);
+    yield* this.#caption(block, column);
     this.#space(1);
     this.#flush = false;
   }

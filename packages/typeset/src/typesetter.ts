@@ -24,6 +24,7 @@ import {
   DISPLAY_SINK,
   halfTitle,
   partPage,
+  titleCarets,
   titlePage,
   type ContentsEntry,
   type PageArt,
@@ -220,7 +221,7 @@ export class BookTypesetter {
     const prefatory = front.filter((s) => !isDisplay(s));
     const build = function* (this: BookTypesetter, entries: ContentsEntry[]): Steps<Draft[]> {
       const title = [
-        stamped('title', meta, () => titlePage(composer, meta)),
+        this.#titleDraft(book, composer, stamped, memory),
         stamped('copyright', meta, () => copyrightPage(composer, meta)),
       ];
       const drafts: Draft[] = slim
@@ -427,6 +428,24 @@ export class BookTypesetter {
     return { blocks: flow.finish(), opening };
   }
 
+  /** The title page, with places for a caret if readers can change the title. */
+  #titleDraft(
+    { meta, writing }: Book,
+    composer: DisplayComposer,
+    stamped: (kind: PageKind, matter: unknown, make: () => PageArt) => Draft,
+    memory: LayoutMemory | undefined,
+  ): Draft {
+    const draft = stamped('title', meta, () => titlePage(composer, meta));
+    const title = memory && writing?.title?.map(({ text }) => text).join('');
+    if (title === undefined) return draft;
+    const carets = (left: number): PageCarets => ({
+      left,
+      lines: titleCarets(composer, title, left),
+      boxes: [],
+    });
+    return { ...draft, carets, stamp: `${draft.stamp} ${JSON.stringify(title)}` };
+  }
+
   /** The sink of a chapter opening: numeral, ornament and title, centred. */
   #chapterHead(section: Section, c: DisplayComposer): FlowBlock {
     const { measure, leading } = this.metrics;
@@ -516,12 +535,17 @@ export class BookTypesetter {
     for (const { block, option, from, to, at } of page.placements) {
       const { carets: find, shift = 0 } = blocks[block]!;
       if (!find) continue;
+      const begun = carets.lines.length;
       for (let line = from; line < to; line++) {
         const y = firstBaseline + (at + line - from) * leading + (at > 0 ? shift : 0);
         const { lines, boxes } = find(option, line, left, y);
         carets.lines.push(...lines);
         carets.boxes.push(...boxes);
       }
+      // Each cell is read to its end before the next.
+      const row = carets.lines.slice(begun);
+      if (row[0]?.cell)
+        carets.lines.splice(begun, row.length, ...row.sort((a, b) => a.cell!.left - b.cell!.left));
     }
     return carets;
   }

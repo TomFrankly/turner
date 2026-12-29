@@ -213,3 +213,88 @@ describe('a selection', () => {
     expect(boxes.some(({ kind }) => kind === 'solid')).toBe(true);
   });
 });
+
+describe('in the parts of a book that readers can write in', () => {
+  const cell = (text: string) => (text ? [{ text }] : []);
+  const row = (...cells: string[]) => cells.map(cell);
+  const words = 'one two three four five six seven eight nine ten eleven twelve';
+
+  it('gives every cell of a table its own places, row by row', async () => {
+    const rows = [row('Tool', 'Use', ''), row('Rake', words, words), row('Hoe', 'Weeds', 'June')];
+    const { live } = await edit({
+      ...note(p('a', 'Before'), { type: 'table', id: 't', rows, rowSources: [], headerRow: true }),
+    });
+    expect(live.carets.flatMap(({ lines }) => lines.filter((line) => line.cell))).toEqual([]);
+    const rowSources = ['r0', 'r1', 'r2'].map((id) => ({ id, editable: true as const }));
+    const table: Block = { type: 'table', id: 't', rows, rowSources, headerRow: true };
+    const { live: written } = await edit(note(p('a', 'Before'), table, p('z', 'After')));
+    const { carets } = written;
+    const cells = carets.flatMap(({ lines }) => lines.flatMap((l) => (l.cell ? [l.block] : [])));
+    expect([...new Set(cells)]).toEqual(
+      ['r0', 'r1', 'r2'].flatMap((id) => [`${id}/0`, `${id}/1`, `${id}/2`]),
+    );
+    expect(cells.filter((id) => id === 'r1/1').length).toBeGreaterThan(1);
+    expect(linesOf(carets, 'r0/2')[0]!.offsets).toEqual([0]);
+
+    const down = (block: string, offset: number) =>
+      moveCaret(carets, { block, offset }, 'down')!.position.block;
+    expect(down('r0/1', 0)).toBe('r1/1');
+    expect(down('r1/1', 0)).toBe('r1/1');
+    expect(down('r1/1', words.length)).toBe('r2/1');
+    expect(down('r2/1', 0)).toBe('z');
+    expect(moveCaret(carets, { block: 'r2/2', offset: 4 }, 'up')!.position.block).toBe('r1/2');
+
+    // Below the end of a short cell is still that cell.
+    const [short] = linesOf(carets, 'r1/0');
+    const deep = linesOf(carets, 'r1/1').at(-1)!;
+    const page = carets.findIndex(({ lines }) => lines.includes(short!));
+    expect(positionAt(carets, page, short!.xs[1]!, deep.baseline)!.block).toBe('r1/0');
+  });
+
+  it('keeps the parts of a cell on two pages together', async () => {
+    const long = Array.from({ length: 60 }, () => words).join(' ');
+    const { live } = await edit(
+      note({
+        type: 'table',
+        id: 't',
+        rows: [row(long, 'short', long)],
+        rowSources: [{ id: 'r', editable: true }],
+      }),
+    );
+    const { carets } = live;
+    const at = caretAt(carets, { block: 'r/0', offset: long.length })!;
+    expect(at.page).toBeGreaterThan(caretAt(carets, { block: 'r/0', offset: 0 })!.page);
+    const rects = rangeRects(
+      carets,
+      { block: 'r/0', offset: 0 },
+      { block: 'r/0', offset: long.length },
+    );
+    const { right } = linesOf(carets, 'r/0')[0]!.cell!;
+    const [first] = carets.filter(({ lines }) => lines.length);
+    for (const { page, x } of rects)
+      expect(x - carets[page]!.left).toBeLessThan(right - first!.left);
+  });
+
+  it('has a line for a caption without words only while the caret is in it', async () => {
+    const image: Block = { type: 'image', id: 'i', src: 'a.png', captionEditable: true };
+    const { live } = await edit(note(p('a', 'Before'), image, p('z', 'After')));
+    expect(linesOf(live.carets, 'i/caption')).toHaveLength(0);
+    live.update(note(p('a', 'Before'), image, p('z', 'After')), { writing: 'i/caption' });
+    expect(linesOf(live.carets, 'i/caption')).toMatchObject([{ offsets: [0] }]);
+  });
+
+  it('knows the letters of a title, whatever is shown for them', async () => {
+    const title = ' Die  Straße der vielen kleinen Häuser am Hafen ';
+    for (const typeface of ['garamond', 'caveat']) {
+      const book = { ...note(p('a', 'Text')), writing: { title: [{ text: title }] } };
+      const { live } = await edit({ ...book, meta: { ...book.meta, title } }, { typeface });
+      const lines = linesOf(live.carets, 'title');
+      expect(lines.length).toBeGreaterThan(0);
+      const stops = lines.flatMap(({ offsets }) => offsets);
+      for (const word of ['Straße', 'der', 'Hafen']) expect(stops).toContain(title.indexOf(word));
+      expect(stops.at(-1)).toBe(title.length);
+      expect([...stops].sort((a, b) => a - b)).toEqual(stops);
+      for (const { offsets, xs } of lines) expect(xs).toHaveLength(offsets.length);
+    }
+  });
+});

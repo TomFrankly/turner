@@ -1,9 +1,12 @@
-import type { BookMeta, DisplayItem, Section } from '@turner/core';
+import { type BookMeta, type DisplayItem, type Section, TITLE_ID } from '@turner/core';
+import type { CaretLine } from './carets.ts';
 import type { DisplayComposer } from './compose.ts';
 import { rankTitle, tint } from './compose.ts';
 import { drawOrnament } from './flow.ts';
+import { graphemes } from './fallback.ts';
 import { penLine } from './pen.ts';
 import { leafPair, spray } from './ornaments.ts';
+import type { TextStyle } from './text.ts';
 
 /** Draws one page of display matter, given the left edge of its text block. */
 export type PageArt = (x: number) => DisplayItem[];
@@ -30,6 +33,84 @@ export function halfTitle(c: DisplayComposer, meta: BookMeta): PageArt {
   };
 }
 
+const TITLE_LEADING = 1.24;
+const titleTop = (c: DisplayComposer): number => c.row(5.2);
+
+/** The title as large as it can well be on its page. */
+function titleSetting(
+  c: DisplayComposer,
+  title: string,
+): { lines: string[]; size: number; type: TextStyle } {
+  const { measure } = c.metrics;
+  // Large type is welcome, but not at the price of a line that ends in "of".
+  const largest = 38;
+  let size = 15;
+  let lines: string[] = [];
+  let least = Infinity;
+  for (let s = largest; s >= 15; s -= 1) {
+    const type = c.shaper.capitals(s, 0.09);
+    const ranked = rankTitle(
+      c.shaper.display(title),
+      measure,
+      (t) => c.width(t, type),
+      s > 28 ? 3 : 5,
+    );
+    if (!ranked) continue;
+    const cost = ranked.cost + (largest - s) * 0.06;
+    if (cost < least) [size, lines, least] = [s, ranked.lines, cost];
+  }
+  const type = c.shaper.capitals(size, 0.09);
+  if (lines.length === 0) lines = c.titleLines(c.shaper.display(title), type, measure, 8);
+  return { lines, size, type };
+}
+
+/** Where a caret can stand in the title on its page. `title` may have spaces that are not shown. */
+export function titleCarets(c: DisplayComposer, title: string, x: number): CaretLine[] {
+  const { shaper } = c;
+  const { lines, size, type } = titleSetting(c, title.trim());
+  const { above, below } = shaper.extent(type);
+  const mid = x + c.metrics.measure / 2;
+  /** Where each letter shown is from. A capital may stand for less than its own length, as SS for ß. */
+  const letters = graphemes(title).reduce<{ from: number[]; at: number }>(
+    ({ from, at }, letter) => {
+      if (letter.trim())
+        from.push(...Array.from({ length: shaper.display(letter).length }, () => at));
+      return { from, at: at + letter.length };
+    },
+    { from: [], at: 0 },
+  ).from;
+  let shown = 0;
+  return (lines.length > 0 ? lines : ['']).map((line, i, all) => {
+    const fragment = shaper.fragment([{ text: line, style: type }]);
+    const left = mid - (line ? fragment.width - type.tracking : 0) / 2;
+    const offsets: number[] = [];
+    const xs: number[] = [];
+    let counted = 0;
+    for (const { at, from } of shaper.cells(fragment)) {
+      for (; counted < at; counted++) if (line[counted]!.trim()) shown++;
+      const offset = line[at]!.trim() ? letters[shown] : offsets.at(-1)! + 1;
+      if (offset === undefined || offset <= (offsets.at(-1) ?? -1)) continue;
+      offsets.push(offset);
+      xs.push(round(left + from));
+    }
+    for (; counted < line.length; counted++) if (line[counted]!.trim()) shown++;
+    const isLast = i === all.length - 1;
+    offsets.push(isLast ? title.length : title.slice(0, letters[shown]).trimEnd().length);
+    xs.push(round(left + (line ? fragment.width - type.tracking : 0)));
+    const baseline = titleTop(c) + i * size * TITLE_LEADING;
+    return {
+      block: TITLE_ID,
+      top: round(baseline - above),
+      height: round(above + below),
+      baseline: round(baseline),
+      offsets,
+      xs,
+    };
+  });
+}
+
+const round = (value: number): number => Math.round(value * 100) / 100;
+
 export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
   const { measure } = c.metrics;
   const { style } = c.shaper;
@@ -38,29 +119,11 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
     const items: DisplayItem[] = [];
     const title = titleOf(meta);
 
-    // Large type is welcome, but not at the price of a line that ends in "of".
-    const largest = 38;
-    let size = 15;
-    let lines: string[] = [];
-    let least = Infinity;
-    for (let s = largest; s >= 15; s -= 1) {
-      const type = c.shaper.capitals(s, 0.09);
-      const ranked = rankTitle(
-        c.shaper.display(title),
-        measure,
-        (t) => c.width(t, type),
-        s > 28 ? 3 : 5,
-      );
-      if (!ranked) continue;
-      const cost = ranked.cost + (largest - s) * 0.06;
-      if (cost < least) [size, lines, least] = [s, ranked.lines, cost];
-    }
-    const type = c.shaper.capitals(size, 0.09);
-    if (lines.length === 0) lines = c.titleLines(c.shaper.display(title), type, measure, 8);
-    let y = c.row(5.2);
+    const { lines, size, type } = titleSetting(c, title);
+    let y = titleTop(c);
     lines.forEach((line, i) => {
       items.push(...c.line(line, type, mid, y, 'center'));
-      if (i < lines.length - 1) y += size * 1.24;
+      if (i < lines.length - 1) y += size * TITLE_LEADING;
     });
 
     if (meta.subtitle) {
