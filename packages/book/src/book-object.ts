@@ -233,6 +233,7 @@ export class BookObject extends Group<BookEventMap> {
   private readonly maxSheets: number;
   private readonly cradle: number;
   private randomSeed = 1;
+  private isFrugal = false;
 
   constructor(options: BookObjectOptions) {
     super();
@@ -482,6 +483,16 @@ export class BookObject extends Group<BookEventMap> {
       spread === this.model.ledger.spread &&
       [leftPage, rightPage].every((page) => page === null || this.textures.isFine(page))
     );
+  }
+
+  /** Whether only the pages that it lies open at are painted, as of a book that waits to take the place of another. */
+  get frugal(): boolean {
+    return this.isFrugal;
+  }
+
+  set frugal(frugal: boolean) {
+    this.isFrugal = frugal;
+    this.updateWishes();
   }
 
   /** Page textures wanted for this spread have all arrived. */
@@ -1009,6 +1020,7 @@ export class BookObject extends Group<BookEventMap> {
     const add = (page: number, tier: Tier) => wishes.push({ page, tier });
     const { ledger, targetSpread } = this.model;
     const here = [targetSpread * 2, targetSpread * 2 - 1];
+    if (this.isFrugal) return this.textures.want(here.map((page) => ({ page, tier: 'fine' })));
     for (const page of here) add(page, 'draft');
     for (const flight of ledger.flights) {
       add(flight.first * 2, 'draft');

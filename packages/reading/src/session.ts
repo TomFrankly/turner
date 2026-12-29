@@ -952,6 +952,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         const { page } = this;
         const volume = this.#bind(this.#volume.layout, dimensions, page, true);
         volume.book.visible = false;
+        // The pages around these are there already, in the other book, and both take memory.
+        volume.book.frugal = true;
         this.stage.anchor.add(volume.book);
         this.#proof = { volume, summary: this.#summary!, page };
         const moved = () => this.page >> 1 !== page >> 1 || this.#phase !== 'open';
@@ -966,6 +968,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
           const beyond = this.page >= this.pageCount - 2 ? this.#beyond : undefined;
           this.#beyond = undefined;
           this.#replace(volume, this.page);
+          volume.book.frugal = false;
           this.#lookAtBook();
           if (beyond !== undefined) this.goToPage(beyond);
           return;
