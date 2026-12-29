@@ -229,6 +229,20 @@ describe('tables', () => {
     ]);
   });
 
+  it('take a row where the caret is', () => {
+    const before = draftOf('r0/1', 5);
+    const desk = new Desk(before).type(' /row');
+    expect(desk.slash('row')).toBe(true);
+    desk.type('New');
+    expect(editsOf(before, desk.draft)).toMatchObject([
+      { type: 'cell', id: 'r0', column: 1 },
+      { type: 'insert-row', table: 'table', after: 'r0', cells: [[], [{ text: 'New' }]] },
+    ]);
+    expect(desk.undo().undo().undo().draft.document.blocks).toHaveLength(
+      before.document.blocks.length,
+    );
+  });
+
   it('lose a row by intent, and no cell otherwise', () => {
     const before = draftOf('r1/0', 0);
     const desk = new Desk(before).apply(removeRow);

@@ -26,7 +26,7 @@ export interface Selection {
 export interface Draft {
   readonly document: Document;
   readonly selection: Selection;
-  /** Blocks went deeper or came out, or a row was taken out, which happens in no other way than by intent. */
+  /** Blocks went deeper or came out, or a row was put in or taken out, which happens in no other way than by intent. */
   readonly rearranged?: true;
 }
 
@@ -571,6 +571,7 @@ export function addRow(draft: Draft, below: boolean, column?: number): Draft {
   return {
     document: withBlocks(document, document.blocks.toSpliced(at, 0, ...made)),
     selection: caret(made[Math.min(column ?? cell.column, made.length - 1)]!.id, 0),
+    rearranged: true,
   };
 }
 
