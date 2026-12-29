@@ -1,4 +1,10 @@
-import type { Book, BookSaver, InlineStyle, TextKind } from '@turner/core';
+import {
+  type BlockKind,
+  type Book,
+  type BookSaver,
+  type InlineStyle,
+  TITLE_ID,
+} from '@turner/core';
 import type {
   PageMarks,
   PagePlace,
@@ -16,12 +22,13 @@ import {
   rangeRects,
   type TextPosition,
 } from '@turner/typeset/carets';
-import { bookOf, type Document, documentOf } from './document.ts';
+import { bookOf, type Document, documentOf, isPart, type PartKind } from './document.ts';
 import {
   breakLine,
   caret,
   type Draft,
   extreme,
+  goOn,
   indexOf,
   insertText,
   isCollapsed,
@@ -29,6 +36,8 @@ import {
   ordered,
   remove,
   splitBlock,
+  tab,
+  takesTab,
   textBlock,
   textFrom,
   toggleKind,
@@ -98,6 +107,8 @@ export class Writer extends EventTarget implements PageWriter {
   #carets: readonly PageCarets[] = [];
   /** The document that `#carets` and the pages are of, or will be when they have been drawn. */
   #laid: Document | null = null;
+  /** The caption without words that the pages have a line for. */
+  #begun: string | undefined;
   /** Goes up when the pages have been set anew, in another type. */
   #settings = 0;
   #setting: Promise<void> | null = null;
@@ -148,7 +159,7 @@ export class Writer extends EventTarget implements PageWriter {
     const listen = { signal: this.#abort.signal };
     for (const type of ['focus', 'blur'] as const)
       this.#first.element.addEventListener(type, () => this.#wake(), listen);
-    window.addEventListener('pagehide', () => this.#leaveNow(), listen);
+    window.addEventListener('pagehide', () => this.#leaveNow(true), listen);
     const onVisibility = () => document.visibilityState === 'hidden' && this.#leaveNow();
     document.addEventListener('visibilitychange', onVisibility, listen);
     for (const type of ['resize', 'scroll'] as const)
@@ -212,7 +223,7 @@ export class Writer extends EventTarget implements PageWriter {
   }
 
   /** Of the block with the caret. */
-  get kind(): TextKind | 'callout' {
+  get kind(): BlockKind | PartKind {
     return textBlock(this.#draft.document, this.#draft.selection.focus.block)!.kind;
   }
 
@@ -251,7 +262,7 @@ export class Writer extends EventTarget implements PageWriter {
     this.#run(() => this.#editor!.toggle(style));
   }
 
-  toggleKind(kind: TextKind): void {
+  toggleKind(kind: BlockKind | 'code'): void {
     this.focus();
     this.#run(() => this.#change((draft) => toggleKind(draft, kind), 'Turn into'));
   }
@@ -279,7 +290,7 @@ export class Writer extends EventTarget implements PageWriter {
   dispose(): void {
     if (this.#closed) return;
     this.#leaveFirst();
-    this.#leaveNow();
+    this.#leaveNow(true);
     this.#closed = true;
     this.#abort.abort();
     clearInterval(this.#blink);
@@ -403,12 +414,31 @@ export class Writer extends EventTarget implements PageWriter {
 
   #textAt({ page, x, y }: PagePlace): TextPosition {
     const { width, height } = this.#session.summary!.trim;
+    const caption = this.#captionAt(page, x * width, y * height);
+    if (caption) return caption;
     const at = this.#writable(positionAt(this.#carets, page, x * width, y * height));
     if (at) return at;
     const isAfter = this.#carets
       .slice(0, Math.max(0, page))
       .some((other) => other.lines.length > 0);
     return extreme(this.#draft.document, isAfter ? 1 : -1)!;
+  }
+
+  /** The end of the caption of the picture at a place. */
+  #captionAt(page: number, x: number, y: number): TextPosition | null {
+    const box = this.#carets[page]?.boxes.find(
+      (box) =>
+        box.kind === 'solid' &&
+        x > box.x &&
+        x < box.x + box.width &&
+        y > box.y &&
+        y < box.y + box.height,
+    );
+    if (!box) return null;
+    const { document } = this.#draft;
+    const next = document.blocks[indexOf(document, box.block) + 1];
+    if (next?.kind !== 'caption' || next.owner !== box.block) return null;
+    return { block: next.id, offset: next.text.length };
   }
 
   /** The place itself, the word there, or the whole block. */
@@ -472,6 +502,11 @@ export class Writer extends EventTarget implements PageWriter {
     this.#sought = -1;
     if (document !== draft.document) this.#restart();
     this.#wake();
+    // A caption without words has a line only as long as the caret is in it.
+    const { focus } = draft.selection;
+    const isOpen = this.#begun === undefined || this.#begun === focus.block;
+    if (this.#laid === draft.document && !(isOpen && caretAt(this.#carets, focus)))
+      this.#laid = null;
     if (this.#laid !== draft.document) void this.#set();
     this.dispatchEvent(new Event('change'));
   }
@@ -535,11 +570,12 @@ export class Writer extends EventTarget implements PageWriter {
         return () => this.#whenLaid(() => this.#moveByPage(1, extend));
       case 'Escape':
         return () => this.#options.onExit?.();
+      case 'Tab':
+        if (alt || command || !takesTab(this.#draft)) return undefined;
+        return () => this.#change((draft) => tab(draft, extend ? -1 : 1), 'Move');
       case 'Enter':
         if (alt) return undefined;
-        if (command)
-          return () =>
-            this.#change((draft) => toggleTodo(draft, draft.selection.focus.block), 'Tick');
+        if (command) return () => this.#change(goOn, 'Tick');
         return () => this.#change(extend ? breakLine : splitBlock, 'New line');
       case 'Backspace':
       case 'Delete':
@@ -552,12 +588,24 @@ export class Writer extends EventTarget implements PageWriter {
       case 'y':
         return () => this.redo();
       case 'a':
-        return () => {
-          const { document } = this.#draft;
-          this.#select(extreme(document, -1)!, extreme(document, 1)!);
-        };
+        return () => this.#selectAll();
     }
     return undefined;
+  }
+
+  /** What stands by itself first, and then the text without the title. */
+  #selectAll(): void {
+    const { document, selection } = this.#draft;
+    const { anchor, focus } = selection;
+    const block = textBlock(document, focus.block)!;
+    const [start, end] = [
+      { block: block.id, offset: 0 },
+      { block: block.id, offset: block.text.length },
+    ];
+    const isWhole = isSame(anchor, start) && isSame(focus, end);
+    if (isPart(block) && !isWhole && block.text.length) return this.#select(start, end);
+    const first = textFrom(document, document.blocks[0]?.kind === 'title' ? 1 : 0, 1);
+    this.#select(first ? { block: first.id, offset: 0 } : start, extreme(document, 1)!);
   }
 
   /** Within a block the field does it, as phones expect, unless something waits. */
@@ -572,7 +620,11 @@ export class Writer extends EventTarget implements PageWriter {
     const { offset } = selection.focus;
     const next = offset + direction;
     const atEdge = next < 0 || next > text.length || text.clear(next, direction) !== next;
-    const special = atEdge || unit !== 'character' || !isCollapsed(selection);
+    const special =
+      atEdge ||
+      text.text[Math.min(offset, next)] === '\n' ||
+      unit !== 'character' ||
+      !isCollapsed(selection);
     return special || this.#queue.length > 0 || !this.#editor || this.#editor.canUndoShortcut
       ? act
       : undefined;
@@ -639,6 +691,8 @@ export class Writer extends EventTarget implements PageWriter {
         if (setting !== this.#settings) continue;
         this.#carets = this.#session.carets;
         this.#laid = document;
+        const written = textBlock(document, block);
+        this.#begun = written?.kind === 'caption' && !written.text.length ? block : undefined;
         if (this.#untouched) this.#standInView();
         this.#catchUp();
         this.#showCaret();
@@ -655,7 +709,7 @@ export class Writer extends EventTarget implements PageWriter {
     for (let page = this.#carets.length - 1; page >= 0; page--) {
       if (!this.#session.shows(page)) continue;
       const at = this.#writable(positionAt(this.#carets, page, width, height));
-      if (!at || caretAt(this.#carets, at)?.page !== page) continue;
+      if (!at || at.block === TITLE_ID || caretAt(this.#carets, at)?.page !== page) continue;
       const draft = { document: this.#draft.document, selection: { anchor: at, focus: at } };
       if (this.#editor) this.#editor.apply(() => draft);
       else this.#draft = draft;
@@ -770,16 +824,17 @@ export class Writer extends EventTarget implements PageWriter {
     this.#rest = setTimeout(() => this.#handOver(), REST);
   }
 
-  #handOver(): void {
+  #handOver(isLast = false): void {
     clearTimeout(this.#rest);
-    const edits = this.#log.take(this.#written.document);
+    const edits = this.#log.take(this.#written.document, isLast);
     if (edits.length > 0) this.#options.saver?.save(edits);
   }
 
-  #leaveNow(): void {
+  /** `isLast` if nothing can be undone after it. */
+  #leaveNow(isLast = false): void {
     this.#editor?.flush();
     this.#hurry();
-    this.#handOver();
+    this.#handOver(isLast);
     this.#options.saver?.flush();
   }
 }

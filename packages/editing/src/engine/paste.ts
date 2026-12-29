@@ -62,11 +62,14 @@ export function piecesOf(bridge: Bridge, nodes: readonly Node[]): Piece[] {
   const pieces: Piece[] = [];
   let loose: Node[] = [];
   const add = (node: Node) => {
-    const { text } = bridge.textOf(node);
+    const isCode = node.type.name === 'code_block' && bridge.takesAll;
+    const text = isCode ? RichText.plain(node.textContent) : bridge.textOf(node).text;
     if (!text.text.trim()) return;
-    const kind = bridge.kindOf(node);
+    const own = bridge.kindOf(node);
+    const isPart = own === 'title' || own === 'caption' || own === 'cell';
+    const kind = isCode ? 'code' : isPart || own === 'code' ? 'paragraph' : own;
     pieces.push({
-      kind: kind === 'callout' ? 'quote' : kind,
+      kind: kind === 'callout' && !bridge.takesAll ? 'quote' : kind,
       text,
       depth: Number(node.attrs.depth ?? 0),
       ...(kind === 'todo' && { checked: Boolean(node.attrs.checked) }),

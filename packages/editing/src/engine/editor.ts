@@ -23,12 +23,12 @@ import {
 } from '@parasolui/editor';
 import type { InlineStyle } from '@turner/core';
 import type { TextPosition } from '@turner/typeset/carets';
-import { temporaryId } from '../document.ts';
-import { type Draft, insertPieces, removeSelected } from '../draft.ts';
+import { isListKind, takesAll, temporaryId } from '../document.ts';
+import { type Draft, insertPieces, insertText, removeSelected } from '../draft.ts';
 import { RichText } from '../rich-text.ts';
 import { Bridge, styleOf } from './bridge.ts';
 import { become, settling } from './changes.ts';
-import { KINDS } from './kinds.ts';
+import { KINDS, offered } from './kinds.ts';
 import { readPaste } from './paste.ts';
 
 /** What the editor asks of the page it is written on. */
@@ -79,7 +79,13 @@ export class Editor {
     parent.appendChild(this.#frame);
 
     const pages: Extension = { name: 'pages', plugins: () => this.#plugins() };
-    const extensions = [...KINDS, pages];
+    const extensions = [
+      ...KINDS,
+      pages,
+      ...(takesAll(draft.document)
+        ? [offered((operation, name) => this.apply(operation, name))]
+        : []),
+    ];
     this.#bridge = new Bridge(buildSchema(extensions), draft.document);
     let begun = false;
     this.view = mountEditor(this.#sheet, extensions, {
@@ -322,6 +328,11 @@ export class Editor {
 
   #paste(copied: { html: string; text: string }, plain: boolean): void {
     const { view } = this;
+    const { parent } = view.state.selection.$from;
+    if (parent.type.name === 'code_block') {
+      const lines = RichText.plain(copied.text.replace(/\r\n?/g, '\n'));
+      return this.apply((draft) => insertText(draft, lines), 'Paste');
+    }
     const pasted = readPaste(view, this.#bridge, copied, plain);
     let pieces;
     if ('address' in pasted) {
@@ -340,10 +351,9 @@ export class Editor {
       });
     }
     // Lines that come among the items of a list are items.
-    const { parent } = view.state.selection.$from;
-    const kind = parent.type.name === 'flat_list_item' ? this.#bridge.kindOf(parent) : 'callout';
+    const kind = this.#bridge.kindOf(parent);
     const plainLines = pieces.every((piece) => piece.kind === 'paragraph' && piece.text.isPlain);
-    if (kind !== 'callout' && plainLines)
+    if (isListKind(kind) && plainLines)
       pieces = pieces.map((piece) => ({
         ...piece,
         kind,

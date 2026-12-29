@@ -1,4 +1,4 @@
-import type { Inline, InlineStyle } from '@turner/core';
+import type { Inline, InlineStyle, Mention } from '@turner/core';
 
 /** What a stretch of text has besides its characters. */
 export interface Marks {
@@ -8,6 +8,8 @@ export interface Marks {
   readonly equation?: string;
   /** The text stands for something else, and the caret passes over the whole of it, as over an equation. */
   readonly atom?: true;
+  /** What an atom stands for. */
+  readonly mention?: Mention;
 }
 
 interface Span {
@@ -24,6 +26,7 @@ const sameMarks = (a: Marks, b: Marks): boolean =>
   (a.link === b.link &&
     a.equation === b.equation &&
     a.atom === b.atom &&
+    (a.mention === b.mention || JSON.stringify(a.mention) === JSON.stringify(b.mention)) &&
     a.styles.length === b.styles.length &&
     a.styles.every((style) => b.styles.includes(style)));
 
@@ -44,7 +47,8 @@ export class RichText {
   static of(inlines: Inline[]): RichText {
     let text = '';
     const spans: Span[] = [];
-    for (const { text: words, styles = [], link, equation, atom, break: lineBreak } of inlines) {
+    for (const inline of inlines) {
+      const { text: words, styles = [], link, equation, atom, mention, break: lineBreak } = inline;
       const own = words + (lineBreak ? '\n' : '');
       if (!own) continue;
       text += own;
@@ -53,6 +57,7 @@ export class RichText {
         ...(link !== undefined && { link }),
         ...(equation !== undefined && { equation }),
         ...(atom && { atom }),
+        ...(mention && { mention }),
       };
       // The end of a line is no part of what comes before it.
       if (!isWhole(marks) || !lineBreak) spans.push({ length: own.length, marks });
@@ -77,7 +82,7 @@ export class RichText {
     const inlines: Inline[] = [];
     let at = 0;
     for (const { length, marks } of this.spans) {
-      const { styles, link, equation, atom } = marks;
+      const { styles, link, equation, atom, mention } = marks;
       const lines = this.text.slice(at, at + length).split('\n');
       at += length;
       lines.forEach((text, i) => {
@@ -92,6 +97,7 @@ export class RichText {
             ...(link !== undefined && { link }),
             ...(equation !== undefined && { equation }),
             ...(atom && { atom }),
+            ...(mention && { mention }),
             ...(breaks && { break: true }),
           });
       });

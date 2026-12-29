@@ -14,11 +14,11 @@ import {
   toggle,
   undo,
 } from '@parasolui/editor';
-import { temporaryId } from '../src/document.ts';
+import { takesAll, temporaryId } from '../src/document.ts';
 import type { Draft, Piece } from '../src/draft.ts';
 import { Bridge } from '../src/engine/bridge.ts';
 import { become, settling } from '../src/engine/changes.ts';
-import { KINDS } from '../src/engine/kinds.ts';
+import { KINDS, offered } from '../src/engine/kinds.ts';
 import { piecesOf } from '../src/engine/paste.ts';
 
 /** The editor as it is behind the pages, without the browser's part of it. */
@@ -39,7 +39,14 @@ export class Desk {
         ];
       },
     };
-    const { plugins } = buildEditor([...KINDS, pages], {} as never);
+    const { plugins } = buildEditor(
+      [
+        ...KINDS,
+        pages,
+        ...(takesAll(draft.document) ? [offered((operation) => this.apply(operation))] : []),
+      ],
+      {} as never,
+    );
     this.bridge = bridge;
     this.state = EditorState.create({
       doc: bridge.nodeOf(draft.document),

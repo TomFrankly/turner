@@ -4,6 +4,7 @@ import type { TextPosition } from '@turner/typeset/carets';
 import {
   type Document,
   type DocumentBlock,
+  isListKind,
   type SolidBlock,
   type TextBlock,
   temporaryId,
@@ -30,6 +31,13 @@ const PLAIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SAVED_LINK = /^(https?|mailto):/i;
 const LONGEST_LINK = 2000;
 
+type Others = {
+  [Field in 'kind' | 'shell' | 'code' | 'owner' | 'cell' | 'removable' | 'movable']:
+    TextBlock[Field] | undefined;
+};
+
+const takesAll = (book: Book): boolean => book.writing !== undefined;
+
 /** Where every block of an editor's document is, by its id there. */
 interface Places {
   readonly byId: ReadonlyMap<string, { at: number; node: Node }>;
@@ -44,7 +52,8 @@ export class Bridge {
   readonly #schema: Schema;
   readonly #frame: Book;
   readonly #solids = new Map<string, SolidBlock>();
-  readonly #shells = new Map<string, Pick<TextBlock, 'shell' | 'kind'>>();
+  /** What the nodes of texts do not say, by the id of the block. */
+  readonly #others = new Map<string, Others>();
   /** The book had these addresses, though they could not be given to a new link. */
   readonly #oddLinks = new Set<string>();
   readonly #aliases = new Map<string, string>();
@@ -57,12 +66,13 @@ export class Bridge {
   constructor(schema: Schema, document: Document) {
     this.#schema = schema;
     this.#frame = document.frame;
+    // For what the menus offer.
+    schema.cached.takesAll = this.takesAll;
     for (const block of document.blocks) {
       if (block.kind === 'solid') {
         this.#solids.set(block.id, block);
         continue;
       }
-      if (block.shell) this.#shells.set(block.id, { kind: block.kind, shell: block.shell });
       for (const { link } of block.text.toInlines())
         if (link !== undefined && !isSavable(link)) this.#oddLinks.add(link);
     }
@@ -90,8 +100,10 @@ export class Bridge {
   #nodeOfBlock(block: DocumentBlock): Node {
     const known = this.#nodes.get(block);
     if (known) return known;
-    const { nodes } = this.#schema;
+    const schema = this.#schema;
+    const { nodes } = schema;
     const { kind, depth, checked = false, start = null } = block;
+    this.#remember(block);
     const place = { id: this.#aliasOf(block.id), depth };
     let node: Node;
     if (kind === 'solid') node = nodes.solid!.create({ ...place, name: nameOf(block.block) });
@@ -100,13 +112,26 @@ export class Bridge {
       if (kind === 'bullet' || kind === 'number' || kind === 'todo') {
         const row = { ...place, kind: kind === 'number' ? 'ordered' : kind, checked, start };
         node = nodes.flat_list_item!.create(row, content);
-      } else if (kind === 'paragraph' || kind === 'quote' || kind === 'callout')
-        node = nodes[kind]!.create(place, content);
+      } else if (kind === 'code')
+        node = nodes.code_block!.create(
+          place,
+          block.text.length ? schema.text(block.text.text) : null,
+        );
+      else if (!kind.startsWith('heading')) node = nodes[kind]!.create(place, content);
       else node = nodes.heading!.create({ ...place, level: Number(kind.slice(-1)) }, content);
     }
     this.#nodes.set(block, node);
     this.#blocks.set(node, { section: block.section, block });
     return node;
+  }
+
+  #remember(block: DocumentBlock): void {
+    if (block.kind === 'solid') this.#solids.set(block.id, block);
+    else {
+      const { kind, shell, code, owner, cell, removable, movable } = block;
+      if (shell ?? code ?? owner ?? cell ?? removable ?? movable)
+        this.#others.set(block.id, { kind, shell, code, owner, cell, removable, movable });
+    }
   }
 
   contentOf(text: RichText): Node[] {
@@ -185,19 +210,30 @@ export class Bridge {
       const solid = id === null ? undefined : this.#solids.get(id);
       return solid ? { ...solid, section } : null;
     }
-    const { text, clean } = this.textOf(node);
+    const known = id === null ? undefined : this.#others.get(id);
+    // Code that is pasted into a book without any is read by `textOf` as text in the look of code.
+    const isCode = name === 'code_block' && takesAll(this.#frame);
+    const { text, clean } = isCode
+      ? { text: RichText.plain(node.textContent), clean: true }
+      : this.textOf(node);
     const place = { id: id ?? temporaryId(), section, depth: Number(depth ?? 0), text };
-    const kind = this.kindOf(node);
-    const own = this.#shells.get(place.id);
+    const kind = isCode ? 'code' : this.kindOf(node);
+    const own = known?.kind === kind ? known : undefined;
     const block: TextBlock = {
       ...place,
       kind,
-      ...(own?.kind === kind && { shell: own.shell }),
+      ...(own?.shell && { shell: own.shell }),
+      ...(own?.code && { code: own.code }),
+      ...(own?.owner && { owner: own.owner }),
+      ...(own?.cell && { cell: own.cell }),
+      ...(own?.removable && { removable: own.removable }),
+      ...((kind === 'code' || (kind === 'callout' && !own)) && { removable: true }),
+      ...(known?.movable && isListKind(kind) && { movable: true }),
       ...(kind === 'todo' && { checked: Boolean(checked) }),
       ...(kind === 'number' && typeof start === 'number' && { start }),
     };
     // Otherwise a node is made again that says no more than what is kept.
-    if (clean && name !== 'code_block') this.#nodes.set(block, node);
+    if (clean && (isCode || name !== 'code_block')) this.#nodes.set(block, node);
     return block;
   }
 
@@ -210,6 +246,9 @@ export class Bridge {
         return attrs.kind === 'ordered' ? 'number' : attrs.kind === 'todo' ? 'todo' : 'bullet';
       case 'quote':
       case 'callout':
+      case 'title':
+      case 'caption':
+      case 'cell':
         return type.name;
     }
     return 'paragraph';
@@ -245,6 +284,11 @@ export class Bridge {
       });
     });
     return { text: RichText.of(runs), clean };
+  }
+
+  /** Whether code can be a block of its own. */
+  get takesAll(): boolean {
+    return takesAll(this.#frame);
   }
 
   // Places in the text.

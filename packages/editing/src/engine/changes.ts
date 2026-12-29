@@ -14,6 +14,8 @@ import { settle } from './settle.ts';
 /** What ProseMirror's history puts on a change that it undoes or redoes. */
 const HISTORY = 'history$';
 
+const REARRANGED = 'turner-rearranged';
+
 /** Makes the editor's text and selection those of a draft. A change of the text is one step for undo. */
 export function become(
   state: EditorState,
@@ -25,6 +27,7 @@ export function become(
   if (draft.document !== bridge.documentOf(state.doc)) {
     replaceChanged(transaction, bridge.nodeOf(draft.document));
     atomic(transaction, label);
+    if (draft.rearranged) transaction.setMeta(REARRANGED, true);
   }
   select(transaction, bridge, draft);
   return transaction;
@@ -47,7 +50,10 @@ export const settling = (bridge: Bridge): Plugin =>
     appendTransaction(all, before, after) {
       if (!all.some(({ docChanged }) => docChanged)) return null;
       // What comes back this way was settled when it was made.
-      if (all.some((transaction) => transaction.getMeta(HISTORY))) return null;
+      if (
+        all.some((transaction) => transaction.getMeta(HISTORY) || transaction.getMeta(REARRANGED))
+      )
+        return null;
       const document = settle(bridge.documentOf(before.doc), bridge.documentOf(after.doc));
       const transaction = after.tr;
       replaceChanged(transaction, bridge.nodeOf(document));

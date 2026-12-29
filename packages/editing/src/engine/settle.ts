@@ -1,4 +1,12 @@
-import { type Document, type DocumentBlock, holdsOthers, type TextBlock } from '../document.ts';
+import {
+  type Document,
+  type DocumentBlock,
+  holdsOthers,
+  isBound,
+  isPart,
+  takesAll,
+  type TextBlock,
+} from '../document.ts';
 import { isFixed, isInside } from '../draft.ts';
 import { RichText } from '../rich-text.ts';
 
@@ -33,6 +41,12 @@ export function settle(before: Document, after: Document): Document {
     if (index !== undefined) next = before.blocks[index];
   }
 
+  // Nothing can come before the title or between the parts of a table.
+  const isAstray = (block: DocumentBlock, i: number) =>
+    !order.has(block.id) && (isBound(merged[i + 1]) ? !isOwnCaption(block, merged[i + 1]!) : false);
+  if (before.blocks[0]?.kind === 'title' && merged[0]!.id !== before.blocks[0].id) return before;
+  if (merged.some(isAstray)) return before;
+
   const settled: DocumentBlock[] = [];
   let changed = merged !== after.blocks;
   merged.forEach((block, i) => {
@@ -41,7 +55,7 @@ export function settle(before: Document, after: Document): Document {
     const [previous, follower] = [settled.at(-1), following[i]];
     const own = was
       ? asBefore(block, was, follower)
-      : placed(block, previous, follower, merged[i + 1]);
+      : placed(block, previous, follower, merged[i + 1], takesAll(after));
     const right = same(own, block) ? block : own;
     if (right !== block) changed = true;
     settled.push(right);
@@ -49,16 +63,24 @@ export function settle(before: Document, after: Document): Document {
   return changed ? { ...after, blocks: settled } : after;
 }
 
+const isOwnCaption = (block: DocumentBlock, next: DocumentBlock): boolean =>
+  next.kind === 'caption' && next.owner === block.id;
+
 function withReturned(
   { blocks }: Document,
   after: Document,
   present: ReadonlySet<string>,
 ): readonly DocumentBlock[] {
   const returned = new Set<DocumentBlock>();
+  const inPlace = new Set(after.blocks.map(({ id }) => id));
   let next: DocumentBlock | undefined;
   for (const block of blocks.toReversed()) {
     if (!present.has(block.id)) {
-      if (!isFixed(block) && !isInside(next, block)) continue;
+      const isHeld =
+        block.kind === 'caption'
+          ? inPlace.has(block.owner!)
+          : isFixed(block) || (next && isOwnCaption(block, next));
+      if (!isHeld && !isInside(next, block)) continue;
       returned.add(block);
     }
     next = block;
@@ -91,7 +113,10 @@ function asBefore(
   if (block === was) return block;
   if (was.kind === 'solid' || block.kind === 'solid') return was;
   const { section, depth } = was;
-  const text = withoutEmptyLines(block.text);
+  if (was.kind === 'code' && block.kind === 'code') return { ...was, text: block.text };
+  const text = withoutEmptyLines(was.kind === 'title' ? onOneLine(block.text) : block.text);
+  if (isPart(was)) return { ...was, text };
+  if (isPart(block)) return { ...was, text };
   if (isFixed(was) || (isInside(follower, was) && block.kind !== was.kind)) return { ...was, text };
   const { start, ...others } = block;
   return { ...others, section, depth, text, ...(start === was.start && start && { start }) };
@@ -103,8 +128,9 @@ function placed(
   previous: DocumentBlock | undefined,
   follower: DocumentBlock | undefined,
   next: DocumentBlock | undefined,
+  all: boolean,
 ): DocumentBlock {
-  if (block.kind === 'solid') return block;
+  if (block.kind === 'solid' || block.kind === 'caption') return block;
   const section = Math.max(
     previous?.section ?? 0,
     Math.min(block.section, follower?.section ?? block.section),
@@ -113,17 +139,25 @@ function placed(
   const deepest = under ? under.depth + (holdsOthers(under) ? 1 : 0) : 0;
   const least = follower?.section === section ? Math.min(follower.depth, deepest) : 0;
   const depth = Math.min(deepest, Math.max(least, block.depth));
-  const { shell: _, start, ...others } = block;
+  const { shell: _, start, code: __, cell: ___, movable: ____, ...others } = block;
+  if (block.kind === 'code' && all) return { ...others, section, depth };
   // The number that a list begins with goes over to a new first item.
   const begins = start !== undefined && start === follower?.start && next?.start === undefined;
   return {
     ...others,
-    kind: block.kind === 'callout' ? 'quote' : block.kind,
+    kind: isPart(block) ? 'paragraph' : block.kind === 'callout' && !all ? 'quote' : block.kind,
     section,
     depth,
     text: withoutEmptyLines(block.text),
     ...(begins && { start }),
   };
+}
+
+function onOneLine(text: RichText): RichText {
+  let line = text;
+  for (let at = line.text.indexOf('\n'); at >= 0; at = line.text.indexOf('\n'))
+    line = line.replace(at, at + 1, RichText.plain(' '));
+  return line;
 }
 
 function withoutEmptyLines(text: RichText): RichText {
@@ -133,6 +167,16 @@ function withoutEmptyLines(text: RichText): RichText {
   return kept;
 }
 
-const FIELDS = ['kind', 'section', 'depth', 'checked', 'start', 'text', 'shell'] as const;
+const FIELDS = [
+  'kind',
+  'section',
+  'depth',
+  'checked',
+  'start',
+  'text',
+  'shell',
+  'movable',
+  'removable',
+] as const;
 const same = (a: DocumentBlock, b: DocumentBlock): boolean =>
   a === b || FIELDS.every((field) => (a as TextBlock)[field] === (b as TextBlock)[field]);
