@@ -85,6 +85,8 @@ export class BookInteraction {
   private lastTime = 0;
   private peek: { leaf: FlyingLeaf; side: Side; foot: boolean } | null = null;
   private cursor = '';
+  /** Where a pointer without a button pressed was last, px. */
+  private hovering: { clientX: number; clientY: number } | null = null;
   private readonly touchAction: string;
 
   constructor(
@@ -120,6 +122,17 @@ export class BookInteraction {
     this.setPeek(null);
     this.setCursor('');
     this.element.style.touchAction = this.touchAction;
+  }
+
+  /** Lets go of what a press took hold of, as the press is for something else. */
+  cancel(): void {
+    this.pressed = null;
+    this.letGo();
+  }
+
+  /** Looks again at what is under a pointer that has not moved, after that has changed its meaning. */
+  refresh(): void {
+    if (this.hovering && this.enabled && !this.grab) this.hover(this.hovering);
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -196,6 +209,7 @@ export class BookInteraction {
   };
 
   private readonly onPointerLeave = (): void => {
+    this.hovering = null;
     if (!this.grab) this.setPeek(null);
   };
 
@@ -288,8 +302,9 @@ export class BookInteraction {
     return grab.side === 'front' ? angle / Math.PI : 1 - angle / Math.PI;
   }
 
-  private hover(event: PointerEvent): void {
-    const link = this.linkAt(event.clientX, event.clientY);
+  private hover({ clientX, clientY }: { clientX: number; clientY: number }): void {
+    this.hovering = { clientX, clientY };
+    const link = this.linkAt(clientX, clientY);
     const hit = this.pick();
     this.setCursor(link ? (this.options.links?.cursor?.(link) ?? 'pointer') : hit ? 'grab' : '');
     const corner =
@@ -331,15 +346,19 @@ export class BookInteraction {
 
   /** The link at a place in the window, if there is one. */
   linkAt(clientX: number, clientY: number): PagePlace | null {
+    const place = this.placeAt(clientX, clientY);
+    return place && this.options.links?.has(place) ? place : null;
+  }
+
+  /** The place on a page that is at a place in the window, if there is one. Points the rays there. */
+  placeAt(clientX: number, clientY: number): PagePlace | null {
     this.aim({ clientX, clientY });
-    if (!this.options.links) return null;
     const hit = this.pick(0);
     if (hit?.kind !== 'page') return null;
     const { leftPage, rightPage } = this.book.state;
     const page = hit.side === 'left' ? leftPage : rightPage;
     if (page === null) return null;
-    const place = { page, x: hit.side === 'left' ? 1 - hit.u : hit.u, y: hit.v };
-    return this.options.links.has(place) ? place : null;
+    return { page, x: hit.side === 'left' ? 1 - hit.u : hit.u, y: hit.v };
   }
 
   /** Points the rays through the pointer. */

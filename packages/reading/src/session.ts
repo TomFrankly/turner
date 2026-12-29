@@ -23,7 +23,15 @@ import {
   Spring,
   type StudyView,
 } from '@turner/scene/rig';
-import { EventDispatcher, Matrix4, Raycaster, Vector2, Vector3, type Vector3Like } from 'three';
+import {
+  EventDispatcher,
+  MathUtils,
+  Matrix4,
+  Raycaster,
+  Vector2,
+  Vector3,
+  type Vector3Like,
+} from 'three';
 import { AirStage } from './air/AirStage.ts';
 import {
   bookDimensions,
@@ -38,6 +46,7 @@ import type { EditResult } from './layout/protocol.ts';
 import { LayoutService, type Layout } from './layout/service.ts';
 import { memory } from './memory.ts';
 import { PageGestures } from './page-gestures.ts';
+import { TextPointer, type TextPress } from './text-pointer.ts';
 import {
   copyPose,
   HOME,
@@ -144,10 +153,18 @@ export interface JourneyOptions {
 export interface PageWriter {
   /** Whether a click at this place is for the writer. Others turn the page. */
   takes(at: PagePlace): boolean;
-  press(at: PagePlace): void;
+  press(at: PagePlace, how: TextPress): void;
+  /** The pointer that pressed is here now, or nearest to here. */
+  drag(at: PagePlace): void;
+  release(): void;
   /** The text has been set anew, in another type: it is to be handed to `setText` again. */
   reset(): void;
 }
+
+/** A pointer this far from the pages is beyond their edge, px. */
+const BEYOND = 10;
+/** Share of a page over which its slope in the window is measured. */
+const STEP = 0.02;
 
 const keepFocus = (event: Event): void => event.preventDefault();
 
@@ -180,6 +197,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #volume: Volume;
   #cover: JacketArt | NotebookArt;
   #interaction: BookInteraction;
+  readonly #text: TextPointer;
   #type: TypeChoices;
   #summary: LayoutSummary | undefined;
   #folios = new Folios([]);
@@ -245,14 +263,40 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         : new DeskStage(host);
     this.#ownsLayouts = !options.layouts;
     this.#layouts = options.layouts ?? new LayoutService();
+    // Before the gestures and the book, which it takes the pointer from.
+    this.#text = new TextPointer(host.element, {
+      textAt: (x, y) => {
+        if (!this.#writer || !this.#isInReach || !this.book.state.settled) return null;
+        const at = this.#interaction.placeAt(x, y);
+        return at && this.#isWritten(at) ? at : null;
+      },
+      placeNear: (x, y) => this.#nearestPlace(x, y),
+      press: (at, how) => this.#writer?.press(at, how),
+      drag: (at) => this.#writer?.drag(at),
+      dragOn: (direction) => {
+        const { leftPage, rightPage } = this.book.state;
+        const [first, last] = this.singlePage ? [this.page, this.page] : [leftPage, rightPage];
+        const from = direction > 0 ? (last ?? first) : (first ?? last);
+        const edge = direction > 0 ? 0 : 1;
+        if (from !== null) this.#writer?.drag({ page: from + direction, x: edge, y: edge });
+      },
+      release: () => this.#writer?.release(),
+      isStill: () => this.book.state.settled,
+      take: () => {
+        this.#gestures.cancel();
+        this.#interaction.cancel();
+        this.#interaction.enabled = false;
+        if (this.stage.views) this.stage.views.controls.enabled = false;
+      },
+      onKey: () => this.#writer && this.#interaction.refresh(),
+    });
     this.#gestures = new PageGestures(host.element, {
       claims: (y) => this.singlePage && this.book.state.phase === 'open' && this.#isOverBook(y),
       turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
       advance: (direction) => this.advance(direction),
       tap: (x, y) => {
         const link = this.#interaction.linkAt(x, y);
-        if (link && this.#writer?.takes(link)) this.#writer.press(link);
-        else if (link) this.#follow(link);
+        if (link) this.#tap(link);
         return link !== null;
       },
     });
@@ -310,9 +354,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return this.#view === 'close' && this.#aspect < SINGLE_PAGE_BELOW;
   }
 
-  /** The pointer has hold of a page or a cover. */
+  /** The pointer has hold of a page, a cover or the text. */
   get active(): boolean {
-    return this.#interaction.active;
+    return this.#interaction.active || this.#text.active;
   }
 
   /** On its way to the stage or away from it. */
@@ -436,7 +480,9 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     element.removeEventListener('mousedown', keepFocus);
     if (writer) element.addEventListener('mousedown', keepFocus);
     this.#writer = writer;
-    if (!writer) this.setMarks([]);
+    if (writer) return;
+    this.#text.cancel();
+    this.setMarks([]);
   }
 
   /** The caret and the selected text. */
@@ -507,6 +553,62 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     if (!place) return null;
     const { left, top, width, height } = this.#options.host.element.getBoundingClientRect();
     return { x: left + ((place.x + 1) / 2) * width, y: top + ((1 - place.y) / 2) * height };
+  }
+
+  /** The place on the pages in view that is nearest to one in the window; null while they move. */
+  placeNear(x: number, y: number): PagePlace | null {
+    return this.#nearestPlace(x, y)?.place ?? null;
+  }
+
+  #nearestPlace(x: number, y: number): { place: PagePlace; beyond: 1 | -1 | 0 } | null {
+    const hit = this.#interaction.placeAt(x, y);
+    if (hit && this.shows(hit.page)) return { place: hit, beyond: 0 };
+    const { leftPage, rightPage } = this.book.state;
+    let nearest: { place: PagePlace; dx: number; dy: number } | undefined;
+    for (const page of [leftPage, rightPage]) {
+      const found = page === null ? null : this.#closest(page, x, y);
+      if (
+        found &&
+        !(nearest && Math.hypot(nearest.dx, nearest.dy) < Math.hypot(found.dx, found.dy))
+      )
+        nearest = found;
+    }
+    if (!nearest) return null;
+    const { place, dx, dy } = nearest;
+    const { singlePage } = this;
+    const [first, last] = [
+      singlePage || place.page === leftPage || leftPage === null,
+      singlePage || place.page === rightPage || rightPage === null,
+    ];
+    const beyond =
+      last && (dx > BEYOND || dy > BEYOND) ? 1 : first && (dx < -BEYOND || dy < -BEYOND) ? -1 : 0;
+    return { place, beyond };
+  }
+
+  /** The place of a page nearest to one in the window, and how far from it that is, px. */
+  #closest(
+    page: number,
+    x: number,
+    y: number,
+  ): { place: PagePlace; dx: number; dy: number } | null {
+    const place = { page, x: 0.5, y: 0.5 };
+    let at = this.placeInWindow(place);
+    // Newton's method: a page in perspective is nearly flat, so few steps are enough.
+    for (let i = 0; at && i < 4; i++) {
+      const along = this.placeInWindow({ ...place, x: place.x + (place.x < 0.5 ? STEP : -STEP) });
+      const down = this.placeInWindow({ ...place, y: place.y + (place.y < 0.5 ? STEP : -STEP) });
+      if (!along || !down) return null;
+      const [sx, sy] = [place.x < 0.5 ? STEP : -STEP, place.y < 0.5 ? STEP : -STEP];
+      const [a, b] = [(along.x - at.x) / sx, (down.x - at.x) / sy];
+      const [c, d] = [(along.y - at.y) / sx, (down.y - at.y) / sy];
+      const area = a * d - b * c;
+      if (Math.abs(area) < 1) return null;
+      const [dx, dy] = [x - at.x, y - at.y];
+      place.x = MathUtils.clamp(place.x + (d * dx - b * dy) / area, 0, 1);
+      place.y = MathUtils.clamp(place.y + (a * dy - c * dx) / area, 0, 1);
+      at = this.placeInWindow(place);
+    }
+    return at && { place, dx: x - at.x, dy: y - at.y };
   }
 
   /** Looks closer, or sits back again. */
@@ -678,8 +780,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       this.#eager = false;
       if (this.#phase === 'closed') this.book.open();
     }
-    this.#interaction.enabled = this.#isHere && !this.#eager && !this.#sealed;
-    if (this.stage.views) this.stage.views.controls.enabled = !this.#interaction.active;
+    this.#interaction.enabled = this.#isInReach && !this.#text.active;
+    if (this.stage.views) this.stage.views.controls.enabled = !this.active;
     this.#checkWaiting();
     this.#watchRest();
     return presentable;
@@ -697,6 +799,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     this.#journey?.finished(false);
     this.#journey = undefined;
     this.#checkWaiting();
+    this.#text.dispose();
     this.#gestures.dispose();
     this.#interaction.dispose();
     this.#dropProof();
@@ -888,12 +991,28 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     const interaction = new BookInteraction(book, this.stage.camera, element, {
       onActiveChange: (active) => this.dispatchEvent({ type: 'hold', active }),
       links: {
-        has: (at) => this.#writer?.takes(at) || this.#linkAt(at) !== undefined,
-        follow: (at) => (this.#writer?.takes(at) ? this.#writer.press(at) : this.#follow(at)),
-        cursor: (at) => (this.#writer?.takes(at) ? 'text' : 'pointer'),
+        has: (at) => this.#isWritten(at) || this.#linkAt(at) !== undefined,
+        follow: (at) => this.#tap(at),
+        cursor: (at) => (this.#isWritten(at) ? 'text' : 'pointer'),
       },
     });
     return [volume, interaction];
+  }
+
+  /** Whether the pointer is for the text here, rather than for the page. */
+  #isWritten(at: PagePlace): boolean {
+    return !this.#text.turning && this.#writer?.takes(at) === true;
+  }
+
+  #tap(at: PagePlace): void {
+    if (!this.#isWritten(at)) return this.#follow(at);
+    this.#writer!.press(at, {
+      extend: false,
+      touch: true,
+      held: false,
+      time: performance.now(),
+    });
+    this.#writer!.release();
   }
 
   #replace(volume: Volume, page: number): void {
@@ -908,7 +1027,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** A moment when one book can take another's place unnoticed: everything is still. */
   #canSwap(): boolean {
     const { phase, settled } = this.book.state;
-    return phase === 'open' && settled && !this.#interaction.active && !this.travelling;
+    return phase === 'open' && settled && !this.active && !this.travelling;
   }
 
   #swap(): void {
@@ -952,6 +1071,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** On the stage with its front to the reader. */
   get #isHere(): boolean {
     return !this.travelling && this.#turned.value === 0 && this.#turned.goal === 0;
+  }
+
+  /** Whether the pointer may take hold of the book. */
+  get #isInReach(): boolean {
+    return this.#isHere && !this.#eager && !this.#sealed;
   }
 
   #whenHere(act: () => void): void {

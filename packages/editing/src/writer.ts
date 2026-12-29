@@ -1,5 +1,12 @@
 import type { Book, BookSaver, InlineStyle, TextKind } from '@turner/core';
-import type { PageMarks, PagePlace, PageRect, PageWriter, ReadingSession } from '@turner/reading';
+import type {
+  PageMarks,
+  PagePlace,
+  PageRect,
+  PageWriter,
+  ReadingSession,
+  TextPress,
+} from '@turner/reading';
 import {
   caretAt,
   type CaretMove,
@@ -29,7 +36,7 @@ import {
   type Unit,
 } from './draft.ts';
 import { EditLog } from './edits.ts';
-import type { Anchor, Editor, Menus } from './engine/index.ts';
+import type { Anchor, Editor, End, Handles, Menus } from './engine/index.ts';
 import { FirstField } from './first-field.ts';
 import { wordAt } from './rich-text.ts';
 
@@ -84,6 +91,7 @@ export class Writer extends EventTarget implements PageWriter {
   #first: FirstField | null;
   #editor: Editor | null = null;
   #menus: Menus | null = null;
+  #handles: Handles | null = null;
   readonly #abort = new AbortController();
   /** As the editor has it. */
   #draft: Draft;
@@ -103,8 +111,16 @@ export class Writer extends EventTarget implements PageWriter {
   #seeking = false;
   #sought = -1;
   #untouched = true;
-  /** The latest press was one with Shift. */
-  #extending = false;
+  /** What the latest press selected, which a drag goes on from by the same unit: 1 a place, 2 a word, 3 a block. */
+  #pressed: { from: TextPosition; to: TextPosition; unit: number } | null = null;
+  /** The to-do whose box was pressed, until the pointer goes elsewhere. */
+  #box: string | undefined;
+  /** Where the pointer has been dragged to, if the selection does not go there yet. */
+  #dragged: PagePlace | null = null;
+  /** The pointer is down, and menus would be in its way. */
+  #selecting = false;
+  /** The latest selection was made with a finger. */
+  #touched = false;
   #press = { time: -Infinity, count: 0, place: { page: -1, x: 0, y: 0 } };
   #lit = true;
   #blink: ReturnType<typeof setInterval> | undefined;
@@ -132,8 +148,6 @@ export class Writer extends EventTarget implements PageWriter {
     const listen = { signal: this.#abort.signal };
     for (const type of ['focus', 'blur'] as const)
       this.#first.element.addEventListener(type, () => this.#wake(), listen);
-    const onPointer = (event: PointerEvent) => (this.#extending = event.shiftKey);
-    window.addEventListener('pointerdown', onPointer, { ...listen, capture: true });
     window.addEventListener('pagehide', () => this.#leaveNow(), listen);
     const onVisibility = () => document.visibilityState === 'hidden' && this.#leaveNow();
     document.addEventListener('visibilitychange', onVisibility, listen);
@@ -155,7 +169,7 @@ export class Writer extends EventTarget implements PageWriter {
   }
 
   async #load(): Promise<void> {
-    const { Editor, Menus } = await import('./engine/index.ts');
+    const { Editor, Handles, Menus } = await import('./engine/index.ts');
     const first = this.#first;
     // The caret begins on the page in view.
     await this.#setting;
@@ -172,6 +186,10 @@ export class Writer extends EventTarget implements PageWriter {
     });
     this.#editor = editor;
     this.#menus = new Menus(this.#parent, editor, { anchorOf: (at) => this.#anchorOf(at) });
+    this.#handles = new Handles(this.#parent, {
+      drag: (end, x, y) => this.#dragEnd(end, x, y),
+      release: () => this.release(),
+    });
     const listen = { signal: this.#abort.signal };
     const field = editor.view.dom;
     // The page around it turns leaves with some of these.
@@ -268,6 +286,7 @@ export class Writer extends EventTarget implements PageWriter {
     for (const type of ['place', 'phase', 'rest'] as const)
       this.#session.removeEventListener(type, this.#onScene);
     this.#menus?.dispose();
+    this.#handles?.dispose();
     this.#editor?.dispose();
     this.#session.lift = 0;
     this.#session.writer = null;
@@ -286,16 +305,35 @@ export class Writer extends EventTarget implements PageWriter {
     return page % 2 === 0 ? x < 1 - FORE_EDGE : x > FORE_EDGE;
   }
 
-  press(at: PagePlace): void {
+  press(at: PagePlace, { extend, touch, held, time }: TextPress): void {
     // Now, as phones want it, not when the page has been set.
     this.focus();
-    const [extend, time] = [this.#extending, performance.now()];
     const { place, count, time: before } = this.#press;
     const near = Math.hypot(at.x - place.x, at.y - place.y) < AGAIN_DISTANCE;
     const again = near && at.page === place.page && time - before < AGAIN_TIME;
-    const clicks = again ? count + 1 : 1;
-    this.#press = { time, place: at, count: clicks };
-    this.#run(() => this.#whenLaid(() => this.#pressed(at, clicks, extend)));
+    const clicks = again || held ? count + 1 : 1;
+    this.#press = { time, place: at, count: held ? 2 : clicks };
+    this.#dragged = null;
+    this.#selecting = true;
+    this.#touched = touch;
+    this.#run(() => this.#whenLaid(() => this.#begin(at, held ? 2 : clicks, extend)));
+  }
+
+  drag(at: PagePlace): void {
+    const waits = this.#dragged !== null;
+    this.#dragged = at;
+    // Only the latest place counts.
+    if (!waits) this.#run(() => this.#whenLaid(() => this.#dragOn()));
+  }
+
+  release(): void {
+    this.#run(() => {
+      this.#selecting = false;
+      const box = this.#box;
+      this.#box = undefined;
+      if (box) this.#change((draft) => toggleTodo(draft, box), 'Tick');
+      else this.#menus?.show();
+    });
   }
 
   reset(): void {
@@ -306,25 +344,79 @@ export class Writer extends EventTarget implements PageWriter {
     void this.#set();
   }
 
-  #pressed({ page, x, y }: PagePlace, clicks: number, extend: boolean): void {
+  #begin(place: PagePlace, clicks: number, extend: boolean): void {
+    this.#pressed = null;
+    this.#box = extend ? undefined : this.#boxAt(place);
+    if (this.#box) return;
+    const at = this.#textAt(place);
+    const { anchor } = this.#draft.selection;
+    const unit = Math.min(3, clicks);
+    this.#pressed = extend
+      ? { from: anchor, to: anchor, unit }
+      : { ...this.#unitAt(at, unit), unit };
+    if (extend) return this.#select(anchor, at);
+    this.#select(this.#pressed.from, this.#pressed.to);
+  }
+
+  /** Moves one end of the selection to the text nearest to a place in the window. */
+  #dragEnd(end: End, x: number, y: number): void {
+    const at = this.#session.placeNear(x, y);
+    if (!at) return;
+    if (!this.#selecting) {
+      const { from, to } = ordered(this.#draft);
+      const kept = end === 'from' ? to : from;
+      this.#pressed = { from: kept, to: kept, unit: 1 };
+      this.#selecting = true;
+    }
+    this.drag(at);
+  }
+
+  #dragOn(): void {
+    const at = this.#dragged;
+    this.#dragged = null;
+    if (!at) return;
+    if (this.#box !== undefined && this.#boxAt(at) !== this.#box) this.#box = undefined;
+    if (!this.#pressed) return;
+    const { from, to, unit } = this.#pressed;
+    const { document, selection } = this.#draft;
+    const reached = this.#unitAt(this.#textAt(at), unit);
+    const isBefore =
+      ordered({ document, selection: { anchor: from, focus: reached.from } }).from !== from;
+    const [anchor, focus] = isBefore ? [to, reached.from] : [from, reached.to];
+    if (isSame(anchor, selection.anchor) && isSame(focus, selection.focus)) return;
+    this.#select(anchor, focus);
+  }
+
+  /** The to-do with its box at a place. */
+  #boxAt({ page, x, y }: PagePlace): string | undefined {
     const { width, height } = this.#session.summary!.trim;
     const [atX, atY] = [x * width, y * height];
-    const box = this.#carets[page]?.boxes.find(
+    return this.#carets[page]?.boxes.find(
       (box) =>
         box.kind === 'todo' &&
         atX > box.x - NEAR &&
         atX < box.x + box.width + NEAR &&
         atY > box.y - NEAR &&
         atY < box.y + box.height + NEAR,
-    );
-    if (box) return this.#change((draft) => toggleTodo(draft, box.block), 'Tick');
-    const { document } = this.#draft;
-    const at = this.#writable(positionAt(this.#carets, page, atX, atY)) ?? extreme(document, 1)!;
-    if (extend) return this.#select(this.#draft.selection.anchor, at);
-    if (clicks < 2) return this.#select(at, at);
-    const { text } = textBlock(document, at.block)!;
-    const { from, to } = clicks === 2 ? wordAt(text, at.offset) : { from: 0, to: text.length };
-    this.#select({ block: at.block, offset: from }, { block: at.block, offset: to });
+    )?.block;
+  }
+
+  #textAt({ page, x, y }: PagePlace): TextPosition {
+    const { width, height } = this.#session.summary!.trim;
+    const at = this.#writable(positionAt(this.#carets, page, x * width, y * height));
+    if (at) return at;
+    const isAfter = this.#carets
+      .slice(0, Math.max(0, page))
+      .some((other) => other.lines.length > 0);
+    return extreme(this.#draft.document, isAfter ? 1 : -1)!;
+  }
+
+  /** The place itself, the word there, or the whole block. */
+  #unitAt(at: TextPosition, unit: number): { from: TextPosition; to: TextPosition } {
+    if (unit < 2) return { from: at, to: at };
+    const { text } = textBlock(this.#draft.document, at.block)!;
+    const { from, to } = unit === 2 ? wordAt(text, at.offset) : { from: 0, to: text.length };
+    return { from: { ...at, offset: from }, to: { ...at, offset: to } };
   }
 
   /** The nearest place with text that may be changed. */
@@ -575,7 +667,7 @@ export class Writer extends EventTarget implements PageWriter {
   readonly #onScene = (): void => this.#showCaret();
 
   #anchorOf(position: number): Anchor | null {
-    if (this.#closed || this.#laid !== this.#draft.document) return null;
+    if (this.#closed || this.#selecting || this.#laid !== this.#draft.document) return null;
     const place = caretAt(this.#carets, this.#editor!.placeOf(position));
     if (!place || !this.#session.shows(place.page)) return null;
     const { width, height } = this.#session.summary!.trim;
@@ -621,6 +713,7 @@ export class Writer extends EventTarget implements PageWriter {
       }
       session.setMarks(Array.from(marks, ([page, selection]): PageMarks => ({ page, selection })));
     }
+    this.#showHandles();
     const at = { page: place.page, x: place.x / width, y: place.top / height };
     const top = session.placeInWindow(at);
     const foot = session.placeInWindow({ ...at, y: (place.top + place.height) / height });
@@ -630,6 +723,20 @@ export class Writer extends EventTarget implements PageWriter {
     // As it would be if the picture were not shifted.
     this.#foot = foot.y + session.lift;
     this.#keepClear();
+  }
+
+  #showHandles(): void {
+    if (!this.#handles) return;
+    if (!this.#touched || isCollapsed(this.#draft.selection)) return this.#handles.show({});
+    const { width, height } = this.#session.summary!.trim;
+    const footOf = (at: TextPosition) => {
+      const place = caretAt(this.#carets, at);
+      if (!place) return null;
+      const foot = { x: place.x / width, y: (place.top + place.height) / height };
+      return this.#session.placeInWindow({ page: place.page, ...foot });
+    };
+    const { from, to } = ordered(this.#draft);
+    this.#handles.show({ from: footOf(from), to: footOf(to) });
   }
 
   /** Keeps a keyboard on the screen from covering the line that is written. */
@@ -676,5 +783,8 @@ export class Writer extends EventTarget implements PageWriter {
     this.#options.saver?.flush();
   }
 }
+
+const isSame = (a: TextPosition, b: TextPosition): boolean =>
+  a.block === b.block && a.offset === b.offset;
 
 const MODIFIERS = /^(Shift|Control|Alt|Meta|CapsLock|Dead|Unidentified|Process)$/;

@@ -7,6 +7,7 @@ export {
   type ReadingOptions,
 } from './session.ts';
 export type { PageMarks, PagePlace, PageRect } from '@turner/book';
+export { TURN_KEY, type TextPress } from './text-pointer.ts';
 export { ReadingStudio } from './studio.ts';
 export { DISSOLVE, type ReadingHost, type ReadingStage, type Views } from './stage.ts';
 export {

@@ -44,6 +44,11 @@ export class PageGestures {
     this.#abort.abort();
   }
 
+  /** Forgets a press that turned out to be for something else. */
+  cancel(): void {
+    this.#press = this.#drag = undefined;
+  }
+
   readonly #onDown = (event: PointerEvent): void => {
     if (this.#handingOn) return;
     // A second finger makes it a pinch, which belongs to the camera.

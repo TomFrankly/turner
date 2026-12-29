@@ -2,6 +2,8 @@ import type { CameraRig } from './CameraRig.ts';
 
 /** Radians turned by a drag across the full height of the frame. */
 const TURN = 1.5;
+/** A step of a mouse's wheel is longer than this, px, and a trackpad's report of a pinch shorter. */
+const PINCH = 50;
 
 /**
  * Pointer and wheel input for the camera. In the desk view a drag looks about; over an open book it
@@ -88,8 +90,8 @@ export class StudyControls {
     if (!this.enabled) return;
     // Lines and pages (Firefox, some mice) to approximate pixels.
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-    // A pinch on a trackpad arrives as a wheel event with ctrlKey and small deltas.
-    const rate = event.ctrlKey ? 0.01 : 0.0011;
+    // A pinch on a trackpad arrives as a wheel event with ctrlKey and small deltas, unlike a wheel turned with Ctrl.
+    const rate = event.ctrlKey && Math.abs(event.deltaY * unit) < PINCH ? 0.01 : 0.0011;
     this.rig.zoom(Math.exp(Math.max(-120, Math.min(120, event.deltaY * unit)) * rate));
   };
 
