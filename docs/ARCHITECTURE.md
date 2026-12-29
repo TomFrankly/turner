@@ -226,9 +226,10 @@ book can only be read from then on, and its message is shown.
 Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its own to close, which ends the writing, and
 the next Escape puts the book back.
 
-**Type** is the reader's choice, and the size holds for every book. Typeface and paper (plain, ruled or dotted) are
-remembered apart for notes in a cabinet, so that they can be in handwriting and novels in print. A reader's own TTF or OTF
-file is kept in IndexedDB of the browser (`ownHand` in `@turner/reading`) and is not sent anywhere.
+**Type** is the reader's choice, and the size holds for every book. Typeface, paper (plain, ruled or dotted) and the space
+between lines are remembered apart for notes in a cabinet, so that they can be in handwriting and novels in print. With
+`type` a host says how these three are until the reader chooses; its defaults are never remembered as choices. A reader's
+own TTF or OTF file is kept in IndexedDB of the browser (`ownHand` in `@turner/reading`) and is not sent anywhere.
 
 **The full way** has two rooms, the library and the study, on one renderer. Drawing both in one scene would double the
 lights in every material, so they are joined by a turn of the reader's head instead (`Passage`):

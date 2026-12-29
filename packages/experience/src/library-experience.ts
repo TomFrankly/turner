@@ -9,6 +9,7 @@ import {
   ownHand,
   readTypeChoices,
   type TypeChoices,
+  type TypeDefaults,
 } from '@turner/reading';
 import { nextSoundMode, readSoundMode, Sounds } from '@turner/reading/sound';
 import type { Mood, Quality } from '@turner/scene';
@@ -122,6 +123,8 @@ export interface LibraryExperienceOptions {
   way?: Way | 'auto';
   /** Not for a cabinet. How the shelves are until the reader chooses otherwise. */
   arrangement?: ArrangeOptions;
+  /** Typeface, paper and space between lines until the reader chooses otherwise. Default: as the book was designed. */
+  type?: TypeDefaults;
   mood?: Mood;
   quality?: Quality;
   /**
@@ -230,7 +233,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#host = host;
     this.#options = options;
     this.#wording = this.#isCabinet ? CABINET_WORDING : SHELF_WORDING;
-    this.#type = readTypeChoices(this.#letters);
+    this.#type = readTypeChoices(this.#letters, options.type);
     this.#canvas = newCanvas(this.#wording.picture);
     this.#books = options.books;
     this.#filing = options.filing ?? { drawers: [] };
@@ -901,6 +904,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       keys: this.#options.keys ?? this.#host,
       type: this.#type,
       letters: this.#letters,
+      typeDefaults: this.#options.type,
       sounds: this.#sounds,
       hints: this.#hints,
       leave: () => (this.#writing?.active ? void this.#writing.end() : this.putBack()),

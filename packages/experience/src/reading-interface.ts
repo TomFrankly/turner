@@ -7,6 +7,7 @@ import {
   ownHand,
   type ReadingSession,
   type TypeChoices,
+  type TypeDefaults,
 } from '@turner/reading';
 import { nextSoundMode, type Sounds } from '@turner/reading/sound';
 import { listenForKeys, Presence, type Commands } from './input.ts';
@@ -26,6 +27,8 @@ export interface ReadingInterfaceOptions {
   type: TypeChoices;
   /** What the choice of typeface and paper is remembered for. Default `print`. */
   letters?: Letters;
+  /** Not to be remembered as the reader's choices. */
+  typeDefaults?: TypeDefaults | undefined;
   sounds: Sounds;
   hints: Hints;
   /** Escape, with no panel left to close. */
@@ -228,7 +231,7 @@ export class ReadingInterface {
   /** Any setting may be changed again before the last change has been carried out. */
   #setType(type: TypeChoices, remark = ''): void {
     this.#type = type;
-    keepTypeChoices(type, this.#options.letters);
+    keepTypeChoices(type, this.#options.letters, this.#options.typeDefaults);
     this.#options.onType?.(type);
     this.#typePanel.setChoices(type);
     this.#typePanel.setStatus('Setting the type…');

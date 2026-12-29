@@ -49,7 +49,11 @@ export const createShelfView: CreateLibraryView = (container, services) => {
   function open(): LibraryExperience {
     return new LibraryExperience(host, {
       books: [...books.values()],
-      ...(filing && { furnishing: 'cabinet', filing }),
+      ...(filing && {
+        furnishing: 'cabinet',
+        filing,
+        type: { typeface: 'caveat', paper: 'ruled', spacing: 'open' },
+      }),
       setting: form === 'page' ? 'room' : 'plain',
       chooseSetting: true,
       memoryPrefix: filing ? `cabinet:${instance}` : instance,

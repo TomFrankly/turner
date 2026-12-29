@@ -109,33 +109,53 @@ export function changeType(choices: TypeChoices, key: TypeOption['key'], by: num
 export type Letters = 'print' | 'notes';
 const NOTES = 'type:notes';
 
-/** The reader's choices, which hold for every book, but for the typeface and paper of notes. */
-export function readTypeChoices(letters: Letters = 'print'): TypeChoices {
+/** What readers choose for notes and for printed books apart. A host may say how it is until they do. */
+const APART = ['typeface', 'paper', 'spacing'] as const;
+export type TypeDefaults = Pick<TypeChoices, (typeof APART)[number]>;
+
+/** The reader's choices, which hold for every book, but for those that notes have to themselves. */
+export function readTypeChoices(
+  letters: Letters = 'print',
+  defaults: TypeDefaults = {},
+): TypeChoices {
   const kept = { ...objectAt('type') };
   if (letters === 'notes') {
-    delete kept.typeface;
-    delete kept.paper;
+    for (const key of APART) delete kept[key];
     Object.assign(kept, objectAt(NOTES));
   }
-  const choices: TypeChoices = {};
+  const choices: TypeChoices = { ...defaults };
   // Only what makes sense today, whatever was written by another version.
-  for (const option of TYPE_OPTIONS) {
-    const step = stepOf(kept, option);
-    if (step !== option.standard)
-      Object.assign(choices, { [option.key]: option.steps[step]!.value });
-  }
+  for (const { key, steps } of TYPE_OPTIONS)
+    if (steps.some(({ value }) => value === kept[key]))
+      Object.assign(choices, { [key]: kept[key] });
   // Whether that typeface is still here may not be known yet.
   if (kept.typeface === 'personal') choices.typeface = 'personal';
   if (kept.hyphenation === false) choices.hyphenation = false;
   return choices;
 }
 
-export function keepTypeChoices(choices: TypeChoices, letters: Letters = 'print'): void {
-  if (letters === 'print') return memory.keep('type', choices);
-  const { typeface, paper, ...rest } = choices;
+/** What is as it would be anyway is not taken for a choice. */
+export function keepTypeChoices(
+  choices: TypeChoices,
+  letters: Letters = 'print',
+  defaults: TypeDefaults = {},
+): void {
+  const chosen: TypeChoices = { ...choices };
+  for (const option of TYPE_OPTIONS)
+    if (
+      chosen[option.key] ===
+      ((defaults as TypeChoices)[option.key] ?? option.steps[option.standard]!.value)
+    )
+      delete chosen[option.key];
+  if (letters === 'print') return memory.keep('type', chosen);
   const print = objectAt('type');
-  memory.keep(NOTES, { typeface, paper });
-  memory.keep('type', { ...rest, typeface: print.typeface, paper: print.paper });
+  const own: Record<string, unknown> = {};
+  for (const key of APART) {
+    own[key] = chosen[key];
+    Object.assign(chosen, { [key]: print[key] });
+  }
+  memory.keep(NOTES, own);
+  memory.keep('type', chosen);
 }
 
 function objectAt(name: string): TypeChoices {

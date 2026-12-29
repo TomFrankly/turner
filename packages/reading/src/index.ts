@@ -27,6 +27,7 @@ export {
   TYPE_OPTIONS,
   type Letters,
   type TypeChoices,
+  type TypeDefaults,
   type TypeOption,
 } from './type-choices.ts';
 export { ownHand, type OwnHand } from './own-hand.ts';

@@ -24,7 +24,12 @@ const { filing } = shown;
 const library = new LibraryExperience(host, {
   title: 'The Library',
   books: shown.books,
-  ...(filing && { furnishing: 'cabinet', filing, memoryPrefix: 'cabinet' }),
+  ...(filing && {
+    furnishing: 'cabinet',
+    filing,
+    memoryPrefix: 'cabinet',
+    type: { typeface: 'caveat', paper: 'ruled', spacing: 'open' },
+  }),
   keys: window,
   way: way ?? 'light',
   ...(quality && { quality }),
