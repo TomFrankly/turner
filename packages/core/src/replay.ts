@@ -1,6 +1,7 @@
 import type { Block, Book, Inline, ListBlock, ListItem, Section, TableBlock } from './book.ts';
 import {
   copyId,
+  isKindFirst,
   hasWords,
   partId,
   pendingBatches,
@@ -76,6 +77,9 @@ class Replay {
 
   sections(): Section[] {
     const { steps, texts, codes, captions, cells, rows, rowDeletes, ticks, kinds } = this.#plan;
+    const left = new Map(kinds);
+    for (const id of kinds.keys())
+      if (isKindFirst(this.#plan, id) && this.#convert(id, kinds.get(id)!)) left.delete(id);
     for (const step of steps) {
       if (step.type === 'insert') this.#place(nodeOf(made(step)), step.after, step.parent);
       else this.#move(step.id, step.after, step.parent);
@@ -124,14 +128,18 @@ class Replay {
       if (entry && isLoose(entry) && entry.list.marker === 'todo') entry.item.checked = checked;
     }
     this.#delete();
-    for (const [id, kind] of kinds) {
-      const node = this.#find(id)?.node;
-      if (!node?.text || node.inside.length > 0 || !kindOf(node.entry)) continue;
-      const { entry } = node;
-      const checked = isLoose(entry) && entry.item.checked;
-      Object.assign(node, nodeOf(words(kind, node.text.inlines, id, checked || undefined)));
-    }
+    for (const [id, kind] of left) this.#convert(id, kind);
     return this.#sections.map(({ section, nodes }) => ({ ...section, blocks: close(nodes) }));
+  }
+
+  /** @returns whether it could be done, as there is nothing in the block */
+  #convert(id: string, kind: BlockKind): boolean {
+    const node = this.#find(id)?.node;
+    if (!node?.text || node.inside.length > 0 || !kindOf(node.entry)) return false;
+    const { entry } = node;
+    const checked = isLoose(entry) && entry.item.checked;
+    Object.assign(node, nodeOf(words(kind, node.text.inlines, id, checked || undefined)));
+    return true;
   }
 
   #delete(): void {

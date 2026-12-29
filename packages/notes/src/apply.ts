@@ -2,6 +2,7 @@ import {
   copyId,
   fold,
   hasWords,
+  isKindFirst,
   mentionKey,
   partId,
   pendingBatches,
@@ -225,6 +226,13 @@ class Run {
   async all(): Promise<void> {
     const { title, steps, texts, codes, captions, rows, cells, rowDeletes, ticks, kinds } =
       this.#plan;
+    const left = new Map(kinds);
+    for (const [id, kind] of kinds) {
+      const { block } = this.#find(id) ?? {};
+      if (!block || childrenOf(block).length > 0 || !isKindFirst(this.#plan, id)) continue;
+      left.delete(id);
+      await this.#convert(id, kind);
+    }
     let inserts: Insert[] = [];
     for (const step of steps) {
       if (step.type === 'insert') {
@@ -243,7 +251,6 @@ class Run {
     for (const [id, changes] of cells) await this.#writeCells(id, changes);
     for (const [id, { known }] of rowDeletes) await this.#deleteRow(id, known);
     for (const id of ticks.keys()) await this.#tickOnce(id);
-    for (const [id, kind] of kinds) await this.#convert(this.#now(id), kind);
     // Whatever is inside a block comes before it.
     const depth = (id: string): number => {
       const found = this.#find(id);
@@ -252,6 +259,7 @@ class Run {
     const deletes = [...this.#plan.deletes].map(([id, how]) => ({ ...how, id: this.#now(id) }));
     deletes.sort((a, b) => depth(b.id) - depth(a.id));
     for (const { id, known, seen } of deletes) await this.#delete(id, known, seen);
+    for (const [id, kind] of left) await this.#convert(this.#now(id), kind);
     if (title) await this.#rename(title);
   }
 

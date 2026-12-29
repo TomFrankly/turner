@@ -233,8 +233,15 @@ export function planEdits(edits: readonly BookEdit[], resolve: (id: string) => s
       case 'delete-row': {
         const added = plan.rows.find((row) => row.id === id);
         if (added) {
-          plan.rows = plan.rows.filter((row) => row !== added);
-          for (const row of plan.rows) if (row.after === id) row.after = added.after;
+          const { table } = added;
+          const others = plan.rows.filter((row) => row.table !== table);
+          plan.rows = [
+            ...others,
+            ...without(
+              plan.rows.filter((row) => row.table === table),
+              added,
+            )!,
+          ];
           break;
         }
         const cells = plan.cells.get(id);
@@ -260,28 +267,77 @@ export function planEdits(edits: readonly BookEdit[], resolve: (id: string) => s
 
 const isInsert = (step: Insert | Move): step is Insert => step.type === 'insert';
 
-/** Lets what follows a block follow the one before it instead. */
-function closeUp(steps: readonly (Insert | Move)[], { id, after, parent }: Insert | Move): void {
-  for (const step of steps) if (step.after === id) Object.assign(step, { after, parent });
+interface Step {
+  id: string;
+  after: string | null;
+  parent?: string | null;
+}
+
+/** What stands right before one block when another is put after it. `undefined` if the steps do not say. */
+function placeBefore(steps: readonly Step[], own: Step, follower: Step): string | null | undefined {
+  const row: (string | null)[] = [own.after, own.id];
+  for (const step of steps.slice(steps.indexOf(own) + 1, steps.indexOf(follower))) {
+    if (row.includes(step.id)) row.splice(row.indexOf(step.id), 1);
+    const isHere = step.after !== null || step.parent === own.parent;
+    if (isHere && row.includes(step.after)) row.splice(row.indexOf(step.after) + 1, 0, step.id);
+  }
+  return row[row.indexOf(own.id) - 1];
+}
+
+/**
+ * The other steps, as they are without this one: what follows it goes after the one before it.
+ * @returns `undefined` if they need it
+ */
+function without<T extends Step>(steps: readonly T[], own: T): T[] | undefined {
+  if (steps.some(({ id, parent }) => parent === own.id || (id === own.id && parent !== own.parent)))
+    return undefined;
+  const out: T[] = [];
+  for (const step of steps) {
+    if (step === own) continue;
+    if (step.id === own.id) return undefined;
+    if (step.after !== own.id) {
+      out.push(step);
+      continue;
+    }
+    const after = placeBefore(steps, own, step);
+    if (after === undefined) return undefined;
+    out.push({ ...step, after, ...(own.parent !== undefined && { parent: own.parent }) });
+  }
+  return out;
 }
 
 function planMove(plan: EditPlan, move: Move): void {
   const { steps } = plan;
-  const before = steps.findLast((step) => step.id === move.id);
-  if (before && isInsert(before)) {
+  const own = steps.filter((step) => step.id === move.id);
+  const [before] = own;
+  if (own.length === 1 && before && isInsert(before)) {
     // It goes there in the first place, and what is in it comes after it.
     const family = new Set([move.id]);
     for (const step of steps) if (family.has(step.parent ?? '')) family.add(step.id);
-    const others = steps.filter(({ id }) => !family.has(id));
-    closeUp(others, before);
-    Object.assign(before, { after: move.after, parent: move.parent });
-    plan.steps = [...others, ...steps.filter(({ id }) => family.has(id))];
-    return;
+    const inside = steps.filter((step) => step !== before && family.has(step.id));
+    const others = without(
+      steps.filter((step) => !inside.includes(step)),
+      before,
+    );
+    const isApart = !others?.some(({ after, parent }) => family.has(after ?? parent ?? ''));
+    if (others && isApart) {
+      plan.steps = [...others, { ...before, after: move.after, parent: move.parent }, ...inside];
+      return;
+    }
   }
+  const last = own.at(-1);
   const isPassed = steps.some(({ after }) => after === move.id);
-  if (before && !isPassed) steps.splice(steps.indexOf(before), 1);
+  if (last && !isInsert(last) && !isPassed) steps.splice(steps.indexOf(last), 1);
   steps.push(move);
 }
+
+/**
+ * Whether a block that has nothing in it gets its new kind before the steps, which may put something in it or move it as a
+ * list item. Otherwise it does last, when what was in it may be gone.
+ */
+export const isKindFirst = ({ steps, kinds }: EditPlan, id: string): boolean =>
+  /^(?:bullet|number|todo)$/.test(kinds.get(id) ?? '') ||
+  !steps.some((step) => step.id === id && step.type === 'move');
 
 function planChange(
   plan: EditPlan,
@@ -298,13 +354,13 @@ function planChange(
       added.text = edit.text;
       if (edit.language !== undefined) added.language = edit.language;
     } else if (edit.type === 'delete') {
-      plan.steps = plan.steps.filter((step) => step !== added);
       captions.delete(id);
-      closeUp(plan.steps, added);
-      for (const step of plan.steps) {
-        if (step.parent !== id) continue;
-        step.parent = added.parent;
-        step.after ??= added.after;
+      const left = without(plan.steps, added);
+      if (left) plan.steps = left;
+      else {
+        // It is put in for the sake of the others, and taken out in the end.
+        const words = added.kind === 'code' ? [{ text: added.text }] : (added.inlines ?? []);
+        deletes.set(id, { known: [words, edit.base] });
       }
     } else if (edit.type === 'caption')
       captions.set(id, changed(captions.get(id), edit.base, edit.inlines));
@@ -334,9 +390,9 @@ function planChange(
       ticks.set(id, edit.checked);
       break;
     case 'delete': {
-      const move = plan.steps.findLast((step) => step.id === id);
-      if (move) closeUp(plan.steps, move);
-      plan.steps = plan.steps.filter((step) => step.id !== id);
+      const moves = plan.steps.filter((step) => step.id === id);
+      const left = moves.length === 1 ? without(plan.steps, moves[0]!) : undefined;
+      if (left) plan.steps = left;
       const known = [
         ...(texts.get(id)?.known ?? []),
         ...(captions.get(id)?.known ?? []),

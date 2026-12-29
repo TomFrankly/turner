@@ -266,6 +266,22 @@ describe('text', () => {
     ]);
   });
 
+  it('gives a block its new kind before others are put into it', async () => {
+    page.set(p('One.'), p('Two.'));
+    await change(
+      { type: 'kind', id: 'b1', base: 'paragraph', kind: 'bullet' },
+      {
+        type: 'insert',
+        id: 'new-inside',
+        after: null,
+        parent: 'b1',
+        kind: 'bullet',
+        inlines: says('In it.'),
+      },
+    );
+    expect(page.lines).toEqual(['- One.', '  - In it.', 'Two.']);
+  });
+
   it('keeps mentions and colours in text that is split off or joined on', async () => {
     page.set(
       p([run('First half. '), run('Second', { color: 'green' }), run(' half by '), mention]),

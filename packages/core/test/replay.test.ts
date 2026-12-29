@@ -184,6 +184,56 @@ it('changes code, captions and the title, and takes pictures and rules away', ()
   expect(other.sections[0]!.blocks).toHaveLength(4);
 });
 
+describe('blocks that are put in and taken out again', () => {
+  const add = (id: string, after: string | null, parent: string | null = null): BookEdit => ({
+    type: 'insert',
+    id: `new-${id}`,
+    after,
+    parent,
+    kind: 'bullet',
+    inlines: says(id),
+  });
+
+  it('leave the others in their order', () => {
+    const edits = [add('X', 't'), add('Y', 't'), add('Z', 'new-X')];
+    const gone: BookEdit = { type: 'delete', id: 'new-X', base: says('X') };
+    const before = book(list(item('t', 'T'), item('u', 'U')));
+    expect(linesOf(after(before, ...edits, gone))).toEqual(['- T', '- Y', '- Z', '- U']);
+    const moved: BookEdit = { type: 'move', id: 'new-X', after: null, parent: 'u' };
+    const lines = linesOf(after(before, ...edits, moved));
+    expect(lines).toEqual(['- T', '- Y', '- Z', '- U', '  - X']);
+  });
+
+  it('do so also if what they came after has been moved away', () => {
+    const before = book(list(item('s', 'S'), item('t', 'T'), item('u', 'U')));
+    const edits: BookEdit[] = [
+      add('X', 't'),
+      { type: 'move', id: 't', after: null, parent: 's' },
+      add('Z', 'new-X'),
+      { type: 'delete', id: 'new-X', base: says('X') },
+    ];
+    expect(linesOf(after(before, ...edits))).toEqual(['- S', '  - T', '- Z', '- U']);
+  });
+});
+
+it('puts new items into a paragraph that has become one', () => {
+  const next = after(
+    book(p('b', 'B')),
+    { type: 'kind', id: 'b', base: 'paragraph', kind: 'bullet' },
+    { type: 'insert', id: 'new-1', after: null, parent: 'b', kind: 'bullet', inlines: says('N') },
+  );
+  expect(linesOf(next)).toEqual(['- B', '  - N']);
+});
+
+it('moves an item out before it becomes a paragraph', () => {
+  const next = after(
+    book(list(item('a', 'A', list(item('b', 'B'))))),
+    { type: 'move', id: 'b', after: 'a', parent: null },
+    { type: 'kind', id: 'b', base: 'bullet', kind: 'paragraph' },
+  );
+  expect(linesOf(next)).toEqual(['- A', 'B']);
+});
+
 it('leaves nothing of new code that was deleted again', () => {
   const code = { type: 'insert', id: 'new-1', after: 'a', parent: null, kind: 'code' } as const;
   const next = after(
