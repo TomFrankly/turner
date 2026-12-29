@@ -46,6 +46,8 @@ declare const window: {
   settled(): boolean;
   timed(condition: string): Promise<number>;
   reached: Promise<number>;
+  /** When the last thing that was timed began. */
+  began: number;
 };
 
 /** Runs in the page before anything else. */
@@ -93,7 +95,7 @@ const WATCH = `
     const holds = new Function('return ' + condition);
     const events = ['keydown', 'pointerup', 'begin'];
     const begin = () => {
-      const start = performance.now();
+      const start = (window.began = performance.now());
       for (const type of events) removeEventListener(type, begin, true);
       const look = () => (holds() ? resolve(performance.now() - start) : requestAnimationFrame(look));
       requestAnimationFrame(look);
@@ -231,8 +233,10 @@ function note(what: string, all: Omit<Row, 'what'>[]): void {
   );
 }
 
-const LEGIBLE = 'window.__turner.session?.legible && window.__turner.session.book.state.settled';
-/** The book need not have come to rest: its pages are there to be read. */
+/** The book lies open and still. */
+const LEGIBLE =
+  'window.__turner.session?.legible && window.__turner.session.book.state.settled && window.__turner.session.book.state.phase === "open"';
+/** Its pages have been set and painted, though it may still be on its way. */
 const DRAWN = 'window.__turner.session?.legible';
 const calm = (page: Page) =>
   page.waitForFunction(() => window.__turner?.statistics?.prepared, null, { polling: 200 });
@@ -322,6 +326,8 @@ try {
         const first = await time(here, () => begin(page, `__turner.open('${id}')`), DRAWN);
         note(`${shelves}: ${length} book, first time, to pages`, [first]);
         await page.waitForFunction(LEGIBLE);
+        const lying = await page.evaluate(() => performance.now() - window.began);
+        note(`${shelves}: ${length} book, first time, lying open`, [{ ...first, ms: lying }]);
         await page.waitForFunction(() => window.__turner!.session!.summary !== undefined);
         if (length === 'long') {
           const turns = [];

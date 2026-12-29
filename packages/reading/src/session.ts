@@ -73,6 +73,8 @@ const NEAR = 2;
 const SECOND_THOUGHTS = 250;
 /** A cover this near to shut no longer keeps the book from being carried off. */
 const NEARLY_SHUT = 0.04;
+/** A reader who has not turned a page for so long is taken to be reading this one, ms. */
+const PAUSE = 500;
 /** Empty leaves that a book to be written in has at its end, at least, and in how many at a time they are added. */
 const SPARE_LEAVES = 10;
 const QUIRE = 8;
@@ -236,6 +238,8 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #rebinding = false;
   readonly #lift = new Spring(0);
   #rested: string | null = null;
+  /** A page that a reader has asked for before it was bound in. */
+  #beyond: number | undefined;
   /** The book as its text has turned out to be, to be put in place of the first in the next step. */
   #asked: number | undefined;
   /** The side that the reader has asked for by its number. */
@@ -446,6 +450,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   close(): void {
     this.#onArrival = undefined;
     this.#eager = false;
+    this.#beyond = undefined;
     this.book.close();
   }
 
@@ -454,6 +459,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       const side = pageIndex % 2 === 1 ? 'left' : 'right';
       const { spread } = this.book.state;
       this.#aim = side;
+      this.#beyond = this.#rebinding && pageIndex >= this.pageCount ? pageIndex : undefined;
       this.book.goToPage(pageIndex);
       this.#aim = undefined;
       if (this.book.state.spread !== spread) return;
@@ -466,6 +472,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Onward or back: to the facing page if only one is in view, otherwise to the next leaf. */
   advance(direction: 1 | -1): void {
     this.#whenHere(() => {
+      this.#beyond = undefined;
       const { phase, leftPage, rightPage } = this.book.state;
       const facing: PageSide = direction > 0 ? 'right' : 'left';
       const page = facing === 'right' ? rightPage : leftPage;
@@ -915,13 +922,11 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   /** Gives a book that has been opened before it was set the leaves that it turns out to have, and all its pages. */
   async #complete(): Promise<void> {
     await this.#rebind();
-    if (this.#disposed || this.#phase !== 'closed' || this.#proof) return;
+    if (this.#disposed || this.#phase !== 'closed' || this.#proof || this.travelling) return;
     // Shut in the meantime, it can be exchanged at once.
     const { page } = this;
     const dimensions = this.#dimensionsFor(this.#summary!.pageCount, this.#type);
-    const volume = this.#bind(this.#volume.layout, dimensions, page);
-    if (!this.travelling) this.#revised = { volume, page };
-    else volume.book.dispose();
+    this.#revised = { volume: this.#bind(this.#volume.layout, dimensions, page), page };
   }
 
   /** Puts the open book into boards for as many pages as there are, unseen: the pages in view stay as they are. */
@@ -934,6 +939,16 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       const dimensions = this.#dimensionsFor(needed, this.#type);
       this.#cover = (await this.#options.coverFor?.(jacketSize(dimensions))) ?? this.#cover;
       while (!stale()) {
+        // Whoever leafs on would only have the work done again, and the page in view comes before it.
+        let since = performance.now();
+        const paused = () => {
+          const now = performance.now();
+          const isRead = this.#canSwap() && this.book.sharp && this.book.legible;
+          if (!isRead) since = now;
+          return isRead && (now - since > PAUSE || this.#beyond !== undefined);
+        };
+        await this.#until(() => stale() || this.#phase === 'closed' || paused());
+        if (stale() || this.#phase === 'closed') return;
         const { page } = this;
         const volume = this.#bind(this.#volume.layout, dimensions, page, true);
         volume.book.visible = false;
@@ -947,13 +962,15 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
         if (!moved()) {
           this.#proof = undefined;
           // On a page by itself, the side in view stays the same too.
+          // Unless the reader has turned back from the last page that there was.
+          const beyond = this.page >= this.pageCount - 2 ? this.#beyond : undefined;
+          this.#beyond = undefined;
           this.#replace(volume, this.page);
           this.#lookAtBook();
+          if (beyond !== undefined) this.goToPage(beyond);
           return;
         }
         this.#dropProof();
-        if (this.#phase === 'closed') return;
-        await this.#until(() => stale() || this.#canSwap() || this.#phase === 'closed');
       }
     } finally {
       this.#rebinding = false;
