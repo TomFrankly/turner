@@ -15,8 +15,10 @@ export class EditLog {
   /** Blocks and rows that came back after their deletion had been told, and have another id there. */
   readonly #renamed = new Map<string, string>();
   readonly #deleted = new Set<string>();
-  /** Deletions that could not be taken back are still to be told. */
-  #isHolding = false;
+  /** Pictures, and what they are in, whose deletion is still to be told as it could not be taken back. */
+  readonly #held = new Set<string>();
+  /** What was put in meanwhile. Where that is in relation to them, the source could not be told. */
+  readonly #meanwhile = new Set<string>();
 
   constructor(document: Document) {
     this.#latest = document;
@@ -28,11 +30,11 @@ export class EditLog {
    * when nobody can undo it any more: when this is the `last` time.
    */
   take(document: Document, last = false): BookEdit[] {
-    if (this.#latest.blocks === document.blocks && !(last && this.#isHolding)) return [];
+    if (this.#latest.blocks === document.blocks && !(last && this.#held.size)) return [];
     this.#latest = document;
-    const before = this.#told;
     const told = toldOf(document);
     const edits: BookEdit[] = [];
+    const [before, anew] = this.#withoutStrays(told);
     /** The latest block at every depth: that at the depth above is the parent. */
     const latest: (string | undefined)[] = [];
     let section = -1;
@@ -52,6 +54,7 @@ export class EditLog {
       };
       if (!was) {
         this.#rename(block.id);
+        this.#meanwhile.add(block.id);
         const id = this.#nameOf(block.id);
         const made = newOf(block);
         if (made) edits.push({ type: 'insert', id, ...target, ...made });
@@ -63,8 +66,39 @@ export class EditLog {
       latest[block.depth] = this.#nameOf(block.id);
     }
     this.#compareRows(before, document, edits);
+    edits.push(...anew);
     this.#told = this.#delete(before, told, last, edits);
     return edits;
+  }
+
+  /**
+   * When a picture comes back, what was put in without it may be on its wrong side. As only list items can be moved, that
+   * is put in anew.
+   * @returns what the source is to be taken to have, and the deletions that make it so
+   */
+  #withoutStrays(told: ReadonlyMap<string, Told>): [ReadonlyMap<string, Told>, BookEdit[]] {
+    const before = new Map(this.#told);
+    const deletions: BookEdit[] = [];
+    const back = [...this.#held].filter((id) => told.has(id));
+    if (!back.length) return [before, deletions];
+    const inside = new Map<string, string[]>();
+    for (const [id, { block, parent }] of told)
+      if (parent !== null && !PART.test(block.kind))
+        inside.set(parent, [...(inside.get(parent) ?? []), id]);
+    const isStray = (id: string): boolean =>
+      this.#meanwhile.has(id) && before.has(id) && (inside.get(id) ?? []).every(isStray);
+    const forget = (id: string) => {
+      (inside.get(id) ?? []).toReversed().forEach(forget);
+      const { block } = before.get(id)!;
+      deletions.push({ type: 'delete', id: this.#nameOf(id), base: baseOf(block) });
+      this.#deleted.add(id);
+      before.delete(id);
+      before.delete(partId(id, 'caption'));
+    };
+    const places = new Set(back.map((id) => told.get(id)!.parent));
+    const strays = [...told].filter(([id, { parent }]) => places.has(parent) && isStray(id));
+    for (const [id] of strays.toReversed()) if (before.has(id)) forget(id);
+    return [before, deletions];
   }
 
   #nameOf(id: string): string {
@@ -158,7 +192,7 @@ export class EditLog {
       const { parent } = entry[1];
       if (parent !== null) inside.set(parent, [...(inside.get(parent) ?? []), entry]);
     }
-    this.#isHolding = false;
+    this.#held.clear();
     /** @returns whether it has been told */
     const remove = (id: string, { block, parent }: Told): boolean => {
       // What is inside goes before what it is in.
@@ -167,17 +201,16 @@ export class EditLog {
       const seen = typeof block.removable === 'string' ? block.removable : undefined;
       const caption = before.get(partId(id, 'caption'));
       if (!isEmptied || (seen !== undefined && !last)) {
-        this.#isHolding = true;
+        this.#held.add(id);
         told.set(id, { block, parent });
         if (caption) told.set(caption.block.id, caption);
         return false;
       }
-      const base = block.kind !== 'solid' ? wordsOf(block) : caption ? wordsOf(caption.block) : [];
-      const own = block.kind === 'code' ? [{ text: block.text.text }] : base;
+      const isPicture = block.kind === 'solid' && caption;
       edits.push({
         type: 'delete',
         id: this.#nameOf(id),
-        base: own,
+        base: isPicture ? wordsOf(caption.block) : baseOf(block),
         ...(seen !== undefined && { seen }),
       });
       this.#deleted.add(id);
@@ -186,6 +219,7 @@ export class EditLog {
     for (const [id, entry] of gone.toReversed())
       if (entry.parent === null || !gone.some(([other]) => other === entry.parent))
         remove(id, entry);
+    if (!this.#held.size) this.#meanwhile.clear();
     return told;
   }
 }
@@ -194,6 +228,9 @@ const PART = /^(title|caption|cell)$/;
 
 const wordsOf = (block: DocumentBlock): Inline[] =>
   block.kind === 'solid' ? [] : block.text.toInlines();
+
+const baseOf = (block: DocumentBlock): Inline[] =>
+  block.kind === 'code' ? [{ text: block.text.text }] : wordsOf(block);
 
 function toldOf({ blocks }: Document): Map<string, Told> {
   const told = new Map<string, Told>();

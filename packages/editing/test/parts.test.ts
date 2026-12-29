@@ -339,8 +339,10 @@ describe('edits', () => {
   it('lead the source to the same book, whatever is done', () => {
     let seed = 11;
     const random = (below: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return Math.floor((seed / 2147483648) * below);
+      seed = (seed + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32) * below);
     };
     const rounds = Number(process.env.ROUNDS ?? 60);
     for (let round = 0; round < rounds; round++) {
