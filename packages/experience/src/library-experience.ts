@@ -8,6 +8,7 @@ import {
   type ReadingText,
   ownHand,
   readTypeChoices,
+  TURN_KEY,
   type TypeChoices,
   type TypeDefaults,
 } from '@turner/reading';
@@ -104,6 +105,11 @@ export interface LibraryExperienceOptions {
    * book itself and there are blocks in it that may be changed; what was written before is for `loadText` to include.
    */
   saver?(book: ShelfBook): BookSaver | undefined;
+  /**
+   * What is written in one book can mention the others: their ids are those that `BookSaver` takes for a `mention` of a
+   * page. Otherwise only dates can be mentioned.
+   */
+  mentionable?: boolean;
   /** Shows the page that a book has elsewhere: offered while it is in the hand. */
   openPage?(book: ShelfBook): void;
   /** What to call that. Default "Open its page". */
@@ -949,11 +955,24 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         book,
         saver,
         editing,
+        ...(this.#options.mentionable && {
+          notes: () => this.#books.filter(({ id }) => id !== visit.book.id),
+        }),
         onChange: (active) => {
           host.toggleAttribute('data-writing', active);
           this.#hints.withdraw();
           this.#idle = 0;
-          if (active) this.#hints.learned('write');
+          if (active) {
+            this.#hints.learned('write');
+            // Fingers go on swiping.
+            if (matchMedia('(pointer: fine)').matches)
+              this.#hints.offer(
+                'turn while writing',
+                `Hold ${TURN_KEY.name} and drag to turn a page`,
+                1500,
+                8000,
+              );
+          }
           if (!active) this.#canvas.focus({ preventScroll: true });
         },
         onStroke: () => (this.#idle = 0),
@@ -969,6 +988,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         this.#hints.offer('write', 'Choose Write to add something of your own', 4000, 8000);
       };
       session.addEventListener('place', advise);
+      session.addEventListener('hold', ({ active }) => {
+        if (active && this.#writing?.active) this.#hints.learned('turn while writing');
+      });
       advise();
     } catch (error) {
       // The book can be read without it, and who reads it is told elsewhere if its text was not to be had.

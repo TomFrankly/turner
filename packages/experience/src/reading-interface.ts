@@ -166,7 +166,8 @@ export class ReadingInterface {
     const { session, hints } = this.#options;
     const { phase } = session.book.state;
     if (phase === 'opening') hints.learned('open');
-    if (phase === 'open') {
+    // Those who write are told of the key for it instead.
+    if (phase === 'open' && (!session.writer || session.singlePage)) {
       const how = session.singlePage ? 'Swipe to turn the page' : 'Drag a page to turn it';
       hints.offer('turn', how, 900, 8000);
     }

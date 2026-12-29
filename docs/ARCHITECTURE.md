@@ -223,6 +223,7 @@ begins in the same drawer and folder, or with the notebook that was open.
 blocks marked `editable`. A `Writer` of `@turner/editing` then works on the open session, and `Writing` in this package
 begins and ends it. The book is put back only after the last words have been handed over. If the saver fails for good, the
 book can only be read from then on, and its message is shown.
+With `mentionable` the text can mention the host's other books; their ids then go to the saver as those of pages.
 Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its own to close, which ends the writing, and
 the next Escape puts the book back.
 

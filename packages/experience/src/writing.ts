@@ -1,5 +1,5 @@
 import type { Book, BookSaver, SaveState } from '@turner/core';
-import type { Writer } from '@turner/editing';
+import type { KnownNote, Writer } from '@turner/editing';
 import type { ReadingSession } from '@turner/reading';
 import { WritingBar } from './ui/writing-bar.ts';
 
@@ -9,6 +9,8 @@ export interface WritingOptions {
   book: Book;
   saver: BookSaver;
   editing: typeof import('@turner/editing');
+  /** What can be mentioned besides dates, asked anew each time. */
+  notes?: () => readonly KnownNote[];
   /** The reader has begun to write, or has finished. */
   onChange(active: boolean): void;
   /** Something has been written, or the caret moved. */
@@ -48,9 +50,10 @@ export class Writing {
   /** Call it in the handler of a click, or phones will not show a keyboard. */
   begin(): void {
     if (this.#writer || this.#refused) return;
-    const { editing, session, saver, onChange, onStroke } = this.#options;
+    const { editing, session, saver, notes, onChange, onStroke } = this.#options;
     const writer = new editing.Writer(session, this.#book, {
       saver,
+      ...(notes && { notes }),
       onExit: () => void this.end(),
       label: `Text of ${session.text.title}`,
     });

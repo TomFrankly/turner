@@ -32,6 +32,9 @@ const KINDS: [TextKind, () => string | Node, string][] = [
   ['todo', () => icon('todo'), 'To-do'],
 ];
 
+/** Text that is what it is by where it stands. */
+const FIXED = new Set<string>(['title', 'caption', 'cell']);
+
 /** At the top of the page, where no keyboard covers it. */
 export class WritingBar {
   readonly element = element('div', {
@@ -87,6 +90,8 @@ export class WritingBar {
       tool.setAttribute('aria-pressed', String(styles.includes(style)));
     for (const [name, tool] of this.#kinds)
       tool.setAttribute('aria-pressed', String(name === kind));
+    const isFixed = FIXED.has(kind);
+    for (const tool of this.#kinds.values()) tool.setAttribute('aria-disabled', String(isFixed));
     this.#undo.setAttribute('aria-disabled', String(!canUndo));
     this.#redo.setAttribute('aria-disabled', String(!canRedo));
   }
