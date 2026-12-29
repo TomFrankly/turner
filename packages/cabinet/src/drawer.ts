@@ -92,9 +92,10 @@ export class DrawerContents extends Group {
   /** Notebooks of each folder in the order in which they leave it. */
   private notes: Note[][] = [];
   private unpainted: number[] = [];
-  private gap: number | null = null;
-  /** The folder whose notebooks are elsewhere. */
-  private emptied: number | null = null;
+  /** The folder that a thumb has parted the others before. */
+  gap: number | null = null;
+  /** Folders whose notebooks are elsewhere. */
+  private readonly emptied = new Set<number>();
   /** Folders swing when the drawer is moved: two pendulums, of which each folder is a mixture. */
   private readonly swing = [
     { x: 0, v: 0, rate: 9, damping: 0.3 },
@@ -168,7 +169,8 @@ export class DrawerContents extends Group {
       tab: CUTS[i % CUTS.length]! + 0.5 * (chance(i + 3) - 0.5),
       bow: 0.25 + 0.35 * chance(i + 17),
     }));
-    this.gap = this.emptied = null;
+    this.gap = null;
+    this.emptied.clear();
     const color = new Color();
     this.folders.forEach(({ tab, bow }, i) => {
       this.traits.setXYZ(i, tab, bow, chance(i + 0.5));
@@ -238,9 +240,10 @@ export class DrawerContents extends Group {
   }
 
   /** Leaves out the notebooks of a folder, as something else draws them. */
-  empty(index: number | null): void {
-    if (index === this.emptied) return;
-    this.emptied = index;
+  empty(index: number, emptied: boolean): void {
+    if (emptied === this.emptied.has(index)) return;
+    if (emptied) this.emptied.add(index);
+    else this.emptied.delete(index);
     this.stale = true;
   }
 
@@ -367,7 +370,7 @@ export class DrawerContents extends Group {
     const head = (i: number) => this.folders[i]!.head[calm ? 'goal' : 'value'];
     const mix = 0.25 + 0.5 * chance(index + 60);
     const swung = this.swing[0]!.x * mix + this.swing[1]!.x * (1 - mix);
-    const open = this.gap === index && this.emptied === index;
+    const open = this.gap === index && this.emptied.has(index);
     const swing = calm ? 0 : MathUtils.clamp(swung, -3, 3);
     return leaningOf(this.stand, head, index, share, open, swing);
   }
@@ -401,7 +404,7 @@ export class DrawerContents extends Group {
       const inside = this.notes[i]!;
       for (let j = 0; j < PLACES; j++) {
         const note = inside[j];
-        if (note && i !== this.emptied) {
+        if (note && !this.emptied.has(i)) {
           this.homeOf(i, j, at);
           at.position.y += lift;
           this.notebooks.place(i * PLACES + j, at, note);

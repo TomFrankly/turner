@@ -10,8 +10,8 @@ import { FOLDER, TRAY } from './layout.ts';
 /** Room at either end. */
 const FIRST = 2.4;
 const LAST = TRAY.length - 2.6;
-/** An empty folder, and what each note adds, up to a full one. */
-const EMPTY = 1.5;
+/** An empty folder, with room for a thick notebook, and what each note adds, up to a full one. */
+const EMPTY = 2;
 const PER_NOTE = 0.3;
 const FULL = 14;
 /** How far the head of a folder is behind its foot, at rest. */
@@ -19,6 +19,9 @@ const REST = 2.4;
 /** The furthest it is pushed forward or back to open a gap. */
 const FORWARD = 8.5;
 const BACKWARD = 6.5;
+
+/** What a folder with a thick notebook in it takes up, however it is pressed. */
+const THICK = 2.4;
 
 /** Least distance from tab to tab at which what they say can be read, as three stand side by side. */
 const LETTERED = 1.5;
@@ -51,19 +54,23 @@ export function standFolders(counts: readonly number[]): Stand {
  * feet and heads keep their order.
  */
 export function headsOf({ feet, pitches }: Stand, gap: number | null = null): number[] {
-  const last = feet.length - 1;
-  const tight = Math.min(0.55, 0.45 * Math.min(...pitches, 9));
-  const furthest = LAST + 1.4;
-  return feet.map((foot, i) => {
-    const rest = Math.min(foot + REST, furthest - (last - i) * tight);
-    if (gap === null) return rest;
-    if (i >= gap && crowded(pitches)) {
-      const spread = foot - 1.5 + (i - gap) * LETTERED;
-      return Math.min(spread, foot + BACKWARD, furthest - (last - i) * tight);
-    }
-    if (i < gap) return Math.max(foot - FORWARD, FIRST - 1.6 + i * tight);
-    return Math.min(foot + BACKWARD, furthest - (last - i) * tight);
+  // Heads may be pressed together as far as the notebooks between them let them be, which stand half way to the front:
+  // that is further away in a thick folder.
+  const least = (i: number) =>
+    Math.min(pitches[i]!, THICK + Math.max(0, (MOUTH / 2) * (pitches[i]! - pitches[i - 1]!)));
+  const heads = feet.map((foot, i) => {
+    if (gap === null) return foot + REST;
+    if (i < gap) return Math.max(foot - FORWARD, FIRST - 1.6);
+    const back = foot + BACKWARD;
+    return crowded(pitches) ? Math.min(foot - 1.5 + (i - gap) * LETTERED, back) : back;
   });
+  for (let i = 1; i < (gap ?? 0); i++) heads[i] = Math.max(heads[i]!, heads[i - 1]! + least(i));
+  let furthest = LAST + 1.4;
+  for (let i = heads.length - 1; i >= (gap ?? 0); i--) {
+    heads[i] = Math.min(heads[i]!, furthest);
+    furthest = heads[i]! - (i ? least(i) : 0);
+  }
+  return heads;
 }
 
 /** How far the front of a closed folder leans before its back, as a share of the room that the folder has. */

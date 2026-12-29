@@ -4,7 +4,16 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { type Fan, fanOut } from '../src/fan.ts';
 import { LARGEST } from '../src/notes.ts';
-import { departures, FLIGHT, flightPose } from '../src/flight.ts';
+import {
+  arrange,
+  departures,
+  FLIGHT,
+  flightPose,
+  type Party,
+  thumb,
+  tick,
+  type Traveller,
+} from '../src/flight.ts';
 import { CABINET, faceFoot, TRAVEL } from '../src/layout.ts';
 import { headsOf, homeAt, leaningOf, MIDDLE, PLACES, standFolders } from '../src/leaning.ts';
 import { advance, direct, fanPose, handPose, type Mover, moverPose } from '../src/reach.ts';
@@ -250,3 +259,114 @@ describe.each(CASES)(
     });
   },
 );
+
+describe('switching folders', () => {
+  /** The notebooks of a folder, in it and out of it, wherever the thumb parts the drawer. */
+  function party(counts: number[], folder: number, aspect: number) {
+    const stand = standFolders(counts);
+    const fan = fanOut(counts[folder]!, aspect);
+    const frame = fanFrame({ cabinet: 0, row: 1, x: 0 }, fan, stand.feet[folder]!);
+    let travellers: Traveller[] = [];
+    const its: Party & { folder: number } = {
+      folder,
+      departures: { starts: [], end: 0, rate: 1, ways: [] },
+      clock: 0,
+      way: 0,
+      wish: -1,
+      wait: Infinity,
+    };
+    const part = (gap: number) => {
+      const heads = headsOf(stand, gap);
+      travellers = fan.order.map((k, j) => {
+        const leaning = leaningOf(stand, (i) => heads[i]!, folder, MIDDLE, folder === gap);
+        const home = homeAt(j % PLACES, leaning, ((j % PLACES) * 0.37) % 1, pose());
+        home.position.add(new Vector3(0, faceFoot(1), CABINET.depth + TRAVEL));
+        const at = fanPose(fan.places[k]!, frame, 0, LARGEST.height, pose());
+        return { home, fan: at, size: LARGEST };
+      });
+      const { clock, departures: before } = its;
+      const between = clock > 0 && clock < before.end;
+      its.departures = departures(travellers, frame, between ? before : undefined);
+      if (clock && !between) its.clock = its.departures.end;
+    };
+    const solids = () =>
+      travellers.flatMap(({ home, fan: at }, j) => {
+        const start = its.departures.starts[j]!;
+        const t = Math.min(1, Math.max(0, (its.clock - start) / FLIGHT));
+        return t > 0 || j < PLACES ? [solid(flightPose(home, at, frame, t, pose()))] : [];
+      });
+    return { its, part, solids };
+  }
+
+  const SWITCHES = [
+    { counts: [9, 9, 6, 4, 6, 6, 6, 9], from: 0, to: 1, last: 7 },
+    { counts: [9, 9, 6, 4, 6, 6, 6, 9], from: 1, to: 0, last: 3 },
+    { counts: [6, 6, 9, 9, 6, 6, 1, 6], from: 3, to: 2, last: 6 },
+    { counts: [1, 1, 6, 9, 6, 24, 6, 6], from: 1, to: 0, last: 5 },
+    { counts: [6, 24, 6, 6, 6, 9, 6, 6], from: 1, to: 5, last: 2 },
+    { counts: [6, 6, 13, 6, 6, 6, 6, 5], from: 7, to: 2, last: 0 },
+  ];
+  const cases = Object.entries(SHAPES).flatMap(([shape, { width, height }]) =>
+    SWITCHES.map((one) => ({ ...one, shape, aspect: width / height })),
+  );
+
+  it.each(cases)(
+    'has no notebooks of $from and $to meet in a $shape picture, whatever is chosen meanwhile',
+    { timeout: 60_000 },
+    ({ counts, from, to, last, aspect }) => {
+      // When something else is chosen, as a share of the switch, and what.
+      const second = [null, 0.15, 0.4, 0.6, 0.85].flatMap((when) =>
+        when === null ? [{ when: 9, then: to }] : [from, last].map((then) => ({ when, then })),
+      );
+      let whole = 0;
+      for (const { when, then } of second) {
+        const all = counts.map((_, i) => party(counts, i, aspect));
+        const old = all[from]!;
+        old.part(from);
+        Object.assign(old.its, { clock: old.its.departures.end, way: 1, wish: 1, wait: 0 });
+        let gap: number | null = null;
+        let haste = 1;
+        const go = (folder: number) => {
+          const out = all.filter(({ its: { clock } }, i) => clock > 0 || i === folder);
+          const moved = thumb(
+            out.map(({ its }) => its),
+            gap,
+          );
+          const wish = (its: Party) => (its === all[folder]!.its ? 1 : -1);
+          if (moved.free.every((its) => its.wish === wish(its) && its.wait < Infinity)) return;
+          if (gap !== moved.gap) for (const one of all) one.part(moved.gap);
+          gap = moved.gap;
+          for (const its of moved.free) its.wish = wish(its);
+          haste = arrange(moved.free);
+        };
+        let chosen = to;
+        let time = 0;
+        const done = () =>
+          all.every(({ its: { clock, departures: plan } }, i) =>
+            i === chosen ? clock > 0 && clock === plan.end : clock === 0,
+          );
+        for (; time < 6 && !done(); time += 1 / 60) {
+          if (time > when * whole) chosen = then;
+          go(chosen);
+          const groups = all.map(({ solids }) => solids());
+          for (const [i, group] of groups.entries()) {
+            if (!all[i]!.its.clock) continue;
+            for (const [j, other] of groups.entries()) {
+              const gap =
+                i === j ? least(group) : Math.min(...group.map((one) => around(one, other, -1)));
+              if (gap <= 0.02)
+                expect.fail(`${gap} between ${i} and ${j} at ${time}, ${then} chosen at ${when}`);
+            }
+          }
+          for (const { its } of all) tick(its, haste / 60);
+        }
+        expect(time).toBeLessThan(6);
+        if (whole) continue;
+        whole = time;
+        const { end, rate } = all[to]!.its.departures;
+        // As long as the opening alone, or little longer than that.
+        expect(whole).toBeLessThan((end / rate) * 1.25 + 0.05);
+      }
+    },
+  );
+});
