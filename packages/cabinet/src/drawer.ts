@@ -20,20 +20,26 @@ import {
 } from 'three';
 import { flap, TRAITS } from './card.ts';
 import { paintTab, papers, STICKER } from './cards.ts';
-import { CUTS, FOLDER, TRAY } from './layout.ts';
-import { crowded, headsOf, type Stand, standFolders } from './leaning.ts';
+import { CUTS, FOLDER } from './layout.ts';
+import {
+  crowded,
+  FOOT,
+  headsOf,
+  homeAt,
+  type Leaning,
+  leaningOf,
+  MIDDLE,
+  PLACES,
+  type Stand,
+  standFolders,
+} from './leaning.ts';
 import { Notebooks } from './notebooks.ts';
 import type { Note } from './notes.ts';
 
-/** Notebooks of a closed folder that show. */
-const SHOWN = 4;
 /** What a folder is raised by under the pointer, cm. */
 const RAISED = 1.1;
-/** How far the front of a closed folder leans before its back, as a share of the room that the folder has. */
-const MOUTH = 0.7;
 /** Time to give to lettering in a frame, ms. */
 const LETTERING = 4;
-const FOOT = TRAY.floor + 0.05;
 
 export interface DrawerParts {
   tray: BufferGeometry;
@@ -61,7 +67,6 @@ const chance = (seed: number): number => {
 };
 
 const X = new Vector3(1, 0, 0);
-const TO_READER = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
 const matrix = new Matrix4();
 const position = new Vector3();
 const quaternion = new Quaternion();
@@ -84,6 +89,7 @@ export class DrawerContents extends Group {
   private plan: DrawerPlan | null = null;
   private stand: Stand = standFolders([]);
   private folders: Folder[] = [];
+  /** Notebooks of each folder in the order in which they leave it. */
   private notes: Note[][] = [];
   private unpainted: number[] = [];
   private gap: number | null = null;
@@ -118,7 +124,7 @@ export class DrawerContents extends Group {
     paper.customProgramCacheKey = parts.paper.customProgramCacheKey;
     paper.map = this.sheet.texture;
     this.tabs = papers(STICKER, this.sheet, paper, capacity);
-    this.notebooks = new Notebooks(capacity * SHOWN, true);
+    this.notebooks = new Notebooks(capacity * PLACES, true);
     this.block = new Mesh(parts.follower, parts.wood);
     for (const mesh of [
       new Mesh(parts.tray, parts.oak),
@@ -149,10 +155,11 @@ export class DrawerContents extends Group {
     return this.plan?.id ?? null;
   }
 
-  fill(plan: DrawerPlan, notes: (bookId: string) => Note | undefined): void {
+  /** @param notes of a folder, in the order in which they leave it */
+  fill(plan: DrawerPlan, notes: (bookIds: readonly string[]) => Note[]): void {
     const same = this.plan?.id === plan.id;
     this.plan = plan;
-    this.notes = plan.folders.map(({ bookIds }) => bookIds.flatMap((id) => notes(id) ?? []));
+    this.notes = plan.folders.map(({ bookIds }) => notes(bookIds));
     this.stand = standFolders(this.notes.map(({ length }) => length));
     const heads = headsOf(this.stand);
     this.folders = plan.folders.map((_, i) => ({
@@ -173,13 +180,24 @@ export class DrawerContents extends Group {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     for (const mesh of [this.backs, this.fronts, this.tabs]) mesh.count = this.folders.length;
     this.unpainted = plan.folders.map((_, i) => i);
-    this.notebooks.count = this.folders.length * SHOWN;
-    this.notes.forEach((inside, i) =>
-      inside.slice(0, SHOWN).forEach((note, k) => this.notebooks.dress(i * SHOWN + k, note)),
-    );
+    this.notebooks.count = this.folders.length * PLACES;
+    this.dress();
     this.block.position.set(0, FOOT, -this.stand.block);
     this.block.visible = this.folders.length > 0;
     this.stale = true;
+  }
+
+  /** Puts the notebooks of its folders in another order. */
+  arrange(notes: (bookIds: readonly string[]) => Note[]): void {
+    this.notes = this.plan?.folders.map(({ bookIds }) => notes(bookIds)) ?? [];
+    this.dress();
+    this.stale = true;
+  }
+
+  private dress(): void {
+    this.notes.forEach((inside, i) =>
+      inside.slice(0, PLACES).forEach((note, j) => this.notebooks.dress(i * PLACES + j, note)),
+    );
   }
 
   indexOf(folderId: string | null): number | null {
@@ -270,25 +288,15 @@ export class DrawerContents extends Group {
     return moving;
   }
 
-  /** Where a notebook is in its folder, in this frame and a standing book's axes. */
-  homeOf(index: number, k: number, out: Pose): Pose {
-    const inside = this.notes[index] ?? [];
-    // Two piles side by side.
-    const pile = k % 2;
-    const depth = Math.floor(k / 2);
-    const deep = Math.max(1, Math.ceil(inside.length / 2));
-    const room = this.stand.pitches[index]! - 0.5;
-    const forward = 0.45 + (room * (depth + 0.5)) / deep;
-    const { foot, lean } = this.leaning(index, forward / this.stand.pitches[index]!);
-    const own = chance(index * 31 + k);
-    quaternion.setFromAxisAngle(X, -lean);
-    out.position
-      .set((pile - 0.5) * 16.4 + (own - 0.5) * 0.4, 0.1 + 0.9 * chance(index * 7 + k + 0.3), 0)
-      .applyQuaternion(quaternion);
-    out.position.y += FOOT;
-    out.position.z += -foot;
-    out.quaternion.copy(quaternion).multiply(TO_READER);
-    return out;
+  /**
+   * Where a notebook is in its folder, in this frame and a standing book's axes.
+   *
+   * @param j how many leave it before this one
+   * @param calm once all folders have come to rest
+   */
+  homeOf(index: number, j: number, out: Pose, calm = false): Pose {
+    const place = j % PLACES;
+    return homeAt(place, this.leaning(index, MIDDLE, calm), chance(index * 7 + place), out);
   }
 
   /** Just above the tab of a folder, in this frame. */
@@ -354,29 +362,14 @@ export class DrawerContents extends Group {
     this.removeFromParent();
   }
 
-  /** Foot and lean of the back of a folder (0), its front (1), or what is between them. */
-  private leaning(index: number, share: number, calm = false): { foot: number; lean: number } {
-    const { head } = this.folders[index]!;
-    const pitch = this.stand.pitches[index]!;
-    const foot = this.stand.feet[index]!;
-    let at = calm ? head.goal : head.value;
-    if (share > 0) {
-      const before = index ? this.folders[index - 1]!.head : null;
-      const beforeAt = before ? (calm ? before.goal : before.value) : 0;
-      // The front lies against the folder before it if that has been pushed away.
-      const closed = at - pitch * MOUTH;
-      const front =
-        this.gap === index && this.emptied === index ? Math.min(closed, beforeAt + 1.2) : closed;
-      at += (front - at) * share;
-    }
-    if (!calm) {
-      const mix = 0.25 + 0.5 * chance(index + 60);
-      const swung = this.swing[0]!.x * mix + this.swing[1]!.x * (1 - mix);
-      at += MathUtils.clamp(swung, -3, 3);
-    }
-    const foremost = foot - share * Math.min(0.5, pitch * 0.4);
-    const across = MathUtils.clamp((at - foremost) / FOLDER.back, -0.7, 0.7);
-    return { foot: foremost, lean: Math.asin(across) };
+  /** Of the back of a folder (0), its front (1), or what is between them. */
+  private leaning(index: number, share: number, calm = false): Leaning {
+    const head = (i: number) => this.folders[i]!.head[calm ? 'goal' : 'value'];
+    const mix = 0.25 + 0.5 * chance(index + 60);
+    const swung = this.swing[0]!.x * mix + this.swing[1]!.x * (1 - mix);
+    const open = this.gap === index && this.emptied === index;
+    const swing = calm ? 0 : MathUtils.clamp(swung, -3, 3);
+    return leaningOf(this.stand, head, index, share, open, swing);
   }
 
   private pose(): void {
@@ -406,13 +399,13 @@ export class DrawerContents extends Group {
         );
       }
       const inside = this.notes[i]!;
-      for (let k = 0; k < SHOWN; k++) {
-        const note = inside[k];
+      for (let j = 0; j < PLACES; j++) {
+        const note = inside[j];
         if (note && i !== this.emptied) {
-          this.homeOf(i, k, at);
+          this.homeOf(i, j, at);
           at.position.y += lift;
-          this.notebooks.place(i * SHOWN + k, at, note);
-        } else this.notebooks.hide(i * SHOWN + k);
+          this.notebooks.place(i * PLACES + j, at, note);
+        } else this.notebooks.hide(i * PLACES + j);
       }
     });
     for (const mesh of [this.backs, this.fronts, this.tabs]) mesh.instanceMatrix.needsUpdate = true;

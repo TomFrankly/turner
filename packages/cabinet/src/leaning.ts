@@ -1,4 +1,6 @@
-import { TRAY } from './layout.ts';
+import type { Pose } from '@turner/shelf';
+import { MathUtils, Quaternion, Vector3 } from 'three';
+import { FOLDER, TRAY } from './layout.ts';
 
 /**
  * How folders stand in a drawer. Distances are measured from the inside of the drawer's face toward its back, cm.
@@ -62,4 +64,68 @@ export function headsOf({ feet, pitches }: Stand, gap: number | null = null): nu
     if (i < gap) return Math.max(foot - FORWARD, FIRST - 1.6 + i * tight);
     return Math.min(foot + BACKWARD, furthest - (last - i) * tight);
   });
+}
+
+/** How far the front of a closed folder leans before its back, as a share of the room that the folder has. */
+const MOUTH = 0.7;
+/** Of the drawer's floor, above the foot of its face, cm. */
+export const FOOT = TRAY.floor + 0.05;
+/** From the middle of one to that of the other, cm. */
+const PILES = 17;
+
+export interface Leaning {
+  /** From the inside of the face, cm. */
+  foot: number;
+  /** Radians. */
+  lean: number;
+}
+
+/**
+ * How the back of a folder stands (0), its front (1), or what is between them.
+ *
+ * @param headOf where the head of a folder is
+ * @param open whether its front lies against the folder before it, if that has been pushed away
+ */
+export function leaningOf(
+  { feet, pitches }: Stand,
+  headOf: (index: number) => number,
+  index: number,
+  share: number,
+  open: boolean,
+  swing = 0,
+): Leaning {
+  const pitch = pitches[index]!;
+  let at = headOf(index);
+  if (share > 0) {
+    const closed = at - pitch * MOUTH;
+    const front = open ? Math.min(closed, (index ? headOf(index - 1) : 0) + 1.2) : closed;
+    at += (front - at) * share;
+  }
+  const foot = feet[index]! - share * Math.min(0.5, pitch * 0.4);
+  const across = MathUtils.clamp((at + swing - foot) / FOLDER.back, -0.7, 0.7);
+  return { foot, lean: Math.asin(across) };
+}
+
+/** Notebooks of a folder that have a place in it, side by side. Behind them is no room at the crease. */
+export const PLACES = 2;
+/** Where they stand between the back of the folder and its front. */
+export const MIDDLE = 0.5;
+
+const X = new Vector3(1, 0, 0);
+const TO_READER = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.PI / 2);
+
+/**
+ * Where a notebook is in a folder that leans, in the frame of `DrawerContents` and a standing book's axes.
+ *
+ * @param wobble 0 to 1, so that they do not stand all in line
+ */
+export function homeAt(place: number, { foot, lean }: Leaning, wobble: number, out: Pose): Pose {
+  out.quaternion.setFromAxisAngle(X, -lean);
+  out.position
+    .set((0.5 - (place % 2)) * (PILES + 0.2 * wobble), 0.1 + 0.9 * wobble, 0)
+    .applyQuaternion(out.quaternion);
+  out.position.y += FOOT;
+  out.position.z -= foot;
+  out.quaternion.multiply(TO_READER);
+  return out;
 }

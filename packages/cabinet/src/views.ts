@@ -84,7 +84,8 @@ const LEGIBLE_FAN = 6.4;
 
 /** The plane that notebooks are fanned out in: its foot, and its axes to the right, up and toward the reader. */
 export function fanFrame(slot: Slot, fan: Fan, along: number): Pose {
-  const foot = OUT - along + 2;
+  // Notebooks pass between it and the folder on their way up.
+  const foot = OUT - along + 17;
   // It leans back toward the drawers above, and must keep clear of them.
   const clear = CABINET.depth + FACE.thickness + 4 + fan.height * Math.sin(READING);
   return {

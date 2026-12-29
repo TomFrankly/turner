@@ -1,9 +1,13 @@
-import { type Pose } from '@turner/shelf';
+import { Spring } from '@turner/scene';
+import type { Pose } from '@turner/shelf';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { type Fan, fanOut } from '../src/fan.ts';
 import { LARGEST } from '../src/notes.ts';
-import { fanPose, towardHand } from '../src/reach.ts';
+import { departures, FLIGHT, flightPose } from '../src/flight.ts';
+import { CABINET, faceFoot, TRAVEL } from '../src/layout.ts';
+import { headsOf, homeAt, leaningOf, MIDDLE, PLACES, standFolders } from '../src/leaning.ts';
+import { advance, direct, fanPose, handPose, type Mover, moverPose } from '../src/reach.ts';
 import { fanFrame, fanOverflow, fanView, heldBefore, standpoint } from '../src/views.ts';
 
 const SHAPES = {
@@ -90,78 +94,159 @@ describe('clearance', () => {
   });
 });
 
-describe.each(CASES)('$count notebooks in a $shape picture', ({ viewport, count }) => {
-  const { fan, frame } = lay(count, viewport);
+describe.each(CASES)(
+  '$count notebooks in a $shape picture',
+  { timeout: 40_000 },
+  ({ viewport, count }) => {
+    const { fan, frame } = lay(count, viewport);
 
-  it('do not touch at rest', () => {
-    expect(least(standing(fan, frame, () => 0))).toBeGreaterThan(AIR);
-  });
+    it('do not touch at rest', () => {
+      expect(least(standing(fan, frame, () => 0))).toBeGreaterThan(AIR);
+    });
 
-  it('do not touch while any of them is drawn up or let down', () => {
-    const rest = standing(fan, frame, () => 0);
-    for (const [i, place] of fan.places.entries())
-      for (const stage of STAGES) {
-        const one = solid(fanPose(place, frame, stage, LARGEST.height, pose()));
-        expect(around(one, rest, i)).toBeGreaterThan(AIR);
-      }
-  });
-
-  it('do not touch when the pointer runs over them and several are on their way', () => {
-    // Any two of them, each at any stage.
-    for (const [i, a] of fan.places.entries())
-      for (const b of fan.places.slice(i + 1))
-        for (const one of STAGES)
-          for (const other of STAGES) {
-            const solids = [
-              solid(fanPose(a, frame, one, LARGEST.height, pose())),
-              solid(fanPose(b, frame, other, LARGEST.height, pose())),
-            ] as const;
-            const gap = clearance(...solids);
-            if (gap <= AIR) expect.fail(`${gap} between ${i} at ${one} and another at ${other}`);
-          }
-  });
-
-  it('do not touch when one goes to the hand and back', () => {
-    const rest = standing(fan, frame, () => 0);
-    for (const scroll of [0, fanOverflow(fan, viewport)]) {
-      const eye = standpoint(fanView(frame, fan, viewport, scroll), pose());
-      const hand = heldBefore(eye, LARGEST, viewport.width / viewport.height);
+    it('do not touch while any of them is drawn up or let down', () => {
+      const rest = standing(fan, frame, () => 0);
       for (const [i, place] of fan.places.entries())
-        for (let step = 0; step <= 40; step++) {
-          const from = fanPose(place, frame, 0.93, LARGEST.height, pose());
-          const gap = around(solid(towardHand(from, hand, frame, step / 40)), rest, i);
-          if (gap <= AIR) expect.fail(`${gap} around ${i} at ${step / 40} of the way`);
+        for (const stage of STAGES) {
+          const one = solid(fanPose(place, frame, stage, LARGEST.height, pose()));
+          expect(around(one, rest, i)).toBeGreaterThan(AIR);
         }
-    }
-  });
+    });
 
-  it('show their whole front when drawn up', () => {
-    const { places } = fan;
-    const back = new Matrix4().compose(frame.position, frame.quaternion, new Vector3(1, 1, 1));
-    back.invert();
-    const flat = (i: number, drawn: number) => {
-      const { middle, sides } = solid(fanPose(places[i]!, frame, drawn, LARGEST.height, pose()));
-      const at = middle.applyMatrix4(back);
-      const [up, across] = [sides[1]!, sides[2]!].map((side) => side.transformDirection(back));
-      const [h, w] = [LARGEST.height / 2, LARGEST.width / 2];
-      return {
-        at,
-        x: Math.abs(up!.x) * h + Math.abs(across!.x) * w,
-        y: Math.abs(up!.y) * h + Math.abs(across!.y) * w,
-      };
-    };
-    for (const i of places.keys()) {
-      const one = flat(i, 1);
-      for (const j of places.keys()) {
-        const other = flat(j, 0);
-        if (
-          j === i ||
-          other.at.z < one.at.z + 0.1 ||
-          Math.abs(other.at.x - one.at.x) >= other.x + one.x
-        )
-          continue;
-        expect(one.at.y - one.y).toBeGreaterThan(other.at.y + other.y);
+    it('do not touch when the pointer runs over them and several are on their way', () => {
+      // Any two of them, each at any stage.
+      for (const [i, a] of fan.places.entries())
+        for (const b of fan.places.slice(i + 1))
+          for (const one of STAGES)
+            for (const other of STAGES) {
+              const solids = [
+                solid(fanPose(a, frame, one, LARGEST.height, pose())),
+                solid(fanPose(b, frame, other, LARGEST.height, pose())),
+              ] as const;
+              const gap = clearance(...solids);
+              if (gap <= AIR) expect.fail(`${gap} between ${i} at ${one} and another at ${other}`);
+            }
+    });
+
+    it('do not touch when one goes to the hand and back', () => {
+      const rest = standing(fan, frame, () => 0);
+      for (const scroll of [0, fanOverflow(fan, viewport)]) {
+        const eye = standpoint(fanView(frame, fan, viewport, scroll), pose());
+        const hand = heldBefore(eye, LARGEST, viewport.width / viewport.height);
+        for (const [i, place] of fan.places.entries())
+          for (let step = 0; step <= 40; step++) {
+            const at = handPose(place, frame, 0, hand, step / 40, LARGEST.height, pose());
+            const gap = around(solid(at), rest, i);
+            if (gap <= AIR) expect.fail(`${gap} around ${i} at ${step / 40} of the way`);
+          }
       }
-    }
-  });
-});
+    });
+
+    it('do not touch at any moment while their folder opens or closes', () => {
+      // The clock may turn round at any time, so every moment is one of these.
+      for (const folder of [0, 6, 11]) {
+        const stand = standFolders(
+          Array.from({ length: 12 }, (_, i) => (i === folder ? count : 6)),
+        );
+        const heads = headsOf(stand, folder);
+        const its = fanFrame({ cabinet: 0, row: 1, x: 0 }, fan, stand.feet[folder]!);
+        const travellers = fan.order.map((k, j) => {
+          const leaning = leaningOf(stand, (i) => heads[i]!, folder, MIDDLE, true);
+          const home = homeAt(j % PLACES, leaning, ((j % PLACES) * 0.37) % 1, pose());
+          home.position.add(new Vector3(0, faceFoot(1), CABINET.depth + TRAVEL));
+          const at = fanPose(fan.places[k]!, its, 0, LARGEST.height, pose());
+          return { home, fan: at, size: LARGEST };
+        });
+        const { starts, end, rate } = departures(travellers, its);
+        expect(end / rate).toBeLessThan(2.2);
+        for (let clock = 0; clock <= end; clock += 1 / 120) {
+          const out = travellers.flatMap(({ home, fan: at }, j) => {
+            const t = Math.min(1, Math.max(0, (clock - starts[j]!) / FLIGHT));
+            return t > 0 || j < PLACES ? [solid(flightPose(home, at, its, t, pose()))] : [];
+          });
+          const gap = least(out);
+          if (gap <= 0.02) expect.fail(`${gap} at ${clock} of ${end} from folder ${folder}`);
+        }
+      }
+    });
+
+    it('do not touch when one is exchanged for another, or either changes its mind', () => {
+      const at = heldBefore(
+        standpoint(fanView(frame, fan, viewport), pose()),
+        LARGEST,
+        viewport.width / viewport.height,
+      );
+      const pairs = fan.places.flatMap((_, i) => fan.places.map((__, j) => [i, j] as const));
+      const some = pairs
+        .filter(([i, j]) => i !== j)
+        .filter((_, n, all) => n % Math.ceil(all.length / 10) === 0);
+      for (const [i, j] of some)
+        for (const turn of [Infinity, 0.3, 0.6, 0.9]) {
+          const movers = fan.places.map((place): Mover => ({
+            place,
+            size: LARGEST,
+            drawn: new Spring(0),
+            hand: null,
+          }));
+          const [a, b] = [movers[i]!, movers[j]!];
+          a.hand = { at, share: 1, way: 0, out: false };
+          b.hand = { at, share: 0, way: 0, out: true };
+          let time = 0;
+          for (; time < 4; time += 1 / 60) {
+            if (time > turn) b.hand.out = false;
+            direct(movers, frame);
+            for (const mover of movers) advance(mover, 1 / 60);
+            const solids = movers.map((mover) => solid(moverPose(mover, frame, pose())));
+            const gap = Math.min(around(solids[i]!, solids, i), around(solids[j]!, solids, j));
+            if (gap <= 0.1) expect.fail(`${gap} between ${i} and ${j} at ${time}`);
+            if (a.hand.share === 0 && b.hand.share === (b.hand.out ? 1 : 0)) break;
+          }
+          expect(time).toBeLessThan(turn === Infinity ? 1.45 : 2.6);
+        }
+    });
+
+    it('is in the hand within 0.9 s', () => {
+      const at = heldBefore(standpoint(fanView(frame, fan, viewport), pose()), LARGEST, 1.7);
+      for (const place of fan.places) {
+        const one: Mover = { place, size: LARGEST, drawn: new Spring(0), hand: null };
+        one.hand = { at, share: 0, way: 0, out: true };
+        let time = 0;
+        for (; one.hand.share < 1 && time < 3; time += 1 / 60) {
+          direct([one], frame);
+          advance(one, 1 / 60);
+        }
+        expect(time).toBeLessThan(0.9);
+      }
+    });
+
+    it('show their whole front when drawn up', () => {
+      const { places } = fan;
+      const back = new Matrix4().compose(frame.position, frame.quaternion, new Vector3(1, 1, 1));
+      back.invert();
+      const flat = (i: number, drawn: number) => {
+        const { middle, sides } = solid(fanPose(places[i]!, frame, drawn, LARGEST.height, pose()));
+        const at = middle.applyMatrix4(back);
+        const [up, across] = [sides[1]!, sides[2]!].map((side) => side.transformDirection(back));
+        const [h, w] = [LARGEST.height / 2, LARGEST.width / 2];
+        return {
+          at,
+          x: Math.abs(up!.x) * h + Math.abs(across!.x) * w,
+          y: Math.abs(up!.y) * h + Math.abs(across!.y) * w,
+        };
+      };
+      for (const i of places.keys()) {
+        const one = flat(i, 1);
+        for (const j of places.keys()) {
+          const other = flat(j, 0);
+          if (
+            j === i ||
+            other.at.z < one.at.z + 0.1 ||
+            Math.abs(other.at.x - one.at.x) >= other.x + one.x
+          )
+            continue;
+          expect(one.at.y - one.y).toBeGreaterThan(other.at.y + other.y);
+        }
+      }
+    });
+  },
+);

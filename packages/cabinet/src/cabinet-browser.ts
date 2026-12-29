@@ -270,6 +270,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   /** Takes a notebook out and holds it up, from wherever the reader is. */
   take(bookId: string, options: { drawerId?: string; immediate?: boolean } = {}): TakenNotebook {
     const { cabinet } = this;
+    if (this.held && this.held.id !== bookId) void this.putBack();
     this.show(bookId, options);
     const size = cabinet.sizeOf(bookId) ?? { width: 16, height: 21.2, thickness: 1.2 };
     const taken = cabinet.take(bookId, { to: this.presentation(size), ...options });

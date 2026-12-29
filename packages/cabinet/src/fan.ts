@@ -21,6 +21,8 @@ export interface Fan {
   places: FanPlace[];
   width: number;
   height: number;
+  /** Places in the order in which they are filled: the first row first, and each from its ends. */
+  order: number[];
 }
 
 /** What shows of a notebook behind the row before it: all but its foot, as some have their title below the middle. */
@@ -76,7 +78,15 @@ export function fanOut(count: number, aspect: number): Fan {
         place.lift = Math.max(place.lift, other.y + itsUp - (place.y - up) + GAP);
     }
   }
+  const order = Array.from({ length: rows }, (_, i) => {
+    const first = (rows - 1 - i) * columns;
+    const last = Math.min(count, first + columns) - 1;
+    return Array.from({ length: last - first + 1 }, (_, j) =>
+      j % 2 ? first + (j - 1) / 2 : last - j / 2,
+    );
+  }).flat();
   return {
+    order,
     columns,
     rows,
     places,
