@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Handwriting</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 20px;
+        background: #3b3732;
+        color: #e9e0d0;
+        font: 13px system-ui;
+        display: grid;
+        grid-template-columns: repeat(3, max-content);
+        gap: 20px;
+      }
+      form {
+        grid-column: 1 / -1;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption {
+        padding-bottom: 6px;
+      }
+      canvas {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <form>
+      <label>Your own font, TTF or OTF: <input type="file" accept=".ttf,.otf" /></label>
+      <output></output>
+    </form>
+    <script type="module" src="./hands.ts"></script>
+  </body>
+</html>

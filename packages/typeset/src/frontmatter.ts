@@ -2,6 +2,7 @@ import type { BookMeta, DisplayItem, Section } from '@turner/core';
 import type { DisplayComposer } from './compose.ts';
 import { rankTitle, tint } from './compose.ts';
 import { drawOrnament } from './flow.ts';
+import { penLine } from './pen.ts';
 import { leafPair, spray } from './ornaments.ts';
 
 /** Draws one page of display matter, given the left edge of its text block. */
@@ -13,6 +14,10 @@ export interface ContentsEntry {
   title: string | undefined;
   folio: string;
 }
+
+/** A small ornament; a stroke of the pen in handwriting. */
+const leaves = (c: DisplayComposer, x: number, y: number, width: number): DisplayItem =>
+  c.shaper.hand ? penLine(x - width / 2, y, width, 0.9) : drawOrnament(leafPair, x, y, width);
 
 const titleOf = (meta: BookMeta): string => meta.title.trim();
 
@@ -41,7 +46,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
     for (let s = largest; s >= 15; s -= 1) {
       const type = c.shaper.capitals(s, 0.09);
       const ranked = rankTitle(
-        title.toUpperCase(),
+        c.shaper.display(title),
         measure,
         (t) => c.width(t, type),
         s > 28 ? 3 : 5,
@@ -51,7 +56,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
       if (cost < least) [size, lines, least] = [s, ranked.lines, cost];
     }
     const type = c.shaper.capitals(size, 0.09);
-    if (lines.length === 0) lines = c.titleLines(title.toUpperCase(), type, measure, 8);
+    if (lines.length === 0) lines = c.titleLines(c.shaper.display(title), type, measure, 8);
     let y = c.row(5.2);
     lines.forEach((line, i) => {
       items.push(...c.line(line, type, mid, y, 'center'));
@@ -81,7 +86,7 @@ export function titlePage(c: DisplayComposer, meta: BookMeta): PageArt {
     }
 
     const foot = c.row(c.metrics.lines - 1);
-    if (foot - y > 90) {
+    if (foot - y > 90 && !c.shaper.hand) {
       items.push(drawOrnament(spray, mid, (y + foot) / 2 + 4, measure * 0.6, 'accent'));
     }
     if (style.imprint) {
@@ -160,7 +165,7 @@ export function partPage(
     let y = c.row(Math.min(10.5, c.metrics.lines * 0.34));
     const main = label ?? title ?? '';
     const head = c.shaper.capitals(21, 0.17);
-    c.titleLines(main.toUpperCase(), head, measure).forEach((line, i) => {
+    c.titleLines(c.shaper.display(main), head, measure).forEach((line, i) => {
       items.push(...c.line(line, head, mid, i === 0 ? y : (y += 28), 'center'));
     });
     if (label && title) {
@@ -169,7 +174,7 @@ export function partPage(
       y += 12;
       for (const l of lines) items.push(...c.line(l, type, mid, (y += 21), 'center'));
     }
-    items.push(drawOrnament(leafPair, mid, y + 29, 54));
+    items.push(leaves(c, mid, y + 29, 54));
     return items;
   };
 }
@@ -182,7 +187,7 @@ export function contentsPages(c: DisplayComposer, entries: ContentsEntry[]): Pag
   const { measure, lines: full } = c.metrics;
   const heading = (x: number): DisplayItem[] => [
     ...c.line('Contents', c.shaper.smallCaps(16, 0.18), x + measure / 2, c.row(2), 'center'),
-    drawOrnament(leafPair, x + measure / 2, c.row(3.6), 40),
+    leaves(c, x + measure / 2, c.row(3.6), 40),
   ];
   const top = 7;
   const compact = compactContents(c, entries, top);
@@ -346,7 +351,7 @@ export function colophonPage(c: DisplayComposer): PageArt {
     let note = set(scale);
     while (note.next + 12 > foot && scale > 0.4) note = set((scale *= 0.94));
     items.push(...note.items);
-    items.push(...tint([drawOrnament(leafPair, mid, note.next + 12, 46)], 'text'));
+    items.push(...tint([leaves(c, mid, note.next + 12, 46)], 'text'));
     return items;
   };
 }

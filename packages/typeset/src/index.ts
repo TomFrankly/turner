@@ -40,8 +40,10 @@ export type {
   TextRect,
 } from './carets.ts';
 export type { LayoutChange, LiveLayout, UpdateOptions } from './live.ts';
-export { createPageRasterizer, defaultInk, PagePainter } from './raster.ts';
-export type { Context2D, PageInk, PageRasterizerOptions } from './raster.ts';
+export { createPageRasterizer, PagePainter } from './raster.ts';
+export type { Context2D, PageRasterizerOptions } from './raster.ts';
+export { defaultInk, type PageInk } from './ink.ts';
+export type { Paper, Ruling, TypesetBook } from './paper.ts';
 export { finish, type Steps } from './steps.ts';
 export { fetchImage, measureImages, type ImageLoader } from './images.ts';
 export { anchorOfPage, pageOfAnchor } from './places.ts';
@@ -53,6 +55,8 @@ export {
   type ReadingChoices,
   type TypefaceId,
 } from './reading.ts';
+export { FontFileError, readPersonalFont, withPersonalFonts } from './personal.ts';
+export type { PersonalFont } from './personal.ts';
 export type { MeasureText, SystemFont } from './fallback.ts';
 export { defaultStyle, resolveStyle } from './style.ts';
 export type { BookStyle, FaceSpec, RunningHead, StyleOverrides, TypeFamily } from './style.ts';

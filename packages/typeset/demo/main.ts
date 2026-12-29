@@ -1,10 +1,11 @@
 /**
  * Lays a book out in the browser and shows it spread by spread. `?page=12&width=900`; add
  * `&book=specimen`, `&book=notes` or `&book=many` for test matter, and any of the reading choices:
- * `&size=6&typeface=literata&spacing=open&margins=narrow&align=ragged&weight=heavy&hyphenation=off`.
+ * `&size=6&typeface=literata&spacing=open&margins=narrow&align=ragged&weight=heavy&hyphenation=off&paper=ruled`.
  */
 import type { Book } from '@turner/core';
 import bookUrl from '../../../books/age-of-innocence/book.json?url';
+import { loadFont } from './fonts.ts';
 import { fixture } from '../test/fixture.ts';
 import { manyNotes, notes } from '../test/notes.ts';
 import {
@@ -14,14 +15,6 @@ import {
   type ImageLoader,
   type ReadingChoices,
 } from '../src/index.ts';
-
-const fonts = import.meta.glob<string>('../fonts/*.ttf', {
-  query: '?url',
-  import: 'default',
-  eager: true,
-});
-const loadFont = async (file: string): Promise<ArrayBuffer> =>
-  (await fetch(fonts[`../fonts/${file}`]!)).arrayBuffer();
 
 const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const query = new URLSearchParams(location.search);

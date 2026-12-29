@@ -1,6 +1,12 @@
 import {
   ATKINSON_HYPERLEGIBLE,
+  CAVEAT,
+  CEDARVILLE,
   defaultStyle,
+  LA_BELLE_AURORE,
+  MANSALVA,
+  MYNERVE,
+  PATRICK_HAND,
   EB_GARAMOND,
   LITERATA,
   SOURCE_SANS,
@@ -9,8 +15,22 @@ import {
   type StyleOverrides,
   type TypeFamily,
 } from './style.ts';
+import type { PersonalFont } from './personal.ts';
+import type { Paper } from './paper.ts';
 
-export type TypefaceId = 'garamond' | 'literata' | 'source-sans' | 'hyperlegible';
+export type TypefaceId =
+  | 'garamond'
+  | 'literata'
+  | 'source-sans'
+  | 'hyperlegible'
+  | 'patrick-hand'
+  | 'mynerve'
+  | 'caveat'
+  | 'cedarville'
+  | 'belle-aurore'
+  | 'mansalva'
+  /** The font passed to `readingStyle`; Garamond without one. */
+  | 'personal';
 
 /** What a reader may change. Anything left out is as the book was designed. */
 export interface ReadingChoices {
@@ -23,6 +43,7 @@ export interface ReadingChoices {
   align?: 'auto' | 'justified' | 'ragged';
   hyphenation?: boolean;
   weight?: 'normal' | 'medium' | 'heavy';
+  paper?: Paper;
 }
 
 /** Sizes of type, relative to the design of the book. */
@@ -34,6 +55,11 @@ interface Typeface {
   name: string;
   /** For a menu. */
   description: string;
+  /**
+   * Handwriting. It is always ragged and undivided, and lines and pages are filled in turn, so that they are
+   * the same while one writes as afterwards.
+   */
+  hand?: boolean;
 }
 
 interface Setting extends Typeface {
@@ -43,6 +69,17 @@ interface Setting extends Typeface {
   /** Faces with a large x-height need more air between the lines. */
   leading: number;
 }
+
+/** Every hand is written at one size and spacing, so that a change of hand keeps the ruling. */
+const hand = (id: TypefaceId, description: string, family: TypeFamily): Setting => ({
+  id,
+  name: family.name,
+  description,
+  hand: true,
+  family,
+  scale: 1.1,
+  leading: 1.14,
+});
 
 const settings: readonly Setting[] = [
   {
@@ -77,6 +114,12 @@ const settings: readonly Setting[] = [
     scale: 0.88,
     leading: 1.04,
   },
+  hand('patrick-hand', 'Neat print', PATRICK_HAND),
+  hand('mynerve', 'Quick print; letters vary', MYNERVE),
+  hand('caveat', 'Brisk hand with a brush pen', CAVEAT),
+  hand('cedarville', 'Joined-up cursive', CEDARVILLE),
+  hand('belle-aurore', 'Old letter hand', LA_BELLE_AURORE),
+  hand('mansalva', 'Felt pen', MANSALVA),
 ];
 
 export const typefaces: readonly Typeface[] = settings;
@@ -88,7 +131,10 @@ const WEIGHT = { normal: 0, medium: 90, heavy: 180 };
  * Turns a reader's choices into a style. The page keeps its trim, so larger type makes a thicker
  * book; what must give way to it (margins, the sink of a chapter, initials) does so by degrees.
  */
-export function readingStyle(choices: ReadingChoices = {}): StyleOverrides {
+export function readingStyle(
+  choices: ReadingChoices = {},
+  personal?: Pick<PersonalFont, 'family'>,
+): StyleOverrides {
   const {
     size = defaultReadingSize,
     spacing = 'normal',
@@ -97,10 +143,14 @@ export function readingStyle(choices: ReadingChoices = {}): StyleOverrides {
     align = 'auto',
     hyphenation = true,
     weight = 'normal',
+    paper = 'plain',
   } = choices;
   const step = Math.max(0, Math.min(readingSizes.length - 1, Math.round(size)));
   const scale = readingSizes[step]!;
-  const setting = settings.find((s) => s.id === typeface) ?? settings[0]!;
+  const own = typeface === 'personal' && personal;
+  const setting = own
+    ? hand('personal', 'Your own', personal.family)
+    : (settings.find((s) => s.id === typeface) ?? settings[0]!);
   const overrides: StyleOverrides = {};
   const base = defaultStyle;
 
@@ -147,8 +197,25 @@ export function readingStyle(choices: ReadingChoices = {}): StyleOverrides {
   if (setting.family !== base.family || weight !== 'normal') {
     overrides.family = heavier(setting.family, WEIGHT[weight]);
   }
+  if (paper !== 'plain') overrides.paper = paper;
+  if (setting.hand) {
+    const natural = setting.family.wordSpace ?? 0.27;
+    Object.assign(overrides, WRITTEN, { wordSpace: { natural, stretch: 0.11, shrink: 0.065 } });
+  }
   return overrides;
 }
+
+const WRITTEN: StyleOverrides = {
+  align: 'left',
+  hyphenation: { enabled: false },
+  expansion: 0,
+  flow: 'steady',
+  dropCapLines: 0,
+  chapterSink: 5,
+  imprint: null,
+  // Blue-black, as an iron gall ink dries.
+  ink: { text: '#232f4b', muted: '#5d6780', accent: '#232f4b' },
+};
 
 function heavier(family: TypeFamily, by: number): TypeFamily {
   if (by === 0) return family;

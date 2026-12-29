@@ -1,6 +1,7 @@
 import type { DisplayItem, GlyphRun, Inline, InkColor, SystemTextItem } from '@turner/core';
 import { graphemes, systemTextWidth, type MeasureText, type SystemFont } from './fallback.ts';
 import type { Face, Shaped } from './fonts.ts';
+import { penLine } from './pen.ts';
 import type { BookStyle, FaceName } from './style.ts';
 import { leftProtrusion, rightProtrusion } from './protrusion.ts';
 
@@ -24,6 +25,8 @@ export interface TextStyle {
 /** Marks that run along under, through or behind the text. */
 export interface Decoration {
   underline?: boolean;
+  /** Lines drawn under the words with a pen, for emphasis in handwriting. */
+  pen?: 1 | 2;
   strikethrough?: boolean;
   highlight?: boolean;
   link?: string;
@@ -76,6 +79,19 @@ const round = (v: number): number => Math.round(v * 100) / 100;
 export const RIGHT_TO_LEFT =
   /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 
+const PLAIN_MARKS: Readonly<Record<string, string>> = {
+  '‘': "'",
+  '’': "'",
+  '“': '"',
+  '”': '"',
+  '–': '-',
+  '—': '-',
+  '−': '-',
+  '‐': '-',
+  '‑': '-',
+  '×': 'x',
+};
+
 /** Capitals of this size stand in for small capitals in typefaces that have none. */
 const FALSE_SMALL_CAP = 0.8;
 /** Ordinary prose, for judging how many characters fill a line. */
@@ -85,6 +101,7 @@ const SAMPLE = 'the quick brown fox jumps over the lazy dog and says nothing of 
 export class TextShaper {
   readonly style: BookStyle;
   readonly #faces: Map<string, Face>;
+  readonly #hasStrong: boolean;
   readonly #measureText: MeasureText;
 
   constructor(
@@ -95,6 +112,8 @@ export class TextShaper {
     this.style = style;
     this.#faces = faces;
     this.#measureText = measureText;
+    const { roman, bold } = style.family.faces;
+    this.#hasStrong = roman.weight !== bold.weight;
   }
 
   face(name: FaceName): Face {
@@ -103,11 +122,21 @@ export class TextShaper {
     return face;
   }
 
+  /** Whether the text looks written rather than printed. */
+  get hand(): boolean {
+    return this.style.family.hand ?? false;
+  }
+
+  /** The letters for a line set in `capitals`. */
+  display(text: string): string {
+    return this.hand ? text : text.toUpperCase();
+  }
+
   body(overrides: Partial<TextStyle> = {}): TextStyle {
     return {
       face: 'roman',
       size: this.style.fontSize,
-      features: TEXT_FEATURES,
+      features: this.hand ? '' : TEXT_FEATURES,
       tracking: 0,
       rise: 0,
       ...overrides,
@@ -133,11 +162,13 @@ export class TextShaper {
 
   /** Letterspaced small capitals; `tracking` in ems. */
   smallCaps(size = this.style.fontSize, tracking = 0.08): TextStyle {
+    if (this.hand) return this.body({ size });
     return this.body({ size, features: ALL_SMALL_CAPS, tracking: tracking * size });
   }
 
   /** Letterspaced full capitals with lining figures. */
   capitals(size: number, tracking = 0.1, face: FaceName = 'display'): TextStyle {
+    if (this.hand) return this.body({ size });
     return this.body({
       face,
       size,
@@ -155,9 +186,10 @@ export class TextShaper {
         // Italic within italic turns back to roman, as printers do.
         const italic = styles.includes('italic') !== (base.face === 'italic');
         const bold = styles.includes('bold');
-        style.face = bold ? (italic ? 'boldItalic' : 'bold') : italic ? 'italic' : 'roman';
+        if (this.hand) style.face = bold && this.#hasStrong ? 'bold' : 'roman';
+        else style.face = bold ? (italic ? 'boldItalic' : 'bold') : italic ? 'italic' : 'roman';
       }
-      if (styles.includes('smallcaps')) {
+      if (styles.includes('smallcaps') && !this.hand) {
         style.features = 'smcp onum pnum -liga -clig';
         style.tracking = 0.04 * base.size;
       }
@@ -166,7 +198,14 @@ export class TextShaper {
         style.rise = base.size * 0.33;
       }
       const decoration: Decoration = {};
-      if (styles.includes('underline')) decoration.underline = true;
+      const underlined = styles.includes('underline');
+      if (this.hand) {
+        // Code has a face of its own to set it off.
+        const code = styles.includes('code');
+        const strong = styles.includes('bold') && !code && !this.#hasStrong;
+        if (strong) decoration.pen = 2;
+        else if (underlined || (styles.includes('italic') && !code)) decoration.pen = 1;
+      } else if (underlined) decoration.underline = true;
       if (styles.includes('strikethrough')) decoration.strikethrough = true;
       if (styles.includes('highlight')) decoration.highlight = true;
       if (link) decoration.link = link;
@@ -199,6 +238,14 @@ export class TextShaper {
     const { text, style } = run;
     const face = this.face(style.face);
     let pieces: Piece[] = [run];
+    if (this.hand && style.face !== 'mono' && !face.covers(text)) {
+      // The straight marks that everybody writes, where a hand lacks the printer's ones.
+      const drawn = Array.from(text, (c) => {
+        const plain = PLAIN_MARKS[c];
+        return plain && !face.covers(c) && face.covers(plain) ? plain : c;
+      }).join('');
+      if (face.covers(drawn)) return [{ ...run, drawn }];
+    }
     if (!face.covers(text)) {
       pieces = [];
       for (const cluster of graphemes(text)) {
@@ -397,7 +444,7 @@ function shapedCells(strip: GlyphStrip, text: string, at: number, cells: Cell[])
 }
 
 interface Mark {
-  kind: 'highlight' | 'underline' | 'strikethrough' | 'link';
+  kind: 'highlight' | 'underline' | 'pen' | 'pens' | 'strikethrough' | 'link';
   href?: string;
   size: number;
   from: number;
@@ -449,6 +496,7 @@ export class RunBuilder {
     };
     if (marks.highlight) extend('highlight');
     if (marks.underline) extend('underline');
+    if (marks.pen) extend(marks.pen === 2 ? 'pens' : 'pen');
     if (marks.strikethrough) extend('strikethrough');
     if (link) extend('link', link);
   }
@@ -468,6 +516,12 @@ export class RunBuilder {
       if (kind === 'highlight') {
         const wash = box(-0.76, 1.02, 0.1 * size);
         behind.push({ type: 'rule', ...wash, color: 'highlight' });
+      } else if (kind === 'pen' || kind === 'pens') {
+        const weight = 0.055 * size;
+        above.push(penLine(from, this.#y + 0.2 * size, to - from, weight));
+        if (kind === 'pens') {
+          above.push(penLine(from + 0.12 * size, this.#y + 0.34 * size, to - from, weight));
+        }
       } else if (kind === 'underline') above.push({ type: 'rule', ...box(0.13, 0.045) });
       else if (kind === 'strikethrough') above.push({ type: 'rule', ...box(-0.24, 0.045) });
       else {

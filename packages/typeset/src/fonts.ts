@@ -9,6 +9,8 @@ export interface FontLoader {
 /** `FontRef` plus the position on the weight axis that the glyphs were measured at. */
 export interface TypesetFontRef extends FontRef {
   weight?: number;
+  /** See `FaceSpec`. `unitsPerEm` has it in it already. */
+  scale?: number;
 }
 
 /** Shaped text in font units. Arrays are parallel. */
@@ -34,6 +36,7 @@ interface FaceSource {
   key: string;
   file: string;
   weight?: number;
+  scale?: number;
   alternates?: Readonly<Record<number, number>>;
 }
 
@@ -56,7 +59,7 @@ export class Face {
   readonly #alternates: Readonly<Record<number, number>>;
 
   constructor(spec: FaceSource, data: ArrayBuffer, language = 'en') {
-    const { key, file, weight } = spec;
+    const { key, file, weight, scale = 1 } = spec;
     let face = faces.get(data);
     if (!face) faces.set(data, (face = new hb.Face(new hb.Blob(data))));
     this.#font = new hb.Font(face);
@@ -66,8 +69,9 @@ export class Face {
       this.#font.setVariations([new hb.Variation('wght', weight)]);
     }
     this.#tags = new Set(face.getTableFeatureTags('GSUB'));
-    this.unitsPerEm = face.upem;
-    this.ref = { key, file, unitsPerEm: face.upem };
+    this.unitsPerEm = face.upem / scale;
+    this.ref = { key, file, unitsPerEm: this.unitsPerEm };
+    if (scale !== 1) this.ref.scale = scale;
     if (weight !== undefined) this.ref.weight = weight;
   }
 

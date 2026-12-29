@@ -355,7 +355,8 @@ export function fillPages(
       if (page.used > 0) page.used = Math.min(page.depth, page.used + total);
       continue;
     }
-    const whole = block.whole || Math.min(block.minHead, block.minTail) >= total;
+    const whole =
+      total <= lines && (block.whole || Math.min(block.minHead, block.minTail) >= total);
     let from = 0;
     while (from < total) {
       const room = page.depth - page.used;
@@ -379,8 +380,16 @@ export function fillPages(
 function carryOver(blocks: readonly FlowBlock[], from: PlannedPage, to: PlannedPage): void {
   let first = from.placements.length;
   while (first > 0) {
-    const { block, from: line } = from.placements[first - 1]!;
-    if (!blocks[block]!.keepWithNext || line > 0) break;
+    const last = from.placements[first - 1]!;
+    const { whole, keepWithNext } = blocks[last.block]!;
+    if (!keepWithNext || last.from > 0) break;
+    if (!whole && last.to - last.from > 3) {
+      // The end of a longer text is enough.
+      const cut = last.to - 2;
+      const end = { ...last, from: cut, at: last.at + cut - last.from };
+      from.placements.splice(first - 1, 1, { ...last, to: cut }, end);
+      break;
+    }
     first--;
   }
   if (first === 0 || first === from.placements.length) return;

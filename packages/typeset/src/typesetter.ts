@@ -14,6 +14,8 @@ import { drawOrnament, FlowBuilder, solid, type FlowContext } from './flow.ts';
 import { Face, loadFaces, type FontLoader } from './fonts.ts';
 import { textLength, usesCode } from './images.ts';
 import { roman } from './numerals.ts';
+import { penLine } from './pen.ts';
+import { rulingOf, type TypesetBook } from './paper.ts';
 import { graphemes, type MeasureText } from './fallback.ts';
 import {
   colophonPage,
@@ -142,7 +144,7 @@ export class BookTypesetter {
 
   /** Sets a book that is to be edited. */
   edit(book: Book): LiveLayout {
-    const memory = new LayoutMemory();
+    const memory = new LayoutMemory(this.style.flow === 'steady');
     let current = finish(this.#layOut(book, memory));
     memory.opened = true;
     return {
@@ -307,7 +309,7 @@ export class BookTypesetter {
       if (memory) carets.push(set.carets);
     }
 
-    const laidOut: LaidOutBook = {
+    const laidOut: TypesetBook = {
       meta,
       trim: { ...this.style.trim },
       fonts: this.#usedFonts(pages),
@@ -317,6 +319,9 @@ export class BookTypesetter {
     };
     const missing = missingCharacters(pages);
     if (missing.length > 0) laidOut.missing = missing;
+    const ruling = rulingOf(this.style, this.metrics);
+    if (ruling) laidOut.ruling = ruling;
+    if (Object.keys(this.style.ink).length > 0) laidOut.ink = this.style.ink;
     memory?.turn();
     return { layout: laidOut, carets };
   }
@@ -426,14 +431,17 @@ export class BookTypesetter {
   #chapterHead(section: Section, c: DisplayComposer): FlowBlock {
     const { measure, leading } = this.metrics;
     const { label, title } = section;
-    const { chapterSink, fontSize } = this.style;
+    const { chapterSink, fontSize, paper } = this.style;
     const type = c.shaper.body({ size: Math.max(17, fontSize * 1.16) });
     const lines = title ? c.titleLines(title, type, measure * 0.88) : [];
     // The head keeps its own spacing where the grid of the text is wider than it needs.
-    const unit = (14.7 * type.size) / 17 / leading;
-    const top = Math.max(0.7, chapterSink - 5.4);
-    const after = Math.max(0, lines.length - 1) * 1.5;
-    const depth = top + ((label && title ? 1.9 : 0) + after + 1.45) * unit + 0.9;
+    const onLines = paper !== 'plain';
+    const unit = onLines ? 1 : (14.7 * type.size) / 17 / leading;
+    const top = Math.max(onLines ? 1 : 0.7, chapterSink - (onLines ? 5 : 5.4));
+    const step = onLines ? Math.ceil(type.size / leading - 0.2) : 1.5;
+    const next = onLines ? 2 : 1.9;
+    const after = Math.max(0, lines.length - 1) * step;
+    const depth = top + ((label && title ? next : 0) + after + 1.45) * unit + 0.9;
     const sink = Math.max(depth, chapterSink + ((label && title ? 1 : 0) + after) * unit);
     const head = solid(Math.ceil(sink - 1e-6), (x, y0) => {
       const mid = x + measure / 2;
@@ -447,13 +455,17 @@ export class BookTypesetter {
           ? c.shaper.capitals(19, 0.12)
           : c.shaper.smallCaps(title ? 13 : 16, 0.16);
         items.push(...c.line(label.replace(/\.$/, ''), style, mid, y(at), 'center'));
-        at += title ? 1.9 * unit : 0;
+        at += title ? next * unit : 0;
       }
       lines.forEach((line, i) => {
-        items.push(...c.line(line, type, mid, y(at + i * 1.5 * unit), 'center'));
+        items.push(...c.line(line, type, mid, y(at + i * step * unit), 'center'));
       });
       at += after * unit;
-      items.push(drawOrnament(swelledRule, mid, y(at + 1.45 * unit), 74));
+      items.push(
+        c.shaper.hand
+          ? penLine(mid - 37, y(at + 0.7 * unit), 74, 0.9)
+          : drawOrnament(swelledRule, mid, y(at + 1.45 * unit), 74),
+      );
       return items;
     });
     head.keepWithNext = true;

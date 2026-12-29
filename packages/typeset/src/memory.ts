@@ -69,6 +69,7 @@ export class LayoutMemory {
   opened = false;
   /** Sections that opened with an initial then. None is added while one writes. */
   readonly initials = new Set<string>();
+  readonly #steady: boolean;
   readonly #paragraphs = new Shelf<Remembered>();
   readonly #pages = new Shelf<MadePage>();
   readonly #made = new Shelf<object>();
@@ -78,6 +79,11 @@ export class LayoutMemory {
   readonly #names = new WeakMap<Paragraph, { key: string; stamp: string }>();
   readonly #plans = new Map<string, SectionPlan>();
   #count = 0;
+
+  /** `steady` if paragraphs are set at rest as they are during the writing. */
+  constructor(steady: boolean) {
+    this.#steady = steady;
+  }
 
   /** Call after each layout. */
   turn(): void {
@@ -101,7 +107,7 @@ export class LayoutMemory {
     // An initial is at most three lines deep, and nothing else changes the indent further down.
     const lefts = [0, 1, 2, 3, 1e6].map(left);
     const key = JSON.stringify([runs, measure, align, hyphenate, lefts, final]);
-    if (this.writing !== undefined && source) {
+    if ((this.writing !== undefined || this.#steady) && source) {
       const last = this.#last.get(nameOf(source));
       if (last?.key === key) return last;
       const text = runs.map((run) => run.text).join('');

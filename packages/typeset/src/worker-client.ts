@@ -1,5 +1,5 @@
 import type { Book, LaidOutBook, PageRasterizer } from '@turner/core';
-import type { PageInk } from './raster.ts';
+import type { PageInk } from './ink.ts';
 import type { StyleOverrides } from './style.ts';
 
 export type WorkerRequest =

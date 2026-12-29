@@ -1,30 +1,18 @@
 import type {
   ImageItem,
-  InkColor,
   LaidOutBook,
   PageImage,
   PageRasterizer,
   SystemTextItem,
 } from '@turner/core';
+import { defaultInk, type PageInk } from './ink.ts';
+import { isRuled, type Ruling, type TypesetBook } from './paper.ts';
 import { cssFont } from './fallback.ts';
 import { fetchImage, type ImageLoader } from './images.ts';
 import { finish, type Steps } from './steps.ts';
 import { loadFaces, type Face, type FontLoader, type TypesetFontRef } from './fonts.ts';
 
 export type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-
-export interface PageInk extends Record<InkColor, string> {
-  paper: string;
-}
-
-/** Warm book paper and an ink that is not quite black. */
-export const defaultInk: PageInk = {
-  paper: '#f4ecdc',
-  text: '#211c18',
-  muted: '#6d6257',
-  accent: '#7c2a20',
-  highlight: '#efdc93',
-};
 
 /** Decoded pictures kept at hand: those of a few spreads. */
 const MAX_IMAGES = 12;
@@ -34,7 +22,9 @@ export class PagePainter {
   readonly #faces: ReadonlyMap<string, Face>;
   readonly #glyphs = new Map<string, Map<number, Path2D | null>>();
   readonly #paths = new Map<string, Path2D>();
-  readonly #ink: PageInk;
+  /** Colours that were asked for go before those of the book. */
+  readonly #asked: Partial<PageInk>;
+  #ink: PageInk = defaultInk;
   readonly #loadImage: ImageLoader;
   /** By source; `null` once loading has failed. */
   readonly #images = new Map<string, Promise<ImageBitmap | null>>();
@@ -47,7 +37,7 @@ export class PagePainter {
   ) {
     this.#loadImage = loadImage;
     this.#faces = faces;
-    this.#ink = { ...defaultInk, ...ink };
+    this.#asked = ink;
   }
 
   /** Outlines for the fonts a book uses, which is all that drawing it takes. */
@@ -113,6 +103,9 @@ export class PagePainter {
     const scale = Math.min(width / image.width, height / image.height);
     const w = image.width * scale;
     const h = image.height * scale;
+    // Pasted in over the lines of the paper, but the paper's colour comes through.
+    ctx.fillStyle = this.#ink.paper;
+    ctx.fillRect(x + (width - w) / 2, y + (height - h) / 2, w, h);
     ctx.globalCompositeOperation = 'multiply';
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, x + (width - w) / 2, y + (height - h) / 2, w, h);
@@ -161,7 +154,34 @@ export class PagePainter {
     ctx.fillText(text, Math.max(0, (room - width) / 2), 0);
   }
 
-  /** Fills the whole page, `widthPx` wide, from the origin of the context. */
+  /** From edge to edge, as paper is ruled before it is cut. */
+  #rule(ctx: Context2D, { kind, first, spacing }: Ruling, book: LaidOutBook, k: number): void {
+    const { width, height } = book.trim;
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.fillStyle = this.#ink.ruling;
+    // The head and foot of the page are left free.
+    const last = Math.floor((height - 0.9 * spacing - first) / spacing);
+    for (let line = kind === 'dotted' ? -1 : 0; line <= last; line++) {
+      const y = first + line * spacing;
+      if (kind === 'ruled') ctx.fillRect(0, y - 0.25, width, 0.5);
+      else {
+        const columns = Math.floor(width / spacing - 0.5);
+        const from = (width - columns * spacing) / 2;
+        ctx.beginPath();
+        for (let n = 0; n <= columns; n++) {
+          const x = from + n * spacing;
+          ctx.moveTo(x + 0.6, y);
+          ctx.arc(x, y, 0.6, 0, 2 * Math.PI);
+        }
+        ctx.fill();
+      }
+    }
+  }
+
+  /**
+   * Fills the whole page, `widthPx` wide, from the origin of the context. Beyond the last page of the
+   * layout there is only paper, for leaves that a binding adds.
+   */
   draw(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): void {
     finish(this.drawSteps(ctx, book, pageIndex, widthPx));
   }
@@ -169,14 +189,18 @@ export class PagePainter {
   /** `draw`, a run of glyphs at a time. Leave the context alone until it has finished. */
   *drawSteps(ctx: Context2D, book: LaidOutBook, pageIndex: number, widthPx: number): Steps<void> {
     const page = book.pages[pageIndex];
-    if (!page) throw new RangeError(`No page ${pageIndex}`);
+    if (!page && !(pageIndex >= book.pages.length)) throw new RangeError(`No page ${pageIndex}`);
+    const { ink, ruling } = book as TypesetBook;
+    this.#ink = { ...defaultInk, ...ink, ...this.#asked };
     const k = widthPx / book.trim.width;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = this.#ink.paper;
     ctx.fillRect(0, 0, widthPx, Math.round(book.trim.height * k));
 
-    for (const item of page.items) {
+    if (ruling && isRuled(page?.kind ?? 'blank')) this.#rule(ctx, ruling, book, k);
+
+    for (const item of page?.items ?? []) {
       yield;
       if (item.type === 'link') continue;
       if (item.type === 'image') {

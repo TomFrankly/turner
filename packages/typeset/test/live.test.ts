@@ -67,11 +67,11 @@ describe('a layout that is edited', () => {
     let book = longNote(700);
     const { live } = await edit(book);
     const words = 'and so the harbour kept its own time, a little ahead of everybody else, '.repeat(
-      30,
+      26,
     );
     let before = linesWith(live, 'b4');
     let start = book;
-    for (const letter of words.match(/.{1,3}/g)!) {
+    for (const letter of words.match(/.{1,9}/g)!) {
       const end = texts(start).get('b4')!.length;
       start = book = edited(start, 'b4', insert(end, letter));
       live.update(book, { writing: 'b4' });

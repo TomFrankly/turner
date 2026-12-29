@@ -143,6 +143,11 @@ export class FlowBuilder {
   #id: string | undefined;
   /** Id of a quotation or an item of a list, for the first paragraph in it. */
   #handedDown: string | undefined;
+  /** Whether every line has to stand on the grid, because the grid can be seen. */
+  get #onLines(): boolean {
+    return this.#context.shaper.style.paper !== 'plain';
+  }
+
   /** Whether the text opened with an initial. */
   hasInitial = false;
 
@@ -252,6 +257,10 @@ export class FlowBuilder {
       }
       case 'heading': {
         this.#space(block.level === 1 ? 2 : 1);
+        if (shaper.hand) {
+          yield* this.#writtenHeading(block, column);
+          break;
+        }
         const style =
           block.level === 1
             ? shaper.smallCaps(this.#base * 1.08, 0.12)
@@ -267,7 +276,7 @@ export class FlowBuilder {
         );
         for (let k = from; k < this.blocks.length; k++) {
           const set = this.blocks[k]!;
-          set.shift = -HEADING_LIFT * shaper.style.leading;
+          if (!this.#onLines) set.shift = -HEADING_LIFT * shaper.style.leading;
           set.moveCost = HEADING_MOVE_COST;
         }
         this.#keepWithPrevious('firm');
@@ -620,7 +629,7 @@ export class FlowBuilder {
       right: column.right + inset,
     });
     for (let k = from; k < this.blocks.length; k++) {
-      this.blocks[k]!.shift = CAPTION_DROP * shaper.style.leading;
+      if (!this.#onLines) this.blocks[k]!.shift = CAPTION_DROP * shaper.style.leading;
     }
     this.#offset++;
   }
@@ -956,11 +965,11 @@ export class FlowBuilder {
     }
   }
 
-  *#centered(runs: StyledRun[], column?: Column): Steps<void> {
+  *#centered(runs: StyledRun[], column?: Column, align: 'center' | 'left' = 'center'): Steps<void> {
     const { measure } = this.#context;
     const left = column?.left ?? measure * 0.08;
     const right = column?.right ?? measure * 0.08;
-    const shape: ParagraphShape = { measure: measure - right, align: 'center', left: () => left };
+    const shape: ParagraphShape = { measure: measure - right, align, left: () => left };
     const pieces = splitAtBreaks(runs, this.#id !== undefined);
     const offset = this.#advance(runs);
     for (const [i, { runs: piece, at }] of pieces.entries()) {
@@ -970,6 +979,23 @@ export class FlowBuilder {
       const block = textBlock(set, offset + at, this.#caretsOf(piece, at + i, source));
       this.#push({ ...block, minHead: 99, minTail: 99, keepWithNext: !column || !last });
     }
+  }
+
+  /** On the left and underlined, the greater ones in larger letters. */
+  *#writtenHeading(
+    { level, inlines }: Extract<Block, { type: 'heading' }>,
+    column: Column,
+  ): Steps<void> {
+    const { shaper } = this.#context;
+    const style = shaper.body({ size: this.#base * [1.32, 1.14, 1][level - 1]! });
+    const runs = shaper.fromInlines(inlines, style).map((run): StyledRun => {
+      if (run.style.face === 'mono') return run;
+      const { link } = run.style.decoration ?? {};
+      return { ...run, style: { ...style, decoration: { pen: 1, ...(link ? { link } : {}) } } };
+    });
+    yield* this.#centered(runs, column, 'left');
+    this.#keepWithPrevious('firm');
+    this.#flush = true;
   }
 
   *#verse(verse: Extract<Block, { type: 'verse' }>, column: Column): Steps<void> {

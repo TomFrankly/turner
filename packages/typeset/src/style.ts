@@ -1,9 +1,13 @@
 import type { FontKey, PageMargins, TrimSize } from '@turner/core';
+import type { PageInk } from './ink.ts';
+import type { Paper } from './paper.ts';
 
 /** One face of the type family. `weight` positions the `wght` axis of a variable font. */
 export interface FaceSpec {
   file: string;
   weight?: number;
+  /** Enlarges the design, so that faces drawn small on their body look as large as others at one size. */
+  scale?: number;
   /** Glyph ids to swap after shaping, for alternates that no OpenType feature reaches. */
   alternates?: Readonly<Record<number, number>>;
 }
@@ -15,6 +19,13 @@ export interface TypeFamily {
   faces: Record<FaceName, FaceSpec>;
   /** Kind of system font that goes with it, for characters it lacks. */
   generic: 'serif' | 'sans-serif';
+  /**
+   * Handwriting has one face. Emphasis is underlined, twice if it is strong, and there are neither small
+   * capitals nor letterspacing.
+   */
+  hand?: boolean;
+  /** Space between words that suits it, in ems, if other than that of the style. */
+  wordSpace?: number;
   /** A paragraph about the typeface for the colophon. `*asterisks*` mark italics. */
   note?: string;
 }
@@ -67,6 +78,10 @@ export interface BookStyle {
    */
   flow: 'optimal' | 'steady';
   runningHeads: { verso: RunningHead; recto: RunningHead };
+  /** Colours that belong to the writing, such as blue-black for a pen. */
+  ink: Partial<PageInk>;
+  /** Lines or dots printed on the paper for the text to stand on. */
+  paper: Paper;
   /** `any` starts chapters on the next page; `recto` always on a right-hand page. */
   chapterStart: 'any' | 'recto';
   /** Lines of the grid left above the first line of a chapter. */
@@ -167,6 +182,87 @@ export const ATKINSON_HYPERLEGIBLE: TypeFamily = {
     'for readers with low vision. Letters that are easily taken for one another are drawn to differ.',
 };
 
+/** What makes the x-height of a hand 0.43 em. */
+interface Hand {
+  name: string;
+  file: string;
+  scale: number;
+  wordSpace?: number;
+  /** Weights for text and for strong emphasis, if the font has them. */
+  weights?: [text: number, strong: number];
+  note?: string;
+}
+
+export function handwriting({ name, file, scale, wordSpace, weights, note }: Hand): TypeFamily {
+  const face: FaceSpec = weights ? { file, scale, weight: weights[0] } : { file, scale };
+  const strong: FaceSpec = weights ? { ...face, weight: weights[1] } : face;
+  return {
+    name,
+    generic: 'sans-serif',
+    hand: true,
+    faces: {
+      roman: face,
+      italic: face,
+      bold: strong,
+      boldItalic: strong,
+      display: face,
+      mono: MONO,
+    },
+    ...(wordSpace ? { wordSpace } : {}),
+    ...(note ? { note } : {}),
+  };
+}
+
+export const PATRICK_HAND = handwriting({
+  name: 'Patrick Hand',
+  file: 'PatrickHand-Regular.ttf',
+  scale: 0.94,
+  note: 'This book is written in Patrick Hand, the tidy everyday print of its designer, Patrick Wagesreiter.',
+});
+
+/** Several forms of many letters take turns within a word. */
+export const MYNERVE = handwriting({
+  name: 'Mynerve',
+  file: 'Mynerve-Regular.ttf',
+  scale: 0.98,
+  note:
+    'This book is written in Mynerve, drawn by Carolina Short after her own quick print. Letters that ' +
+    'repeat within a word take different forms.',
+});
+
+export const CAVEAT = handwriting({
+  name: 'Caveat',
+  file: 'Caveat-wght.ttf',
+  scale: 1.14,
+  weights: [430, 700],
+  note:
+    'This book is written in Caveat, a brisk hand by Pablo Impallari. Its letters change with those ' +
+    'that stand beside them.',
+});
+
+export const CEDARVILLE = handwriting({
+  name: 'Cedarville Cursive',
+  file: 'CedarvilleCursive-Regular.ttf',
+  scale: 1.1,
+  wordSpace: 0.4,
+  note: 'This book is written in Cedarville Cursive, a joined hand by Kimberly Geswein.',
+});
+
+export const LA_BELLE_AURORE = handwriting({
+  name: 'La Belle Aurore',
+  file: 'LaBelleAurore-Regular.ttf',
+  scale: 1.13,
+  wordSpace: 0.4,
+  note: 'This book is written in La Belle Aurore, which Kimberly Geswein drew in the manner of old letters.',
+});
+
+export const MANSALVA = handwriting({
+  name: 'Mansalva',
+  file: 'Mansalva-Regular.ttf',
+  scale: 1.02,
+  note: 'This book is written in Mansalva, drawn by Carolina Short with a felt pen.',
+});
+
 export const defaultStyle: BookStyle = {
   trim: { width: 396, height: 594 },
   margins: { inner: 50, top: 62, outer: 64, bottom: 78 },
@@ -182,6 +278,8 @@ export const defaultStyle: BookStyle = {
   hyphenation: { enabled: true, minBefore: 2, minAfter: 3, maxConsecutive: 2, exceptions: [] },
   flow: 'optimal',
   runningHeads: { verso: 'author', recto: 'title' },
+  ink: {},
+  paper: 'plain',
   chapterStart: 'any',
   chapterSink: 9,
   dropCapLines: 3,
