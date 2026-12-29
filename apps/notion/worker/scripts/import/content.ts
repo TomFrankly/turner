@@ -11,9 +11,12 @@ const childrenOf = (block: BlockRequest): BlockRequest[] => block[block.type]?.c
 /** Notion shows numbered lists that start at another number than 1, but refuses to make any. */
 export const withoutStarts = (blocks: readonly BlockRequest[]): BlockRequest[] =>
   blocks.map((block) => {
-    const { list_start_index: _, children, ...body } = block[block.type]!;
-    if (children) body.children = withoutStarts(children);
-    return { ...block, [block.type]: body } as BlockRequest;
+    const { list_start_index: _, ...body } = block[block.type]!;
+    const children = childrenOf(block);
+    return {
+      ...block,
+      [block.type]: { ...body, ...(children.length > 0 && { children: withoutStarts(children) }) },
+    } as BlockRequest;
   });
 
 export const plural = (count: number, word: string): string =>

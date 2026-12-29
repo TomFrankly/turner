@@ -152,7 +152,7 @@ the rows. Nothing is drawn before all of it is there, so that programs are compi
 The shelves are shown before the large typeface has arrived. A book taken before the third row has been fetched waits for
 it in the hand. If the code cannot be fetched, the book goes back with a note, and the next book taken tries again.
 
-The desk is left out of the build.
+The study that surrounds books elsewhere is left out of the build. The writing desk of the filing cabinet is in it.
 
 Workers are blocked, so text is set on the block's own thread, in slices of a few milliseconds. Measured with a novel,
 Workers blocked and drawing switched off, the longest single task was 21 ms, or 66 ms with the processor slowed down four
