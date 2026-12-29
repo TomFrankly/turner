@@ -326,7 +326,7 @@ const LOOK = `
   border: 1px solid color-mix(in srgb, var(--gilt, #cfa85a) 35%, transparent);
   border-radius: 0.6rem;
   box-shadow: 0 0.5rem 1.6rem rgb(0 0 0 / 45%);
-  font-family: var(--turner-writing-font, 'EB Garamond', Georgia, serif);
+  font-family: 'Turner Serif', 'EB Garamond', Georgia, serif;
   font-size: 1rem;
   line-height: 1.3;
   -webkit-user-select: none;
