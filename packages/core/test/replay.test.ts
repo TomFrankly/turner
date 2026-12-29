@@ -184,6 +184,17 @@ it('changes code, captions and the title, and takes pictures and rules away', ()
   expect(other.sections[0]!.blocks).toHaveLength(4);
 });
 
+it('leaves nothing of new code that was deleted again', () => {
+  const code = { type: 'insert', id: 'new-1', after: 'a', parent: null, kind: 'code' } as const;
+  const next = after(
+    book(p('a', 'A')),
+    { ...code, text: 'x' },
+    { type: 'caption', id: 'new-1', base: [], inlines: says('Planting') },
+    { type: 'delete', id: 'new-1', base: says('x') },
+  );
+  expect(linesOf(next)).toEqual(['A']);
+});
+
 it('reads batches with mentions, and none with what it does not know', () => {
   const mention: Inline = {
     text: 'today',

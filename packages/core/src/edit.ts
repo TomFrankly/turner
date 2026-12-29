@@ -299,6 +299,7 @@ function planChange(
       if (edit.language !== undefined) added.language = edit.language;
     } else if (edit.type === 'delete') {
       plan.steps = plan.steps.filter((step) => step !== added);
+      captions.delete(id);
       closeUp(plan.steps, added);
       for (const step of plan.steps) {
         if (step.parent !== id) continue;
