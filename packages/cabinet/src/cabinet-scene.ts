@@ -841,7 +841,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       if (spread.open) this.dismiss(spread);
       // Nobody waits for one that is held while another folder is looked at.
       const held =
-        spread.pull === pull && id !== null && spread.sheets.some((each) => each.hand?.out);
+        spread.pull === pull &&
+        id !== null &&
+        spread.sheets.some(({ hand }) => hand?.out && hand.share === 1);
       if (options.immediate || held) this.vanish(spread);
     }
     if (!pull || folder === null || id === null) {

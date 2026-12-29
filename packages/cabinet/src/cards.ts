@@ -2,6 +2,7 @@ import type { CoverImage } from '@turner/cover';
 import type { DrawerPlan } from '@turner/library';
 import { type Context2D, type Rect, Sheet } from '@turner/shelf/parts';
 import {
+  Color,
   InstancedBufferAttribute,
   InstancedMesh,
   MeshStandardMaterial,
@@ -27,6 +28,8 @@ export function paperMaterial(): MeshStandardMaterial {
   return material;
 }
 
+const WHITE = new Color('#fff');
+
 /** As many pieces of paper as the sheet has cells, `cells` telling which is whose. */
 export function papers(
   size: { width: number; height: number },
@@ -41,6 +44,8 @@ export function papers(
   geometry.setAttribute('cell', new InstancedBufferAttribute(cells, 4));
   const mesh = new InstancedMesh(geometry, material, count);
   mesh.receiveShadow = true;
+  // Some of it is tinted. All of it has a colour, so that it shares one program on the GPU.
+  for (let i = 0; i < count; i++) mesh.setColorAt(i, WHITE);
   return mesh;
 }
 

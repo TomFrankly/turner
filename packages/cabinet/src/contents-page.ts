@@ -21,7 +21,7 @@ const DATES = '#7b5146';
 const RULES = '#a9bdd6';
 const PAPER = '#f7f1e3';
 /** What a line that is pointed at is multiplied by. */
-const MARKED = new Color('#fbeec2').convertSRGBToLinear();
+const MARKED = new Color('#f9e3a0');
 const PLAIN = new Color(1, 1, 1);
 /** Of the letters, from the edges of the sheet, cm. */
 const MARGIN = { left: 1.5, right: 1.3 };
