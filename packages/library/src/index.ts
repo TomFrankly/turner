@@ -18,6 +18,7 @@ export {
   type FilingTag,
   type FolderPlan,
 } from './file.ts';
+export type { Filer } from './filer.ts';
 export { bindingOf, deriveSize, estimatePageCount, isPamphlet } from './size.ts';
 export { CLOTHS, deriveColor, parseColor } from './color.ts';
 export { authorSurname, compareTitles, sortTitle } from './names.ts';
