@@ -7,6 +7,13 @@ import type { BlockTree } from './read-blocks.ts';
 export interface Book {
   meta: { title: string; author: string; language: string };
   sections: { id: string; title?: string; blocks: { type: string }[] }[];
+  edits?: EditLedger;
+}
+
+/** Which edits of readers are in a book: the last batch of each client, and the IDs of the blocks they added. */
+export interface EditLedger {
+  done: Record<string, number>;
+  made: Record<string, string>;
 }
 
 type Title = Extract<PageObjectResponse['properties'][string], { type: 'title' }>;
@@ -14,15 +21,19 @@ type Title = Extract<PageObjectResponse['properties'][string], { type: 'title' }
 /** The Worker may read more than the readers of a page can, so what belongs to other pages stays out. */
 const options = { ownContentOnly: true };
 
-/** @param images copies of the page's images, by the ID of the block. Of other images only the captions are kept. */
+/**
+ * @param images copies of the page's images, by the ID of the block. Of other images only the captions are kept.
+ * @param editable whether the book names the blocks it is from, so that readers can change them
+ */
 export function toBook(
   blocks: BlockTree[],
   title?: Title,
   images: ReadonlyMap<string, BookImage> = new Map(),
+  editable = false,
 ): Book {
   const page = title && { properties: { title } };
   const imageSource = (_: string, { id }: { id?: string }) => images.get(id ?? '') ?? null;
-  return notionToBook({ page, blocks }, {}, { ...options, imageSource }) as Book;
+  return notionToBook({ page, blocks }, {}, { ...options, editable, imageSource }) as Book;
 }
 
 /** The images that were uploaded to the page and would be in its book, in order. */

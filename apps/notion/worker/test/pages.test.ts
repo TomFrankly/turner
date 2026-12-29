@@ -102,7 +102,7 @@ describe('reading a page', () => {
         caption: [],
       }),
     ]);
-    expect(await publishPage(client(), 'page', 'Book')).toBe('published');
+    expect(await publishPage(client(), 'page', { book: 'Book' })).toBe('published');
     const { body } = api.uploads.get('upload-1')!;
     expect(JSON.parse(body).meta.title).toBe('On a linked page');
     expect(body).toContain('Boats');
@@ -209,7 +209,7 @@ describe('publishing', () => {
     };
     const pages = { page: row('Brief', [mine]) };
     api = await notionApi(pages);
-    const publish = () => publishPage(client(), 'page', 'Book');
+    const publish = () => publishPage(client(), 'page', { book: 'Book' });
     const names = () => pages.page.properties.Book.files.map(({ name }: { name: string }) => name);
 
     api.setBody('page', [block('paragraph', 'Three short words')]);
@@ -237,8 +237,8 @@ describe('publishing', () => {
       other: { ...row('Diary'), properties },
       loose: { ...row('Loose'), parent: { type: 'workspace', workspace: true } },
     });
-    expect(await publishPage(client(), 'other', 'Book')).toBe('ignored');
-    expect(await publishPage(client(), 'loose', 'Book')).toBe('ignored');
+    expect(await publishPage(client(), 'other', { book: 'Book' })).toBe('ignored');
+    expect(await publishPage(client(), 'loose', { book: 'Book' })).toBe('ignored');
     expect(api.requests.every((request) => request.startsWith('GET /v1/pages/'))).toBe(true);
   });
 });
@@ -258,7 +258,7 @@ describe('images', () => {
       file: { url: `${api.url}/files/${name}?signature=${Math.random()}` },
       caption: caption ? [richText(caption)] : [],
     });
-  const publish = () => publishPage(client(), 'page', 'Book');
+  const publish = () => publishPage(client(), 'page', { book: 'Book' });
 
   async function open(files: ReturnType<typeof row>[] = []) {
     const page = row('Regatta', files);
@@ -325,7 +325,7 @@ describe('images', () => {
     expect(page.attached()).toEqual([
       ...theirs,
       expect.objectContaining({ name: expect.stringMatching(/\.json$/) }),
-      second,
+      expect.objectContaining({ name: second!.name }),
     ]);
     api.setBody('page', []);
     expect(await publish()).toBe('empty');

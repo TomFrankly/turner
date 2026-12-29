@@ -16,6 +16,7 @@ import {
   applyEdits,
   editedPage,
   notionToBook,
+  Refused,
   type NotionBlock,
   type NotionPen,
   type NotionRichText,
@@ -511,6 +512,20 @@ describe('batches', () => {
       batch(1, [type('b1', 'Same, says B', base)], 'b'),
     ]);
     expect(page.lines).toEqual(['Same, says A', 'Same, says B']);
+  });
+
+  it('are not held up by what Notion refuses', async () => {
+    page.set(p('One'), p('Two'));
+    page.before = (call) => {
+      if (
+        /^(update|trash)|^insert page$/.test(call) &&
+        page.calls.filter((c) => c === call).length < 3
+      )
+        throw new Refused('400');
+    };
+    await apply([batch(1, [type('b1', 'One, mine'), drop('b2')])]);
+    expect(page.lines).toEqual(['One', 'Two', 'One, mine']);
+    expect(ledger.done.a).toBe(1);
   });
 
   it('share their place with what others write there', () => {

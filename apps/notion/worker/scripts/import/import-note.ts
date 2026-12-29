@@ -207,7 +207,7 @@ async function complete(
 
 /** Attaches the text for the block as the Worker would. */
 async function attach(notion: Client, page: string): Promise<string> {
-  const published = await publishPage(notion, page, noteProperties.book);
+  const published = await publishPage(notion, page, { book: noteProperties.book, edits: 'Edits' });
   return {
     published: ', text attached',
     unchanged: '',

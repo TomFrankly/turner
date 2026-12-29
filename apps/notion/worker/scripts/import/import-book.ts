@@ -189,7 +189,7 @@ async function finish(notion: Client, page: string, blocks: BlockRequest[]): Pro
   const found: BlockTree[] = await readBlocks(notion, page);
   if (compare(blocks, found).kind !== 'complete')
     throw new Refusal('its page does not have the whole text. Run the import again');
-  const published = await publishPage(notion, page, 'Book');
+  const published = await publishPage(notion, page, { book: 'Book', edits: 'Edits' });
   const same =
     JSON.stringify(toBook(found).sections) === JSON.stringify(toBook(asRead(blocks)).sections);
   return (

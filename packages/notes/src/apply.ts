@@ -16,9 +16,13 @@ import {
 import { isOwnContent } from './convert.ts';
 import { canEdit, original, says, takenFrom, writeText, type Taken } from './edit-text.ts';
 import { rawInlines, type Reading } from './inline.ts';
+import { ENGLISH } from './options.ts';
 import { bareId, bodyOf, childrenOf, richText, type NotionBlock } from './notion.ts';
 
-/** What is asked of Notion. Every ID is one of the page's blocks, or of the page itself. */
+/** Thrown where Notion will not do what it is asked, however often. */
+export class Refused extends Error {}
+
+/** What is asked of Notion. Any other error than `Refused` ends the work, to be tried again. Every ID is one of the page's blocks, or of the page itself. */
 export interface NotionPen {
   /** The block as it is now; `undefined` if it is gone or in the trash. */
   read(id: string): Promise<NotionBlock | undefined>;
@@ -70,7 +74,8 @@ export async function applyEdits(
   batches: readonly EditBatch[],
   ledger: EditLedger,
   pen: NotionPen,
-  reading: Reading,
+  /** As the book was made. */
+  reading: Reading = { language: 'en', linkedPage: ENGLISH.linkedPage },
 ): Promise<EditCounts> {
   const counts: EditCounts = { changed: 0, copied: 0, kept: 0 };
   const byClient = new Map<string, EditBatch[]>();
@@ -178,9 +183,8 @@ class Run {
       if (sameRuns(this.#words(block), inlines)) return;
       const text = writeText(inlines, from, this.#taken);
       if (text.length <= MOST_ITEMS) {
-        await pen.update(block.id!, { [block.type!]: { rich_text: text } });
-        this.counts.changed++;
-        return;
+        const body = { [block.type!]: { rich_text: text } };
+        if (await this.#allowed(() => pen.update(block.id!, body))) return;
       }
     }
     // Notion's version stays, and the reader's is put after it.
@@ -207,8 +211,8 @@ class Run {
       return;
     }
     if (bodyOf(block).checked === checked) return;
-    await this.#context.pen.update(block.id!, { to_do: { checked } });
-    this.counts.changed++;
+    if (!(await this.#allowed(() => this.#context.pen.update(block.id!, { to_do: { checked } }))))
+      this.counts.kept++;
   }
 
   /** Notion cannot change the type of a block, so another takes its place. */
@@ -230,12 +234,19 @@ class Run {
       id,
       null,
     );
-    // From here on whatever is meant for the old block goes to the new one, also if the next requests fail.
+    // From here on whatever is meant for the old block goes to the new one.
     ledger.made[id] = next!;
-    const now = await pen.read(block.id!);
-    // Someone may have been writing in it.
-    if (now && !now.has_children && says(now, [words], reading)) await pen.trash(block.id!);
-    this.counts.changed++;
+    try {
+      const now = await pen.read(block.id!);
+      // Someone may have been writing in it.
+      if (now && !now.has_children && says(now, [words], reading))
+        await this.#allowed(() => pen.trash(block.id!));
+    } catch (error) {
+      // The next attempt has to find the old block, to remove it, unless only the answer was lost.
+      const left = await pen.read(block.id!).catch(() => block);
+      if (left) delete ledger.made[id];
+      throw error;
+    }
   }
 
   async #delete(id: string, known: Inline[][]): Promise<void> {
@@ -249,8 +260,19 @@ class Run {
       this.counts.kept++;
       return;
     }
-    await pen.trash(block.id!);
+    if (!(await this.#allowed(() => pen.trash(block.id!)))) this.counts.kept++;
+  }
+
+  /** @returns whether Notion did it */
+  async #allowed(request: () => Promise<void>): Promise<boolean> {
+    try {
+      await request();
+    } catch (error) {
+      if (error instanceof Refused) return false;
+      throw error;
+    }
     this.counts.changed++;
+    return true;
   }
 
   /** Adds the new blocks, those that follow each other at once. */
@@ -301,7 +323,7 @@ class Run {
     else
       for (let i = 0; i < blocks.length; i += MOST_BLOCKS) {
         const part = blocks.slice(i, i + MOST_BLOCKS);
-        const made = await pen.insert(around, part, before);
+        const made = await this.#added(around, part, before);
         ids.push(...made);
         onMade(ids);
         made.forEach((id, j) => this.#remember({ ...part[j]!, id }, around));
@@ -309,6 +331,33 @@ class Run {
         this.counts.changed += made.length;
       }
     return ids;
+  }
+
+  /** The words matter more than how they look, and that more than where they are. */
+  async #added(
+    around: string,
+    blocks: Record<string, unknown>[],
+    before?: string | null,
+  ): Promise<string[]> {
+    const { pen } = this.#context;
+    const plain = (type?: string) =>
+      blocks.map((block) => {
+        const kind = type ?? (block.type as string);
+        const { checked } = bodyOf(block);
+        return { type: kind, [kind]: { rich_text: plainText(block), ...ticked(kind, checked) } };
+      });
+    const attempts = [
+      () => pen.insert(around, blocks, before),
+      () => pen.insert(around, plain(), before),
+      () => pen.insert(this.#page.id, plain('paragraph')),
+    ];
+    for (const attempt of attempts.slice(0, -1))
+      try {
+        return await attempt();
+      } catch (error) {
+        if (!(error instanceof Refused)) throw error;
+      }
+    return attempts.at(-1)!();
   }
 
   #place(
@@ -430,7 +479,13 @@ const TYPES_OF_TEXT = new Set([
 ]);
 const CONVERTIBLE = TYPES_OF_TEXT;
 
-const ticked = (type: string, checked: boolean) => (type === 'to_do' ? { checked } : {});
+const plainText = (block: NotionBlock): Record<string, unknown>[] =>
+  richText(bodyOf(block).rich_text).map((item) => ({
+    type: 'text',
+    text: { content: item.text?.content ?? item.equation?.expression ?? '@' },
+  }));
+
+const ticked = (type: string, checked = false) => (type === 'to_do' ? { checked } : {});
 
 /** Whether an insert comes right after the last of the others. */
 const follows = (insert: Insert, chain: readonly Insert[]): boolean =>

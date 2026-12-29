@@ -96,7 +96,7 @@ it('makes a row, and does nothing the second time', async () => {
 
 it('attaches the text so that the Worker has nothing left to do', async () => {
   await run();
-  expect(await publishPage(client(), Object.keys(pages)[0]!, 'Book')).toBe('unchanged');
+  expect(await publishPage(client(), Object.keys(pages)[0]!, { book: 'Book' })).toBe('unchanged');
 });
 
 it('fills in only what a row leaves empty', async () => {

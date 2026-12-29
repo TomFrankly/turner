@@ -98,7 +98,7 @@ const isImageName = (name: string | undefined): boolean => name?.startsWith('pag
 
 /** The length in words that `src/pages/publish.ts` put in the name of a page's text; `undefined` for other files. */
 export function wordsIn(name: string | undefined): number | undefined {
-  const words = name?.match(/^page-[0-9a-f]+-(\d+)\.json$/)?.[1];
+  const words = name?.match(/^page-[0-9a-f]+-(\d+)(?:-edited)?\.json$/)?.[1];
   return words === undefined ? undefined : Number(words);
 }
 

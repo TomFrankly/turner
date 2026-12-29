@@ -25,7 +25,8 @@ export async function bundleNotes(): Promise<string> {
         // The Markdown parser stays behind, since the Worker reads blocks.
         load: (id) =>
           id === `\0${entry}`
-            ? `export { estimateLength, isOwnContent, notionToBook } from '@turner/notes';`
+            ? `export { applyEdits, editedPage, estimateLength, isOwnContent, notionToBook, Refused } from '@turner/notes';
+               export { pendingBatches, readBatches, writeBatches } from '@turner/core';`
             : undefined,
       },
     ],

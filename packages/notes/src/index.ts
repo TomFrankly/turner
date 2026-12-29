@@ -11,6 +11,7 @@ import { leadingTitle, makeSections, sameTitle } from './sections.ts';
 export { bookToBlocks, type BlockRequest, type TextRequest } from './pack.ts';
 export {
   applyEdits,
+  Refused,
   editedPage,
   type EditCounts,
   type EditedPage,

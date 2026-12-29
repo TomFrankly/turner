@@ -20,6 +20,7 @@ export function block(type: string, body: string | Json, children: Json[] = []):
     [type]: content,
     has_children: children.length > 0,
     children,
+    created_time: new Date().toISOString(),
   };
 }
 
@@ -123,7 +124,8 @@ export async function notionApi(
         .writeHead(status, { 'content-type': 'application/json', ...headers })
         .end(JSON.stringify(value));
     if (url.pathname.startsWith('/files/')) {
-      const file = files.get(url.pathname.slice('/files/'.length));
+      const name = url.pathname.slice('/files/'.length);
+      const file = files.get(name) ?? uploads.get(name)?.data;
       return response.writeHead(file ? 200 : 403).end(file);
     }
     if (throttled > 0) {
@@ -169,7 +171,12 @@ export async function notionApi(
     }
     if (kind === 'blocks' && action === 'children' && request.method === 'PATCH') {
       const added = stored(json.children);
-      setBody(id!, [...(children.get(id!) ?? []), ...added]);
+      const all = [...(children.get(id!) ?? [])];
+      const { type = 'end', after_block: after } = json.position ?? {};
+      const at = all.findIndex((block) => block.id === after?.id);
+      if (after && at < 0) return refuse('no such block to put them after');
+      all.splice(type === 'start' ? 0 : after ? at + 1 : all.length, 0, ...added);
+      setBody(id!, all);
       return send({ object: 'list', results: added, has_more: false, next_cursor: null });
     }
     if (kind === 'pages' && request.method === 'POST') {
@@ -210,13 +217,59 @@ export async function notionApi(
         next_cursor: more ? String(start + pageSize) : null,
       });
     }
-    if (kind === 'pages' && request.method === 'GET')
-      return send({ object: 'page', id, ...pages[id!] });
+    if (kind === 'blocks') {
+      const found = known.get(id!);
+      const [parent, siblings] =
+        [...children].find(([, blocks]) => blocks.some((block) => block.id === id)) ?? [];
+      if (!found || !siblings)
+        return send({ object: 'error', status: 404, code: 'object_not_found', message: 'No' }, 404);
+      if (request.method === 'DELETE') {
+        const left = siblings.filter((block) => block !== found);
+        setBody(parent!, left);
+      } else if (request.method === 'PATCH') {
+        const body = json[found.type] as Json | undefined;
+        if (!body) return refuse(`not a ${found.type}`);
+        try {
+          checkBlocks([{ type: found.type, [found.type]: body }]);
+        } catch (error) {
+          return refuse((error as Error).message);
+        }
+        Object.assign(
+          found[found.type],
+          stored([{ type: found.type, [found.type]: body }])[0]![found.type],
+        );
+      }
+      const { children: _, ...rest } = found;
+      return send(rest);
+    }
+    if (kind === 'pages' && request.method === 'GET') {
+      const page = structuredClone(pages[id!]!);
+      // An uploaded file is given out at an address of its own.
+      for (const { files: attached = [] } of Object.values(page.properties) as Json[])
+        for (const file of attached as Json[])
+          if (file.type === 'file_upload') {
+            file.file = { url: `http://${request.headers.host}/files/${file.file_upload.id}` };
+            file.type = 'file';
+            delete file.file_upload;
+          }
+      return send({ object: 'page', id, ...page });
+    }
     if (kind === 'pages') {
       if (json.erase_content) setBody(id!, []);
       if (json.icon) pages[id!]!.icon = json.icon;
-      for (const [name, value] of Object.entries((json.properties ?? {}) as Json))
-        Object.assign(pages[id!]!.properties[name], value);
+      for (const [name, value] of Object.entries((json.properties ?? {}) as Json) as [
+        string,
+        Json,
+      ][])
+        if (value.rich_text) {
+          try {
+            checkBlocks([{ type: 'paragraph', paragraph: value }]);
+          } catch (error) {
+            return refuse((error as Error).message);
+          }
+          const [text] = stored([{ type: 'paragraph', paragraph: { ...value } }]);
+          Object.assign(pages[id!]!.properties[name], text!.paragraph);
+        } else Object.assign(pages[id!]!.properties[name], value);
       return send({ object: 'page', id, ...pages[id!] });
     }
     if (kind === 'file_uploads' && !id) {

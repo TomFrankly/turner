@@ -3,13 +3,27 @@ import { WebhookVerificationError, type Worker } from '@notionhq/workers';
 import { j } from '@notionhq/workers/schema-builder';
 import { publishPage, type PublishResult } from './publish.ts';
 
-/** Name of the Files property that a data source needs for its pages to be readable as books. */
-const property = process.env.BOOK_PROPERTY || 'Book';
+/**
+ * Names of the properties that a data source needs for its pages to be readable as books: one of type Files; and for
+ * readers to be able to write in them, one of type Text.
+ */
+const properties = {
+  book: process.env.BOOK_PROPERTY || 'Book',
+  edits: process.env.EDITS_PROPERTY || 'Edits',
+};
 
 /** How long one run of `bindPages` keeps starting new pages, milliseconds. */
 const budget = 40_000;
 
-const events = new Set(['page.created', 'page.content_updated', 'page.undeleted']);
+const events = new Set([
+  'page.created',
+  'page.content_updated',
+  'page.undeleted',
+  'page.locked',
+  'page.unlocked',
+]);
+/** Sent for every change of a property, those that the Worker makes included, so only edits of readers count. */
+const editEvent = 'page.properties_updated';
 
 /**
  * Turns pages into books that the block can fetch. A block cannot read the body of a page, nor call its Worker, and
@@ -37,8 +51,10 @@ export function addPageBooks(worker: Worker): void {
             'Not signed by Notion, or WEBHOOK_VERIFICATION_TOKEN is wrong',
           );
         const { type, entity } = body as { type?: string; entity?: { id: string; type: string } };
-        if (!type || !events.has(type) || entity?.type !== 'page') continue;
-        console.log(`${entity.id}: ${await publishPage(notion, entity.id, property)}`);
+        const ifEdited = type === editEvent;
+        if (!type || !(ifEdited || events.has(type)) || entity?.type !== 'page') continue;
+        const result = await publishPage(notion, entity.id, properties, { ifEdited });
+        console.log(`${entity.id}: ${result}`);
       }
     },
   });
@@ -70,7 +86,7 @@ export function addPageBooks(worker: Worker): void {
         });
         for (const { id } of rows.results) {
           try {
-            results[await publishPage(notion, id, property)]++;
+            results[await publishPage(notion, id, properties)]++;
           } catch (error) {
             results.failed++;
             console.error(`${id}: ${error instanceof Error ? error.message : error}`);
