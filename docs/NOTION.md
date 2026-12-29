@@ -72,8 +72,10 @@ npm run import -- --data-source <id> ../../../books/*/book.json
 - `--covers 541,11` also fills in **Display**: `Cover` for the books with these Gutenberg IDs, `Spine` for the others.
 - After a book.json has changed, its page counts as having other content. Import that file alone with `--replace`.
 - The text is attached to the **Book** property exactly as the Worker would do it, so imported books can be read before
-  the Worker has a token or a webhook. Import before subscribing the webhook, to save it needless runs.
+  the Worker has a token or a webhook. Import before subscribing the webhook, to save it needless runs, and then with
+  `--fast`. Otherwise the import [keeps a pace](#imports-and-the-webhook).
 - Requests run one at a time, and wait for as long as Notion asks.
+- Numbered lists that start at another number than 1 start at 1, since Notion refuses to make any others.
 
 Paragraphs are packed into as few blocks as possible, separated by blank lines: a block holds 100 pieces of text of
 2,000 characters each. _Middlemarch_ is 210 blocks instead of 4,825, written in 5 requests. That matters on Notion's
@@ -275,8 +277,28 @@ The text of the note.
   skipped, unfinished pages are completed, and only empty properties and icons are filled in. A page with anything else on
   it is reported and left alone, unless `--replace` is given, which erases it first.
 - A text that was changed in the file counts as other content. A note that was given another title becomes a new page.
-- The text is attached to **Book** at once, so notes can be read before the Worker runs. Import before subscribing the
-  webhook.
+- A numbered list that starts at another number than 1 starts at 1, since Notion refuses to make any others.
+- The text is attached to **Book** at once, so notes can be read before the Worker runs.
+
+### Imports and the webhook
+
+Notion lets a workspace have [60 webhook calls a minute and 600 an hour](https://developers.notion.com/workers/reference/limits),
+and refuses more. An imported page causes about three: it is made, its text arrives, and its **Book** is attached. At
+full speed, 200 notes take four minutes and go far beyond that. No run of the Worker fails, but Notion counts the refused
+calls as errors and pauses the subscription because of a high error rate. From then on the Worker hears of no changes to
+pages. What readers write still arrives if the block calls [`editsWaiting`](#the-call-to-the-worker).
+
+- **By default both imports write at most 13 pages a minute and 133 an hour**, which leaves a third of the calls for
+  everything else. They say beforehand how long that takes if all pages are to be written: over an hour for 200. Up to 13 pages go at
+  once. Pages that are there already do not count, and an import can be stopped and run again.
+- `--fast` does not wait. Use it before the webhook is subscribed, or while its subscription is paused. The import
+  attaches every text itself, so nothing is missed by that, except what people change in the meantime.
+- **To resume**, open the **Webhooks** tab of the connection in Notion's developer settings and make the subscription
+  active again. If an import caused the pause, wait until it is done.
+- Do not count on Notion sending later what it refused, or what happened during the pause.† Run
+  [`bindPages`](#set-up-) for each data source, until the cursor is `null`: it publishes the pages whose books are out of date,
+  carries out what waits in **Edits**, and leaves the others alone. If it has to publish very many, their **Book** changes
+  cause a call each as well.
 
 ## Deploy
 

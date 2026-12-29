@@ -5,6 +5,7 @@ import { Client } from '@notionhq/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { importNotes, type Settings } from '../scripts/import-notes.ts';
 import { noteBlocks } from '../scripts/import/note-blocks.ts';
+import { Pace } from '../scripts/import/pace.ts';
 import { readNote, readNotes } from '../scripts/import/note-files.ts';
 import { block, notionApi, richText } from './notion-api.ts';
 
@@ -255,6 +256,40 @@ it('stops when the connection has no access', async () => {
   api.fail({ request: /^POST \/v1\/pages$/, status: 403, code: 'restricted_resource' });
   expect(await run()).toBe(5);
   expect(Object.keys(pages)).toHaveLength(0);
+});
+
+it('makes a list that starts later an ordinary one', async () => {
+  write({ 'w1.md': weekly('2026-01-05') + '\n4. Rope\n5. Tar\n\n   7. Pitch\n' });
+  expect(await run()).toBe(0);
+  const id = Object.keys(pages).find(
+    (id) => pages[id]!.properties.Date?.date?.start === '2026-01-05',
+  )!;
+  expect(outline(api.childrenOf(id)).slice(1)).toEqual([
+    'numbered_list_item: Rope',
+    ['numbered_list_item: Tar', ['numbered_list_item: Pitch']],
+  ]);
+  expect(await run()).toBe(0);
+  expect(lines.slice(-5).every((line) => line.endsWith('is there already'))).toBe(true);
+});
+
+it('takes a turn for each page it writes, and none for the others', async () => {
+  let turns = 0;
+  const clock = { now: () => (turns++, 0), sleep: async () => {} };
+  const count = async (settings: Settings = {}) => {
+    turns = 0;
+    await run({ pace: new Pace(undefined, clock), ...settings });
+    return turns / 2; // The time is looked at before and after.
+  };
+  expect(await count({ dryRun: true })).toBe(0);
+  expect(await count()).toBe(5);
+  expect(await count()).toBe(0);
+  const id = idOf('Beans: a trial');
+  pages[id]!.icon = null;
+  api.setBody(id, api.childrenOf(id).slice(0, 3));
+  expect(await count()).toBe(1);
+  pages[id]!.properties.Book.files = [];
+  expect(await count()).toBe(1);
+  expect(pages[id]!.properties.Book.files).toHaveLength(1);
 });
 
 it('writes text as Notion takes it', () => {

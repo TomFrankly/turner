@@ -6,6 +6,7 @@ import type { Book } from '@turner/core';
 import { connect, endsAll, messageOf, openSource, Refusal } from './import/connection.ts';
 import { batches, countBlocks, plural } from './import/content.ts';
 import { checked, importBook, type Options, type Target } from './import/import-book.ts';
+import { forecast, Pace } from './import/pace.ts';
 import { identifier, missing } from './import/properties.ts';
 
 const usage = `Usage: npm run import -- --data-source <id> [options] <book.json> ...
@@ -17,9 +18,12 @@ those that were interrupted are completed. The token of the connection is read f
   --dry-run           only says what would be done; without NOTION_API_TOKEN, only how large the books are
   --covers <ids>      fills in Display: Cover for the books with these Gutenberg IDs, as in 541,11, and Spine for others
   --replace           overwrites pages that have other content
+  --fast              does not wait. Only if no webhook hears of the pages, or Notion may pause it
   --help`;
 
-export interface Settings extends Options {
+export interface Settings extends Omit<Options, 'pace'> {
+  /** Holds back what is written, for the sake of a webhook that hears of it. */
+  pace?: Pace;
   dataSource?: string;
   log?: (line: string) => void;
 }
@@ -28,16 +32,20 @@ export interface Settings extends Options {
 export async function importBooks(
   notion: Client | undefined,
   files: readonly string[],
-  { dataSource, log = console.log, ...options }: Settings,
+  { dataSource, log = console.log, pace, ...options }: Settings,
 ): Promise<number> {
   const books = files.map((file) => JSON.parse(readFileSync(file, 'utf8')) as Book);
   const target =
     notion && dataSource ? await openTarget(notion, dataSource, { log, ...options }) : undefined;
+  const expected = pace && target && !options.dryRun && forecast(books.length);
+  if (expected) log(expected);
   let failed = 0;
   for (const [i, book] of books.entries()) {
     const name = `${i + 1}/${books.length}  ${book.meta.title}`;
     try {
-      log(`${name}: ${target ? await importBook(target, book, options) : sizeOf(book)}`);
+      log(
+        `${name}: ${target ? await importBook(target, book, { ...options, pace: pace?.once() }) : sizeOf(book)}`,
+      );
     } catch (error) {
       failed++;
       log(`${name}: FAILED, ${messageOf(error)}`);
@@ -77,6 +85,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
       'dry-run': { type: 'boolean', default: false },
       covers: { type: 'string' },
       replace: { type: 'boolean', default: false },
+      fast: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
   });
@@ -96,6 +105,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
       dataSource: values['data-source'],
       dryRun: values['dry-run'],
       replace: values.replace,
+      pace: values.fast ? undefined : new Pace(console.log),
       covers: values.covers?.split(','),
     });
     if (failed > 0) process.exitCode = 1;

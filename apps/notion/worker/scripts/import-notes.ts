@@ -12,6 +12,7 @@ import {
   type NoteOptions,
 } from './import/import-note.ts';
 import { readNotes } from './import/note-files.ts';
+import { forecast, Pace } from './import/pace.ts';
 import type { Schema } from './import/properties.ts';
 
 const usage = `Usage: npm run import-notes -- --notes <id> --tags <id> [options] <directory>
@@ -23,9 +24,12 @@ skipped, and those that were interrupted are completed. The token of the connect
   --tags <id>   the data source of tags
   --dry-run     only says what would be done; without NOTION_API_TOKEN, only reads the files
   --replace     overwrites pages of notes that have other content
+  --fast        does not wait. Only if no webhook hears of the pages, or Notion may pause it
   --help`;
 
-export interface Settings extends NoteOptions {
+export interface Settings extends Omit<NoteOptions, 'pace'> {
+  /** Holds back what is written, for the sake of a webhook that hears of it. */
+  pace?: Pace;
   notes?: string;
   tags?: string;
   log?: (line: string) => void;
@@ -35,12 +39,14 @@ export interface Settings extends NoteOptions {
 export async function importNotes(
   notion: Client | undefined,
   directory: string,
-  { notes: notesId, tags: tagsId, log = console.log, ...options }: Settings,
+  { notes: notesId, tags: tagsId, log = console.log, pace, ...options }: Settings,
 ): Promise<number> {
   const { tags, notes } = readNotes(directory);
   const cabinet =
     notion && notesId && tagsId ? await openCabinet(notion, notesId, tagsId, log) : undefined;
   const total = tags.length + notes.length;
+  const expected = pace && cabinet && !options.dryRun && forecast(total);
+  if (expected) log(expected);
   const tagIds = new Map<string, string>();
   const lost = new Set<string>();
   let at = 0;
@@ -65,7 +71,7 @@ export async function importNotes(
     const goesOn = await attempt(`Tag ${tag.title}`, async () => {
       if (!cabinet) return 'to be a tag';
       lost.add(tag.title);
-      const { id, done } = await importTag(cabinet, tag, options);
+      const { id, done } = await importTag(cabinet, tag, { ...options, pace: pace?.once() });
       lost.delete(tag.title);
       if (id) tagIds.set(tag.title, id);
       return done;
@@ -77,7 +83,7 @@ export async function importNotes(
       if (!cabinet) return `${sizeOf(note)}, ${note.tags.join(', ') || 'no tags'}`;
       const missing = note.tags.filter((tag) => lost.has(tag));
       if (missing.length > 0) throw new Refusal(`without the tag ${missing.join(', ')}`);
-      return importNote(cabinet, note, tagIds, options);
+      return importNote(cabinet, note, tagIds, { ...options, pace: pace?.once() });
     });
     if (!goesOn) return failed;
   }
@@ -115,6 +121,7 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
       tags: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
       replace: { type: 'boolean', default: false },
+      fast: { type: 'boolean', default: false },
       help: { type: 'boolean', default: false },
     },
   });
@@ -131,7 +138,13 @@ if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   }
   try {
     const notion = auth ? connect(auth) : undefined;
-    const failed = await importNotes(notion, positionals[0]!, { notes, tags, dryRun, replace });
+    const failed = await importNotes(notion, positionals[0]!, {
+      notes,
+      tags,
+      dryRun,
+      replace,
+      pace: values.fast ? undefined : new Pace(console.log),
+    });
     if (failed > 0) process.exitCode = 1;
   } catch (error) {
     console.error(messageOf(error));

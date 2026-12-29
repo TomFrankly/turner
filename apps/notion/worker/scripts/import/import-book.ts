@@ -11,7 +11,15 @@ import { publishPage } from '../../src/pages/publish.ts';
 import { readBlocks, type BlockTree } from '../../src/pages/read-blocks.ts';
 import { toBook } from '../../src/pages/to-book.ts';
 import { Refusal } from './connection.ts';
-import { asRead, batches, compare, countBlocks, plural, type PageState } from './content.ts';
+import {
+  asRead,
+  batches,
+  compare,
+  countBlocks,
+  plural,
+  withoutStarts,
+  type PageState,
+} from './content.ts';
 import {
   bookValues,
   identifier,
@@ -36,6 +44,8 @@ export interface Options {
   covers?: readonly string[];
   /** Milliseconds before trying again after a failure. */
   patience?: number;
+  /** Awaited before a page is written to, however often. */
+  pace?: () => Promise<void>;
 }
 
 /** After this many failures in a row, writing a book is given up. */
@@ -52,6 +62,7 @@ export async function importBook(target: Target, book: Book, options: Options): 
 
   if (!row) {
     if (options.dryRun) return `would make a row with ${size}`;
+    await options.pace?.();
     // The first blocks go with the page, so that there is no moment at which it is empty.
     const page = await notion.pages.create({
       parent: { type: 'data_source_id', data_source_id: dataSource },
@@ -73,6 +84,7 @@ export async function importBook(target: Target, book: Book, options: Options): 
   }
   const empty = onlyEmpty(values, row.properties);
   if (options.dryRun) return plan(state, blocks, Object.keys(empty), size);
+  if (Object.keys(empty).length > 0 || state.kind !== 'complete') await options.pace?.();
   if (Object.keys(empty).length > 0)
     await notion.pages.update({ page_id: row.id, properties: empty } as Update);
   if (replaces) {
@@ -108,7 +120,7 @@ function plan(state: PageState, blocks: BlockRequest[], empty: string[], size: s
 
 /** The book's blocks, once it is certain that no word is lost in them. */
 export function checked(book: Book): BlockRequest[] {
-  const blocks = bookToBlocks(book);
+  const blocks = withoutStarts(bookToBlocks(book));
   const words = (value: unknown): string =>
     [...JSON.stringify(value).matchAll(/"text":"((?:[^"\\]|\\.)*)"/g)]
       .map(([, text]) => text)

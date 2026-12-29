@@ -8,6 +8,14 @@ const BYTES = 450_000;
 
 const childrenOf = (block: BlockRequest): BlockRequest[] => block[block.type]?.children ?? [];
 
+/** Notion shows numbered lists that start at another number than 1, but refuses to make any. */
+export const withoutStarts = (blocks: readonly BlockRequest[]): BlockRequest[] =>
+  blocks.map((block) => {
+    const { list_start_index: _, children, ...body } = block[block.type]!;
+    if (children) body.children = withoutStarts(children);
+    return { ...block, [block.type]: body } as BlockRequest;
+  });
+
 export const plural = (count: number, word: string): string =>
   `${count} ${word}${count === 1 ? '' : 's'}`;
 

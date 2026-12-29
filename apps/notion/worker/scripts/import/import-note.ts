@@ -22,6 +22,8 @@ export interface NoteOptions {
   replace?: boolean;
   /** Milliseconds before trying again after a failure. */
   patience?: number;
+  /** Awaited before a page is written to, however often. */
+  pace?: () => Promise<void>;
 }
 
 type Creation = Parameters<Client['pages']['create']>[0];
@@ -37,7 +39,7 @@ export const colourProperty = 'Colour';
 export async function importTag(
   { notion, tags }: Cabinet,
   tag: TagFile,
-  { dryRun }: NoteOptions,
+  { dryRun, pace }: NoteOptions,
 ): Promise<{ id?: string; done: string }> {
   const values: Values = { [titleOf(tags.schema)]: { title: text(tag.title) } };
   if (tag.color && tags.schema[colourProperty]?.type === 'rich_text')
@@ -45,8 +47,10 @@ export async function importTag(
   const rows = await named(notion, tags, tag.title);
   if (rows.length > 1) throw new Refusal(`${rows.length} tags have this title`);
   const [row] = rows;
-  if (row) return { id: row.id, done: await fillIn(notion, row, values, tag.icon, dryRun) };
+  if (row)
+    return { id: row.id, done: await fillIn(notion, row, values, tag.icon, { dryRun, pace }) };
   if (dryRun) return { done: 'would make its page' };
+  await pace?.();
   const page = await notion.pages.create({
     parent: { type: 'data_source_id', data_source_id: tags.id },
     properties: values,
@@ -80,6 +84,7 @@ export async function importNote(
 
   if (!row) {
     if (options.dryRun) return `would make a page with ${size}`;
+    await options.pace?.();
     // The first blocks go with the page, so that there is no moment at which it is empty.
     const [first = []] = batches(shallow(blocks));
     const page = await notion.pages.create({
@@ -101,16 +106,23 @@ export async function importNote(
       throw new Refusal('its page has pages or databases inside. Move them before replacing it');
   }
   const count = missing?.reduce((sum, gap) => sum + countBlocks(gap.blocks), 0) ?? 0;
-  const filled = await fillIn(notion, row, values, note.icon, options.dryRun);
+  const filled = await fillIn(notion, row, values, note.icon, options);
   if (options.dryRun) {
     if (!missing) return `would replace the content of its page with ${size}; ${filled}`;
     return count > 0 ? `would add ${plural(count, 'block')}; ${filled}` : filled;
   }
+  if (!missing || count > 0 || lacksBook(row)) await options.pace?.();
   if (!missing) await notion.pages.update({ page_id: row.id, erase_content: true });
   if (!missing || count > 0) await complete(notion, row.id, blocks, options);
   const done = !missing ? `replaced, ${size}` : count > 0 ? `added ${plural(count, 'block')}` : '';
   return [done, filled].filter(Boolean).join('; ') + (await attach(notion, row.id));
 }
+
+/** Whether the text is still to be attached. */
+const lacksBook = ({ properties }: PageObjectResponse): boolean => {
+  const book = properties[noteProperties.book];
+  return book?.type === 'files' && book.files.length === 0;
+};
 
 export const sizeOf = ({ blocks }: NoteFile): string => plural(countBlocks(blocks), 'block');
 
@@ -125,8 +137,8 @@ async function fillIn(
   notion: Client,
   row: PageObjectResponse,
   values: Values,
-  icon?: string,
-  dryRun?: boolean,
+  icon: string | undefined,
+  { dryRun, pace }: NoteOptions,
 ): Promise<string> {
   const properties = onlyEmpty(values, row.properties);
   const names = Object.keys(properties);
@@ -134,6 +146,7 @@ async function fillIn(
   if ('icon' in missing) names.push('its icon');
   if (names.length === 0) return 'is there already';
   if (dryRun) return `would fill in ${names.join(', ')}`;
+  await pace?.();
   await notion.pages.update({ page_id: row.id, properties, ...missing } as Update);
   return `filled in ${names.join(', ')}`;
 }

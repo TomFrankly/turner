@@ -77,8 +77,8 @@ const DETAILS: Record<string, (body: any, children: readonly NotionBlock[]) => J
   heading_3: () => ({}),
   heading_4: () => ({}),
   bulleted_list_item: () => ({}),
-  numbered_list_item: ({ list_start_index: start = 1 }) =>
-    start === 1 ? {} : { list_start_index: start },
+  // Notion refuses to make a list that starts at another number than 1.
+  numbered_list_item: () => ({}),
   to_do: ({ checked = false }) => ({ checked }),
   toggle: () => ({}),
   quote: () => ({}),

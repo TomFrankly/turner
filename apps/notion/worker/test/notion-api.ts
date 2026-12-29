@@ -84,6 +84,7 @@ function checkBlocks(blocks: Json[], depth = 0, width = 0): number {
         if ((text.link?.url.length ?? 0) > 2000) throw new Error('more than 2000 in a URL');
       }
     }
+    if ('list_start_index' in body) throw new Error('list_start_index should be not present');
     count += 1 + checkBlocks(body.children ?? [], depth + 1);
     if (child.type === 'table_row' && depth === 0 && body.cells.length !== width)
       throw new Error('not as wide as the table');

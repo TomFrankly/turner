@@ -94,6 +94,22 @@ it('makes a row, and does nothing the second time', async () => {
   expect(lines.at(-1)).toBe('1/1  Tides 7: was there already');
 });
 
+it('makes a list that starts later an ordinary one', async () => {
+  const book = sample();
+  const item = { blocks: [{ type: 'paragraph', inlines: [{ text: 'Rope' }] }] };
+  book.sections[0]!.blocks.push({
+    type: 'list',
+    marker: 'number',
+    start: 4,
+    items: [item],
+  } as never);
+  expect(await run({}, [book])).toBe(0);
+  const list = api
+    .childrenOf(Object.keys(pages)[0]!)
+    .find(({ type }) => type === 'numbered_list_item');
+  expect(list!.numbered_list_item.rich_text[0].plain_text).toBe('Rope');
+});
+
 it('attaches the text so that the Worker has nothing left to do', async () => {
   await run();
   expect(await publishPage(client(), Object.keys(pages)[0]!, { book: 'Book' })).toBe('unchanged');
