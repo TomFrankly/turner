@@ -45,8 +45,9 @@ export class FilingCabinet implements Furniture {
   watch({ caption, place, sound }: FurnitureEvents): void {
     this.scene.addEventListener('hover', ({ what, label, book, anchor }) => {
       if (!what) return caption(null);
-      const detail = book ? designNotebook(book).words.date : notes(this.#countOf(what));
-      caption({ ...(book && { id: book.id }), title: label, ...(detail && { detail }), anchor });
+      const detail = book?.title ? designNotebook(book).words.date : this.#detailOf(what);
+      const title = this.#nameOf(what, label);
+      caption({ ...(book?.title && { id: book.id }), title, ...(detail && { detail }), anchor });
     });
     this.scene.addEventListener('motion', ({ kind, strength }) => sound(kind, strength));
     this.#browser.addEventListener('placechange', place);
@@ -72,7 +73,7 @@ export class FilingCabinet implements Furniture {
 
   get within(): string[] {
     const { place } = this;
-    if (place.level === 'room') return [];
+    if (place.level === 'room' || place.drawerId === null) return [];
     const drawer = this.#drawer(place.drawerId);
     const folder =
       place.level === 'folder' && drawer?.folders.find(({ id }) => id === place.folderId);
@@ -117,21 +118,33 @@ export class FilingCabinet implements Furniture {
   }
 
   #describe({ target, label, count }: CabinetItem, canRead: (book: ShelfBook) => boolean): string {
+    if (target.kind === 'blank') return NEW_NOTE;
+    if (target.kind === 'label')
+      return target.drawerId === null ? NEW_DRAWER : `Rename the drawer ${label}`;
     if (target.kind !== 'notebook') return `${label}, ${target.kind}, ${notes(count)}`;
     const book = this.scene.book(target.bookId);
     return `${label}${!book || canRead(book) ? '' : ' (cover only)'}`;
+  }
+
+  #nameOf(target: CabinetTarget, label: string): string {
+    if (target.kind === 'blank') return NEW_NOTE;
+    if (target.kind !== 'label') return label;
+    return target.drawerId === null ? NEW_DRAWER : 'Rename';
   }
 
   #drawer(id: string) {
     return this.scene.filing.drawers.find((drawer) => drawer.id === id);
   }
 
-  #countOf(target: CabinetTarget): number {
+  /** What there is to say about it, beside its name. */
+  #detailOf(target: CabinetTarget): string {
+    if (target.kind === 'notebook' || target.kind === 'blank' || target.kind === 'label') return '';
     const drawer = this.#drawer(target.drawerId);
-    if (target.kind === 'drawer') return drawer?.count ?? 0;
-    if (target.kind === 'notebook') return 1;
-    return drawer?.folders.find(({ id }) => id === target.folderId)?.bookIds.length ?? 0;
+    if (target.kind === 'drawer') return notes(drawer?.count ?? 0);
+    return notes(drawer?.folders.find(({ id }) => id === target.folderId)?.bookIds.length ?? 0);
   }
 }
 
+const NEW_NOTE = 'New note';
+const NEW_DRAWER = 'New drawer';
 const notes = (count: number) => (count === 1 ? '1 note' : `${count || 'no'} notes`);
