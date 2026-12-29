@@ -420,7 +420,8 @@ describe('comments on words', () => {
           expect(comments()).toEqual({ a: 'remark' });
           expect(property()).toBe('');
         }
-  });
+    // Eight runs, each with the waits of a claim and of a retry.
+  }, 30_000);
 
   it('go, and the words are saved, if Notion does not show or change the Markdown', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
