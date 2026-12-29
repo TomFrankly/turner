@@ -127,6 +127,11 @@ export class CameraRig {
     this.visit = { pose, share, rate: this.still ? Infinity : 1 / seconds };
   }
 
+  /** How much there is of a pose from outside in the present one, 0 to 1. */
+  get away(): number {
+    return this.visit ? MathUtils.smootherstep(this.visit.share, 0, 1) : 0;
+  }
+
   /** Distance from the eye to what it looks at, cm. */
   get focusDistance(): number {
     return this.pose.distance.value * this.offset.zoom.value;
