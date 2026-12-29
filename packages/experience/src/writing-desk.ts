@@ -1,14 +1,17 @@
 import { BankersLamp, type Beam, FountainPen } from '@turner/scene/desk-things';
 import { Joiner, Walnut } from '@turner/shelf/parts';
 import {
+  Box3,
   Color,
   Group,
   MathUtils,
   Mesh,
+  type Object3D,
   type PerspectiveCamera,
   Quaternion,
   Raycaster,
   type Scene,
+  SpotLight,
   type Texture,
   Vector2,
   Vector3,
@@ -20,7 +23,16 @@ const HEIGHT = 74;
 /** Where a notebook is read: far enough from the middle for a folder to lie open there. */
 const PLACE = new Vector3(-128, 0, 6);
 /** From the spine of the notebook. */
-const LAMP = { x: -25, z: -13, turn: 0.24, scale: 0.8 };
+const LAMP = { x: -19.2, z: 0, turn: 1.5, scale: 0.53 };
+/** Even on both pages, whose left upper corner is below it. Shadows are those of what is lower than the glass. */
+const LIGHT = {
+  from: new Vector3(-17.6, 49.6, -9.9),
+  to: new Vector3(-3.9, 0, -4.2),
+  near: 37.5,
+  far: 140,
+};
+/** What there is of the lamp from side to side, from behind to the front and up, from the spine of the notebook, cm. */
+export const LAMP_BOX = new Box3(new Vector3(-25.6, 0, -7.1), new Vector3(-13.6, 20, 7.3));
 /** For an open folder, from behind on the right; the lamp is out of its reach. */
 const OVERHEAD = new Vector3(46, 105, -52);
 const FOLDER_LIGHT: Beam = {
@@ -42,6 +54,8 @@ const REACH = 190;
 
 /** The room that the desk stands in. */
 export interface DeskSurroundings {
+  /** Holds its lights: the sun through the windows, and a lamp in the evening. */
+  readonly object: Object3D;
   readonly environment: Texture | null;
   readonly environmentIntensity: number;
 }
@@ -76,6 +90,8 @@ export class WritingDesk extends Group {
   /** Where the nib is wanted, in the space of `bookAnchor`; undefined for a pen that is put down. */
   #nib: Vector3 | undefined;
   #strokes = 0;
+  /** Lights of the room, and what they are for everything else. */
+  readonly #dimmed = new Map<SpotLight, number>();
   #time = 0;
 
   constructor(options: WritingDeskOptions) {
@@ -85,7 +101,7 @@ export class WritingDesk extends Group {
     this.#wood.roughness = 0.56;
     const timber = new Mesh(joinery(), this.#wood);
     timber.castShadow = timber.receiveShadow = true;
-    this.lamp = new BankersLamp(options);
+    this.lamp = new BankersLamp({ ...options, beam: LIGHT });
     this.lamp.switch(options.lit, { immediate: true });
     this.lamp.position.set(LAMP.x, 0, LAMP.z);
     this.lamp.rotation.y = LAMP.turn;
@@ -110,15 +126,28 @@ export class WritingDesk extends Group {
   light(scene: Scene, near: number): void {
     const { surroundings, lamp } = this;
     if (!surroundings) return;
+    this.#shadeFromRoom();
     scene.environment = surroundings.environment;
     this.localToWorld(FOLDER_LIGHT.from.copy(OVERHEAD));
     this.getWorldPosition(FOLDER_LIGHT.to);
+    // In the evening the room adds next to nothing.
+    FOLDER_LIGHT.intensity = MathUtils.lerp(
+      54_000,
+      42_000,
+      Math.min(1, surroundings.environmentIntensity / 0.7),
+    );
     lamp.lend(FOLDER_LIGHT, 1 - MathUtils.smoothstep(near, 0.2, 0.8));
     const sitting = surroundings.environmentIntensity * 0.5 + 0.12 * lamp.level;
     // What is carried from the one to the other passes through the light of neither.
     const between = 1 + 1.8 * near * (1 - near);
     scene.environmentIntensity =
       MathUtils.lerp(surroundings.environmentIntensity, sitting, near) * between;
+  }
+
+  /** Call when what `light` was for is drawn. */
+  unlight(): void {
+    for (const [light, intensity] of this.#dimmed) light.intensity = intensity;
+    this.#dimmed.clear();
   }
 
   /**
@@ -152,6 +181,27 @@ export class WritingDesk extends Group {
     this.pen.dispose();
     this.traverse((object) => object instanceof Mesh && object.geometry.dispose());
     this.#wood.dispose();
+  }
+
+  /**
+   * The wider the view of the cabinets, the wider the sun and the lamp there shine, in the end on the desk too, where
+   * paper would then be lit twice. So there are none for a reader who looks at the desk.
+   */
+  #shadeFromRoom(): void {
+    this.unlight();
+    const { camera } = this.#options;
+    const eye = this.worldToLocal(camera.getWorldPosition(new Vector3()));
+    const ahead = this.worldToLocal(camera.localToWorld(new Vector3(0, 0, -1))).sub(eye);
+    if (ahead.y >= 0 || eye.y <= 0) return;
+    const seen = eye.addScaledVector(ahead, -eye.y / ahead.y);
+    const beside = Math.max(Math.abs(seen.x) - TOP.width / 2, Math.abs(seen.z) - TOP.depth / 2);
+    const share = MathUtils.smoothstep(beside, 0, 60);
+    if (share === 1) return;
+    this.surroundings!.object.traverse((light) => {
+      if (!(light instanceof SpotLight) || light === this.lamp.light) return;
+      this.#dimmed.set(light, light.intensity);
+      light.intensity *= share;
+    });
   }
 
   #rest(position: Vector3, quaternion: Quaternion): void {

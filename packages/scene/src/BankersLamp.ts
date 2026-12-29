@@ -27,11 +27,6 @@ import { Spring } from './spring.ts';
 const SHADE = { half: 13.4, radius: 6.9, flat: 0.84, y: 29.5, z: 3.2, tilt: 0.16, square: 0.42 };
 /** How far the glass goes on below its widest part, radians. */
 const SKIRT = 0.16;
-/**
- * The light comes from above the glass that throws it, and from nearer to what it falls on. From where the bulb is, the
- * near side of a page would get several times as much as the far side.
- */
-const SOURCE = { x: 8, y: 62, z: 6 };
 /** Seconds for a tap on the chain. */
 const TUG = 0.32;
 
@@ -53,6 +48,12 @@ export interface Beam {
 }
 
 export interface BankersLampOptions {
+  /**
+   * Where its light comes from and falls, in the space that the lamp stands in, whatever its own size. Best from above the
+   * glass that throws it, and from nearer to what it falls on: from where the bulb is, the near side of a page would get
+   * several times as much as the far side.
+   */
+  beam: Pick<Beam, 'from' | 'to' | 'near' | 'far'>;
   /** Pixels each way of its shadows. */
   shadowMap: number;
 }
@@ -66,6 +67,7 @@ export class BankersLamp extends Group {
   readonly light: SpotLight;
   #lent: Beam | undefined;
   #share = 1;
+  readonly #beam: BankersLampOptions['beam'];
   readonly #brass = new MeshStandardMaterial({
     color: new Color(0.68, 0.46, 0.2),
     metalness: 1,
@@ -74,15 +76,26 @@ export class BankersLamp extends Group {
   readonly #glass = new MeshStandardMaterial({
     color: new Color(0.008, 0.115, 0.058),
     roughness: 0.09,
-    emissive: new Color(0.008, 0.3, 0.115),
+    emissive: new Color(0.012, 0.3, 0.09),
     emissiveIntensity: 0,
     emissiveMap: glow(),
+  });
+  /** Too thin for highlights as sharp as those of the glass, which would be single pixels. */
+  readonly #edge = new MeshStandardMaterial({
+    color: new Color(0.008, 0.115, 0.058),
+    roughness: 0.5,
+    emissive: new Color(0.012, 0.3, 0.09),
+    emissiveIntensity: 0,
   });
   readonly #milk = new MeshStandardMaterial({
     color: new Color(0.86, 0.82, 0.72),
     roughness: 0.6,
     emissive: new Color(1, 0.76, 0.46),
     emissiveIntensity: 0,
+    // Faces seen from the side have depths at the edges of pixels that reach through the glass.
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 1,
   });
   readonly #chain: Mesh;
   /** Larger than the lamp, for fingers. */
@@ -93,6 +106,7 @@ export class BankersLamp extends Group {
   constructor(options: BankersLampOptions) {
     super();
     this.name = 'lamp';
+    this.#beam = options.beam;
     const add = (geometry: BufferGeometry, material: MeshStandardMaterial, shadow = true) => {
       const mesh = new Mesh(geometry, material);
       mesh.castShadow = shadow;
@@ -102,10 +116,11 @@ export class BankersLamp extends Group {
     };
     add(merge(foot(), arm(), finial()), this.#brass);
 
-    // Neither casts a shadow: they are below the light.
-    const outside = add(merge(shade(0), rim()), this.#glass, false);
+    // None of these casts a shadow: they are below the light.
+    const outside = add(shade(0), this.#glass, false);
+    const edge = add(rim(), this.#edge, false);
     const inside = add(turnedInside(shade(0.28)), this.#milk, false);
-    for (const part of [outside, inside]) {
+    for (const part of [outside, edge, inside]) {
       part.position.set(0, SHADE.y, SHADE.z);
       part.rotation.x = SHADE.tilt;
     }
@@ -197,11 +212,11 @@ export class BankersLamp extends Group {
       (material as MeshStandardMaterial).dispose();
     }
     this.#glass.emissiveMap?.dispose();
-    for (const material of [this.#brass, this.#glass, this.#milk]) material.dispose();
+    for (const material of [this.#brass, this.#glass, this.#edge, this.#milk]) material.dispose();
   }
 
   #aim(): void {
-    const { light } = this;
+    const { light, parent } = this;
     const { camera } = light.shadow;
     const lent = this.#lent;
     if (lent) {
@@ -213,19 +228,26 @@ export class BankersLamp extends Group {
       ({ near: camera.near, far: camera.far } = lent);
       return;
     }
-    light.position.set(SOURCE.x, SOURCE.y, SOURCE.z);
-    light.target.position.set(23, 0, 17);
+    const { from, to, near, far } = this.#beam;
+    this.updateWorldMatrix(true, false);
+    for (const [object, place] of [
+      [light, from],
+      [light.target, to],
+    ] as const) {
+      object.position.copy(place);
+      parent?.localToWorld(object.position);
+      this.worldToLocal(object.position);
+    }
     light.color.setRGB(1, 0.86, 0.67);
     [light.angle, light.penumbra, light.decay] = [0.74, 0.95, DECAY];
-    // From below the glass, which would otherwise be in the way.
-    camera.near = SOURCE.y - SHADE.y + 5;
-    camera.far = 140;
+    [camera.near, camera.far] = [near, far];
   }
 
   #shine(): void {
     const level = this.#lit.value;
     this.light.intensity = this.#share * (this.#lent?.intensity ?? INTENSITY * level);
-    this.#glass.emissiveIntensity = 0.85 * level;
+    this.#glass.emissiveIntensity = 0.55 * level;
+    this.#edge.emissiveIntensity = 0.12 * level;
     this.#milk.emissiveIntensity = 2.4 * level;
   }
 }
@@ -378,7 +400,7 @@ function glow(): DataTexture {
     for (let x = 0; x < width; x++) {
       const along = Math.cos(((x + 0.5) / width) * Math.PI);
       const over = Math.sin(((y + 0.5) / height) * Math.PI);
-      const level = (0.2 + 0.8 * Math.exp(-((along / 0.62) ** 2))) * (0.42 + 0.58 * over ** 1.6);
+      const level = (0.1 + 0.9 * Math.exp(-((along / 0.55) ** 2))) * (0.22 + 0.78 * over ** 1.8);
       data.fill(Math.round(255 * level ** (1 / 2.2)), 4 * (y * width + x), 4 * (y * width + x) + 3);
       data[4 * (y * width + x) + 3] = 255;
     }

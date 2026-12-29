@@ -3,6 +3,7 @@ import {
   type BookExtent,
   type CameraPose,
   CameraRig,
+  fitPoints,
   fitRect,
   frameView,
   type Framing,
@@ -12,7 +13,7 @@ import {
 } from '@turner/scene/rig';
 import { Euler, MathUtils, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import type { LibraryStage } from './library-stage.ts';
-import type { WritingDesk } from './writing-desk.ts';
+import { LAMP_BOX, type WritingDesk } from './writing-desk.ts';
 
 /** The cabinet goes on moving for so long after the reader has sat down, s: drawers and notebooks find their places. */
 const AFTER = 0.8;
@@ -22,6 +23,9 @@ const UNSEEN = 5e-5;
 const IN_SIGHT = 0.3;
 /** Share of the way at either end on which the eye leaves the notebook, or finds it. */
 const ENDS = 0.22;
+
+/** The most by which an open notebook is out of the middle of the picture, cm. */
+const ASIDE = 6.5;
 
 /**
  * The reader's eye on its way between a cabinet and the desk in the same room, and there. One camera shows it all, so
@@ -208,7 +212,7 @@ export class Carry {
   }
 }
 
-/** Views of a notebook under the lamp, which stands to the left behind it. */
+/** Views of a notebook under the lamp, which stands to the left of it. */
 export function frameAtDesk(
   view: StudyView,
   aspect: number,
@@ -219,22 +223,32 @@ export function frameAtDesk(
   if (view === 'close') return frameView(view, aspect, book, side);
   const portrait = MathUtils.smoothstep(1.3 - aspect, 0, 0.75);
   if (view === 'reading') {
-    // Less from above than elsewhere, for as much of the lamp as there is room for.
-    return fitRect(
-      { minX: -w, maxX: w, minZ: -h / 2 - 7 * (1 - portrait), maxZ: h / 2, y: thickness * 0.6 },
-      { pitch: MathUtils.degToRad(64), yaw: 0, distance: h * 3.1 },
+    // Less from above than elsewhere, and with room behind the book, for the lamp to be seen.
+    const pitch = MathUtils.degToRad(64);
+    const framing = fitRect(
+      { minX: -w, maxX: w, minZ: -h / 2 - 5.6 * (1 - portrait), maxZ: h / 2, y: thickness * 0.6 },
+      // From further away, what stands up is not that much larger than what lies on the desk.
+      { pitch, yaw: 0, distance: h * MathUtils.lerp(4.5, 3.1, portrait) },
       aspect,
       { width: 0.9, height: 0.92 },
     );
+    // All the room that there is beside the book is given to the lamp.
+    const nearest = framing.distance + (framing.target.z - h / 2) * Math.cos(pitch);
+    const half = nearest * Math.tan(MathUtils.degToRad(framing.fov / 2)) * aspect;
+    framing.target.x -= MathUtils.clamp(half * 0.96 - w, 0, ASIDE) * (1 - portrait);
+    return framing;
   }
-  return fitRect(
-    {
-      minX: MathUtils.lerp(-32, -15, portrait),
-      maxX: w + MathUtils.lerp(8, 3, portrait),
-      minZ: -h / 2 - 26,
-      maxZ: h / 2,
-      y: 0,
-    },
+  const { min, max } = LAMP_BOX;
+  // A narrow picture has only a part of it, for the notebook to be larger.
+  const left = MathUtils.lerp(min.x, max.x - 7, portrait);
+  const lamp = [left, max.x].flatMap((x) =>
+    [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new Vector3(x, y, z))),
+  );
+  // Shut, its middle is at the origin. The pen is on the right.
+  const right = w / 2 + MathUtils.lerp(16, 2, portrait);
+  const notebook = [-h / 2, h / 2].map((z) => new Vector3(right, 0, z));
+  return fitPoints(
+    [...notebook, ...lamp],
     { pitch: MathUtils.degToRad(46), yaw: MathUtils.degToRad(5), fov: 34 },
     aspect,
     { width: 0.86, height: 0.8 },

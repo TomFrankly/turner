@@ -158,6 +158,7 @@ export class LibraryStage {
     this.furniture.desk?.light(this.scene, atDesk);
     this.#pipeline.vignette = this.furniture.scene.mood === 'evening' ? 0.5 : 0.3;
     this.#pipeline.render(dt);
+    this.furniture.desk?.unlight();
     return true;
   }
 

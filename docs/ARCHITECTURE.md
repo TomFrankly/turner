@@ -225,6 +225,8 @@ carried notebook in view. Its lamp is the only spotlight with shadows
 beside that of the window. While the reader is at the cabinet or at a folder, that light is lent to the folder on the table
 (`BankersLamp.lend`), so that one more costs nothing. Its shadow map has 512 to 2048 pixels each way, by quality, and is
 drawn anew only when something under it moves. The light of the room is turned down on the way to the desk.
+The sun and the evening lamp of the cabinets are out for a reader who looks at the desk. An open notebook is to the right of
+the middle by as much as there is room, for the lamp to be in the picture (`frameAtDesk`).
 
 **New notes and drawers** are offered if the host passes a `filer` that can make them; its methods are looked up each time
 the books are set and after each rejection, whose message is shown to the reader. A title is drawn on a cover (`NewNote`) or

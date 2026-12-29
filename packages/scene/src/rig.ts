@@ -2,6 +2,7 @@
 export { CameraRig, type CameraPose, type FrameView } from './CameraRig.ts';
 export {
   eyeDirection,
+  fitPoints,
   fitRect,
   frameView,
   type BookExtent,

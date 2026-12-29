@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from 'three';
+import { Box3, MathUtils, Vector3 } from 'three';
 
 export type StudyView = 'desk' | 'reading' | 'close';
 export type PageSide = 'left' | 'right';
@@ -42,7 +42,23 @@ export interface Rect {
  * distance. Perspective makes the near edge larger than the far one, so this is solved by iteration.
  */
 export function fitRect(
-  rect: Rect,
+  { minX, maxX, minZ, maxZ, y }: Rect,
+  pose: Parameters<typeof fitPoints>[1],
+  aspect: number,
+  fill: { width: number; height: number },
+): Framing {
+  const corners = [
+    new Vector3(minX, y, minZ),
+    new Vector3(maxX, y, minZ),
+    new Vector3(minX, y, maxZ),
+    new Vector3(maxX, y, maxZ),
+  ];
+  return fitPoints(corners, pose, aspect, fill);
+}
+
+/** The same for any points, of which the first is as high as what the eye is to look at. */
+export function fitPoints(
+  points: readonly Vector3[],
   pose: { pitch: number; yaw: number } & ({ fov: number } | { distance: number }),
   aspect: number,
   fill: { width: number; height: number },
@@ -52,20 +68,15 @@ export function fitRect(
   const toEye = eyeDirection(pose.pitch, pose.yaw);
   const right = new Vector3(Math.cos(pose.yaw), 0, -Math.sin(pose.yaw));
   const up = new Vector3().crossVectors(toEye, right);
-  const target = new Vector3((rect.minX + rect.maxX) / 2, rect.y, (rect.minZ + rect.maxZ) / 2);
-  const corners = [
-    new Vector3(rect.minX, rect.y, rect.minZ),
-    new Vector3(rect.maxX, rect.y, rect.minZ),
-    new Vector3(rect.minX, rect.y, rect.maxZ),
-    new Vector3(rect.maxX, rect.y, rect.maxZ),
-  ];
+  const target = new Box3().setFromPoints([...points]).getCenter(new Vector3());
+  target.y = points[0]!.y;
   const offset = new Vector3();
   for (let pass = 0; pass < 24; pass++) {
     let minU = Infinity;
     let maxU = -Infinity;
     let minV = Infinity;
     let maxV = -Infinity;
-    for (const corner of corners) {
+    for (const corner of points) {
       offset.subVectors(corner, target);
       const depth = distance - offset.dot(toEye);
       const u = offset.dot(right) / (depth * tanY * aspect);
