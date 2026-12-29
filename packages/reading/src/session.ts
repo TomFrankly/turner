@@ -147,6 +147,8 @@ export interface PageWriter {
   reset(): void;
 }
 
+const keepFocus = (event: Event): void => event.preventDefault();
+
 interface Volume {
   book: BookObject;
   layout: Layout;
@@ -425,6 +427,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
 
   /** Gives the clicks on the pages to a writer, or takes them back. */
   set writer(writer: PageWriter | null) {
+    const { element } = this.#options.host;
+    // A hand on the book, to turn a page or place the caret, takes the keyboard from nobody.
+    element.removeEventListener('mousedown', keepFocus);
+    if (writer) element.addEventListener('mousedown', keepFocus);
     this.#writer = writer;
     if (!writer) this.setMarks([]);
   }
