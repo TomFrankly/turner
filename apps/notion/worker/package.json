@@ -19,7 +19,7 @@
     "preview": "npm run notes && npm run sample && SAMPLE_NOTES=1 BUNDLE_BOOKS=1 npm run site && custom-blocks-dev-shell --port 5323",
     "typecheck": "npm run notes && tsc --noEmit && tsc -p block",
     "test": "npm run notes && vitest run",
-    "deploy": "test ! -e .env && npm run notes && npm run site && ntn workers deploy --no-git"
+    "deploy": "test ! -e .env && npm run notes -- --deploy && npm run site && ntn workers deploy --no-git"
   },
   "dependencies": {
     "@notionhq/client": "5.35.2",

@@ -24,6 +24,8 @@ export interface PageDesk {
   write(edits: string): Promise<void>;
   /** Which edits are in the book that `read` told of last. */
   ledger(): Promise<EditLedger>;
+  /** Says that there is something new in the property. `isLast`: the reader may be about to leave. */
+  announce?(isLast: boolean): void;
 }
 
 export class NotSaved extends Error {
@@ -80,9 +82,12 @@ export class PageSaver implements BookSaver {
   /** Sends at once, going by what the page was like: there may be no time to ask. */
   flush(): void {
     const { edits } = this.#known ?? {};
-    if (edits === undefined || this.#state.kind === 'saved') return;
-    const next = this.#with(edits);
-    if (next !== undefined && next !== edits) this.#desk.write(next).catch(() => {});
+    if (edits !== undefined && this.#state.kind !== 'saved') {
+      const next = this.#with(withoutClaims(edits));
+      if (next !== undefined && this.#missing(edits).length > 0)
+        this.#desk.write(next).catch(() => {});
+    }
+    if (this.#outbox.all().length > 0) this.#desk.announce?.(true);
   }
 
   /** To be called when the page may have changed. Finds out what has arrived, and sends what has not. */
@@ -145,6 +150,7 @@ export class PageSaver implements BookSaver {
       return false;
     }
     await this.#desk.write(next);
+    this.#desk.announce?.(false);
     this.#known = { ...page, edits: next };
     return this.#missing(next).length === 0;
   }
@@ -174,6 +180,13 @@ export class PageSaver implements BookSaver {
     for (const listener of this.#listeners) listener(state);
   }
 }
+
+/** What a run of the Worker puts there while it works. By the time that this is written back, it may have gone. */
+const withoutClaims = (text: string): string =>
+  text
+    .split('\n')
+    .filter((line) => !line.startsWith('{"turner":"claim"'))
+    .join('\n');
 
 /** So that a long text pasted at once fits. */
 function parts(edits: readonly BookEdit[]): BookEdit[][] {

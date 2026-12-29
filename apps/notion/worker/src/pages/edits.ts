@@ -54,12 +54,16 @@ export function mergeLedgers(a: EditLedger, b: EditLedger): EditLedger {
 export const isEmptyLedger = ({ done, made }: EditLedger): boolean =>
   Object.keys(done).length + Object.keys(made).length === 0;
 
-/** Carries out edits on the blocks of the page. `ledger` says how far it came, also if it fails. */
+/**
+ * Carries out edits on the blocks of the page. `ledger` says how far it came, also if it fails.
+ * @param check is called right before anything is added, and throws if another run is at it
+ */
 export async function carryOut(
   notion: Client,
   pageId: string,
   batches: EditBatch[],
   ledger: EditLedger,
+  check: () => Promise<void>,
 ): Promise<void> {
   const page = async () => {
     const blocks = await readBlocks(notion, pageId);
@@ -86,6 +90,7 @@ export async function carryOut(
           : after === null
             ? { type: 'start' }
             : { type: 'after_block', after_block: { id: after } };
+      await check();
       const { results } = await refusable(
         notion.blocks.children.append({
           block_id: parent,

@@ -318,18 +318,17 @@ class Run {
   ): Promise<string[]> {
     const { pen } = this.#context;
     let { around, before } = this.#place(after, parent);
-    const ids = this.#alreadyMade(blocks, around, before);
-    if (ids.length > 0) onMade(ids);
-    else
-      for (let i = 0; i < blocks.length; i += MOST_BLOCKS) {
-        const part = blocks.slice(i, i + MOST_BLOCKS);
-        const made = await this.#added(around, part, before);
-        ids.push(...made);
-        onMade(ids);
-        made.forEach((id, j) => this.#remember({ ...part[j]!, id }, around));
-        if (before !== undefined) before = ids.at(-1)!;
-        this.counts.changed += made.length;
-      }
+    const ids: string[] = [];
+    for (let i = 0; i < blocks.length; i += MOST_BLOCKS) {
+      const part = blocks.slice(i, i + MOST_BLOCKS);
+      const there = this.#alreadyMade(part, around, before);
+      const made = there.length > 0 ? there : await this.#added(around, part, before);
+      ids.push(...made);
+      onMade(ids);
+      made.forEach((id, j) => this.#remember({ ...part[j]!, id }, around));
+      if (before !== undefined) before = ids.at(-1)!;
+      this.counts.changed += made.length - there.length;
+    }
     return ids;
   }
 

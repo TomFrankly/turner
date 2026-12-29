@@ -399,7 +399,8 @@ a block may change the properties of a page, with the reader's own access, but n
 
 1. The block keeps every change in the browser at once, and shows it from there at the next opening.
 2. It writes the change into **Edits**, as a line of text. Notion refuses this to readers who may not edit the page.
-3. Notion tells the Worker with `page.properties_updated`. This takes a moment, or a minute or more after another change.
+3. The block calls the Worker's webhook `editsWaiting` with the ID of the page, if it was built with its address. Notion
+   also tells the Worker with `page.properties_updated`, which takes a minute or more, and is enough by itself.
 4. The Worker changes the blocks of the page, publishes the book with a note of which changes are in it, and only then
    takes them out of **Edits**.
 5. The block finds the note in the new book and forgets its copy. If the changes are neither in **Edits** nor in the
@@ -414,6 +415,22 @@ a block may change the properties of a page, with the reader's own access, but n
 3. Deploy. In the block, match **Edits** under **Data access**, and allow the block to change pages, as each viewer who
    writes has to.
 4. Run `bindPages` once more. Books published before the property existed do not name the blocks they are from.
+
+5. For saving within seconds, look up the address of `editsWaiting` with `ntn workers webhooks list` and deploy again with
+   it, now and every later time: `EDITS_WEBHOOK_URL=<address> npm run deploy`. The block then asks to fetch from that host
+   too, so a workspace owner has to allow it like the file store, and each viewer approves the block again.†
+
+### The call to the Worker
+
+- The address is in the code of the block, for everyone who can open it, and names the workspace. Do not commit it.
+- So the call gives no right to anything. It holds a page's ID, and the Worker looks for itself whether **Edits** of that
+  page has something in it, which only someone who may edit the page can have put there. If not, that costs two requests.
+  A page out of the token's reach costs one, and a body that is no ID none.
+- Someone who abuses the address can use up the runs that Notion allows a workspace: 60 webhook calls a minute and 600 an
+  hour. Then Notion's own events may be held up as well. To stop it, deploy without the address and rename the webhook.
+- The block calls two seconds after the last change, at most every ten seconds, and after six calls once in 30 seconds;
+  at once when the reader leaves the book or the page. It cannot read the answer. Fewer than five people who write without
+  a rest for an hour reach Notion's limit, as its own events count too; what is refused waits for Notion's own event.
 
 ### What becomes of the page
 
@@ -438,9 +455,13 @@ a block may change the properties of a page, with the reader's own access, but n
 
 ### What can go wrong
 
-- Two runs at the same moment in different processes could both add the same new paragraph, as Notion offers no lock.
-  Nothing would be lost, but the paragraph would be there twice. So it would if a run is cut off at the wrong moment, and
-  the page is changed around the new paragraph before the next.
+- Notion offers no lock, and two runs may be at the same page. So a run writes a line of its own into **Edits**
+  (`{"turner":"claim",…}`), waits a second and a half, goes on only if the line is still there, and looks again before each
+  addition. A run that finds the line of another waits; a line left by a run that was cut off lapses after 45 seconds. The
+  same new paragraph could still be added twice if a request of one run is held up for longer than that second and a half.
+  Nothing would be lost.
+- So it could if a run is cut off right after an addition, and the page is changed around the new paragraph before the
+  next run, which otherwise recognizes it.
 - Between the Worker's last look at a block and its change lies a fraction of a second. What someone types in that block in
   Notion during it is written over, and is then only in the page's history.
 - Whether comments on a stretch of text survive when the API writes the text of the block is not documented.† The words

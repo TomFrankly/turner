@@ -7,6 +7,7 @@ import type {
   NotionDataSource,
 } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPage, NotionPageData } from '@notionhq/custom-blocks/pages';
+import { Bell } from './bell.ts';
 import { followRows } from './follow-rows.ts';
 import { Outbox, pagesWithEdits } from './outbox.ts';
 import { NotSaved, PageSaver, type PageDesk } from './page-saver.ts';
@@ -48,6 +49,7 @@ export interface LibrarySource {
   page(bookId: string): NotionPage | undefined;
   loadBook(bookId: string): Promise<Book>;
   saver(bookId: string): BookSaver | undefined;
+  flush(): void;
   loadImage(bookId: string, src: string): Promise<Blob>;
   coverUrl(bookId: string, failed?: string): Promise<string | undefined>;
   iconUrl(bookId: string, failed?: string): Promise<string | undefined>;
@@ -65,6 +67,7 @@ export class NotionLibrary implements LibrarySource {
   readonly #outboxes = new Map<string, Outbox>();
   /** For edits left from an earlier visit. */
   #hasLooked = false;
+  readonly #bell = new Bell();
   readonly #savers = new Map<string, PageSaver>();
 
   constructor(source: NotionDataSource, reach: { fromBothEnds?: boolean } = {}) {
@@ -102,6 +105,11 @@ export class NotionLibrary implements LibrarySource {
     return saver;
   }
 
+  /** Sends what readers have written and not yet sent. The page may be about to go. */
+  flush(): void {
+    for (const saver of this.#savers.values()) saver.flush();
+  }
+
   #outbox(bookId: string): Outbox {
     let outbox = this.#outboxes.get(bookId);
     if (!outbox) this.#outboxes.set(bookId, (outbox = new Outbox(bookId)));
@@ -127,6 +135,7 @@ export class NotionLibrary implements LibrarySource {
         const result = await page().updateByKey({ properties: { edits: editsValue(edits) } });
         if (result.status === 'error') throw notSaved(result.error);
       },
+      announce: (isLast) => this.#bell.ring(bookId, isLast),
     };
   }
 

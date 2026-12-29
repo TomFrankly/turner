@@ -102,6 +102,8 @@ export async function notionApi(
   /** Served at `/files/<name>`, as Notion's file store would. */
   const files = new Map<string, Buffer>();
   let throttled = 0;
+  /** How long a request is on its way, and its answer, milliseconds. */
+  let lag = () => 0;
   const children = new Map<string, Json[]>();
   const known = new Map<string, Json>();
   const register = (parent: string, blocks: Json[]) => {
@@ -118,11 +120,14 @@ export async function notionApi(
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url!, 'http://host');
     const data = await buffer(request);
+    const wait = () => new Promise((resolve) => setTimeout(resolve, lag()));
+    if (lag() > 0) await wait();
     requests.push(`${request.method} ${url.pathname}`);
-    const send = (value: Json, status = 200, headers = {}) =>
-      response
-        .writeHead(status, { 'content-type': 'application/json', ...headers })
-        .end(JSON.stringify(value));
+    const send = async (value: Json, status = 200, headers = {}) => {
+      const text = JSON.stringify(value);
+      if (lag() > 0) await wait();
+      response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(text);
+    };
     if (url.pathname.startsWith('/files/')) {
       const name = url.pathname.slice('/files/'.length);
       const file = files.get(name) ?? uploads.get(name)?.data;
@@ -307,6 +312,7 @@ export async function notionApi(
     childrenOf: (id: string) => children.get(id) ?? [],
     fail: (failure: Failure) => failures.push(failure),
     throttle: (times: number) => (throttled = times),
+    slow: (times: () => number) => (lag = times),
     close: () => server.close(),
   };
 }

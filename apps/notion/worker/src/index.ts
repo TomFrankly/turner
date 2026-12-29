@@ -1,5 +1,6 @@
 import { Worker } from '@notionhq/workers';
 import { booksHost, booksKey, coverHosts, filesHost, notesKey, tagsKey } from './config.ts';
+import { editsWebhook } from './generated/address.ts';
 import { addPageBooks } from './pages/index.ts';
 
 const worker = new Worker();
@@ -20,7 +21,9 @@ const source =
 const grants = (dataSources: string[], hosts: string[], writable: string) => [
   { action: 'page.update', resource: `data_source:${writable}` },
   ...dataSources.map((key) => ({ action: 'page.read', resource: `data_source:${key}` })),
-  ...hosts.filter((host) => host !== '').map((resource) => ({ action: 'network.fetch', resource })),
+  ...[...hosts, editsWebhook && new URL(editsWebhook).origin]
+    .filter((host) => host !== '')
+    .map((resource) => ({ action: 'network.fetch', resource })),
 ];
 
 /** Without it books can only be read. */

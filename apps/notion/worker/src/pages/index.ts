@@ -1,4 +1,4 @@
-import { verifyWebhookSignature } from '@notionhq/client';
+import { APIErrorCode, isNotionClientError, verifyWebhookSignature } from '@notionhq/client';
 import { WebhookVerificationError, type Worker } from '@notionhq/workers';
 import { j } from '@notionhq/workers/schema-builder';
 import { publishPage, type PublishResult } from './publish.ts';
@@ -14,6 +14,9 @@ const properties = {
 
 /** How long one run of `bindPages` keeps starting new pages, milliseconds. */
 const budget = 40_000;
+
+/** The call may come before what it is about, when a reader closes the page, milliseconds. */
+const lookAgain = 3_000;
 
 const events = new Set([
   'page.created',
@@ -59,6 +62,26 @@ export function addPageBooks(worker: Worker): void {
     },
   });
 
+  worker.webhook('editsWaiting', {
+    title: 'Edits waiting',
+    description: 'Asked by the block to look at a page in which a reader has written.',
+    execute: async (deliveries, { notion }) => {
+      // Whoever can open the block can call this, so it is taken for a hint and nothing more. What is done, and whether
+      // anything is, depends on the page alone.
+      const pages = new Set(deliveries.flatMap(({ rawBody }) => pageIn(rawBody) ?? []));
+      for (const id of pages) {
+        try {
+          const result = await publishPage(notion, id, properties, { ifEdited: true, lookAgain });
+          console.log(`${id}: ${result}`);
+        } catch (error) {
+          // Not a page that the connection has access to. Another attempt would find the same.
+          if (isNotionClientError(error) && error.code === APIErrorCode.ObjectNotFound) continue;
+          throw error;
+        }
+      }
+    },
+  });
+
   worker.tool('bindPages', {
     title: 'Bind pages',
     description:
@@ -97,4 +120,10 @@ export function addPageBooks(worker: Worker): void {
       return { ...results, cursor: next };
     },
   });
+}
+
+/** A page's ID, and nothing else, from the body of a call that anyone may have made. */
+function pageIn(body: string): string | undefined {
+  const id = body.length < 100 ? body.trim().replaceAll('-', '').toLowerCase() : '';
+  return /^[0-9a-f]{32}$/.test(id) ? id : undefined;
 }

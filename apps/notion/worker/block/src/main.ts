@@ -71,6 +71,11 @@ function start(): void {
     if (view) view.setBooks(books, filing);
     else if (!choosing) void choose();
   });
+  // Bubbling, so that whoever is writing has handed over the last words before.
+  window.addEventListener('pagehide', () => library.flush());
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') library.flush();
+  });
   // The tokens in the style sheet follow the theme by themselves; a scene drawn on a canvas has to be told.
   subscribeToTheme((next) => {
     theme = next;

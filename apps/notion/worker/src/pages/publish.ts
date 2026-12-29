@@ -8,6 +8,7 @@ import {
   readEdits,
   withoutDone,
 } from './edits.ts';
+import { Claim, sleep, Superseded } from './claim.ts';
 import { copyImages, isBookImage } from './images.ts';
 import { readBlocks } from './read-blocks.ts';
 import { bookLength, isEmpty, toBook, uploadedImages, type EditLedger } from './to-book.ts';
@@ -51,15 +52,18 @@ const running = new Map<string, Promise<unknown>>();
  * makes Notion the judge of who may read it: whoever can open the row gets the file, and nobody else. Edits that readers
  * have left are carried out first.
  * @param ifEdited does nothing unless there are such edits
+ * @param lookAgain after so many milliseconds, if there are none yet
  */
 export function publishPage(
   notion: Client,
   pageId: string,
   properties: PublishProperties,
-  { ifEdited = false } = {},
+  { ifEdited = false, lookAgain = 0 } = {},
 ): Promise<PublishResult> {
   const before = running.get(pageId) ?? Promise.resolve();
-  const run = before.catch(() => {}).then(() => publish(notion, pageId, properties, ifEdited));
+  const run = before
+    .catch(() => {})
+    .then(() => publish(notion, pageId, properties, { ifEdited, lookAgain }));
   running.set(pageId, run);
   const end = () => running.get(pageId) === run && running.delete(pageId);
   run.then(end, end);
@@ -70,40 +74,60 @@ async function publish(
   notion: Client,
   pageId: string,
   properties: PublishProperties,
-  ifEdited: boolean,
+  { ifEdited, lookAgain }: { ifEdited: boolean; lookAgain: number },
 ): Promise<PublishResult> {
   let ledger: EditLedger = { done: {}, made: {} };
   let failure: unknown;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const page = await read();
-    if (!page) return 'ignored';
-    const isEditable = page.edits !== undefined && !page.isLocked;
-    const { batches } = readEdits(page.edits ?? '');
-    if (ifEdited && (batches.length === 0 || !isEditable)) return 'unchanged';
+  /** Whoever changes the blocks of a page, or its list of edits, must be the only one. */
+  const claim = new Claim({
+    read: async () => (await read())?.edits,
+    write: writeEdits,
+  });
+  let isClaimed = false;
+  try {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (isClaimed && !claim.isHeld && !(await claim.take())) return 'ignored';
+      const page = await read();
+      if (!page) return 'ignored';
+      const isEditable = page.edits !== undefined && !page.isLocked;
+      const { batches } = readEdits(page.edits ?? '');
+      if (ifEdited && failure === undefined && (batches.length === 0 || !isEditable)) {
+        if (attempt > 0 || !isEditable || !lookAgain) return 'unchanged';
+        await sleep(lookAgain);
+        continue;
+      }
 
-    const former = page.files.find((file) => isOurs(file) && isEdited(file.name));
-    if (former) ledger = mergeLedgers(await ledgerIn(former), ledger);
-    if (isEditable && failure === undefined && isPending(batches, ledger)) {
+      const former = page.files.find((file) => isOurs(file) && isEdited(file.name));
+      if (former) ledger = mergeLedgers(await ledgerIn(former), ledger);
       try {
-        await carryOut(notion, pageId, batches, ledger);
+        if (isEditable && failure === undefined && isPending(batches, ledger)) {
+          isClaimed = true;
+          if (!claim.isHeld) continue;
+          await carryOut(notion, pageId, batches, ledger, () => claim.check());
+        }
       } catch (error) {
+        if (error instanceof Superseded) continue;
         // What was done is published nevertheless, so that the next attempt goes on from there.
         failure = error;
       }
-    }
 
-    const result = await attach(page, isEditable);
-    // Another run has published in the meantime, and may know of edits that this one does not.
-    if (result === undefined) continue;
-    if (page.edits !== undefined) await clear();
-    if (failure !== undefined) throw failure;
-    return result;
+      const result = await attach(page, isEditable, former !== undefined);
+      // Another run has published in the meantime, and may know of edits that this one does not.
+      if (result === undefined) continue;
+      if (page.edits !== undefined) await clear();
+      if (failure !== undefined) throw failure;
+      return result;
+    }
+    throw failure ?? new Error('The page is being published by too many others');
+  } finally {
+    // Otherwise it runs out by itself.
+    if (claim.isLeft) await clear().catch(() => {});
   }
-  throw failure ?? new Error('The page is being published by too many others');
 
   async function attach(
     page: NonNullable<Awaited<ReturnType<typeof read>>>,
     isEditable: boolean,
+    hadEdits: boolean,
   ): Promise<PublishResult | undefined> {
     const blocks = await readBlocks(notion, pageId);
     const present = page.files.filter(isOurs).map(({ name }) => name);
@@ -137,6 +161,17 @@ async function publish(
 
     /** Makes these the Worker's files on the page, from those just uploaded and those there already. */
     async function write(names: string[]): Promise<boolean> {
+      if (page.edits !== undefined && (hadEdits || hasEdits)) {
+        // The list of edits in the book must not go back to what it was before another run.
+        isClaimed = true;
+        if (!claim.isHeld) return false;
+        try {
+          await claim.check();
+        } catch (error) {
+          if (error instanceof Superseded) return false;
+          throw error;
+        }
+      }
       // An update replaces the whole list, and reading the page took time in which people may have added files.
       const current = (await read())?.files;
       if (!current) return true;
@@ -177,9 +212,16 @@ async function publish(
   /** Takes the edits that are in the published book out of the property. The block may just have added others. */
   async function clear(): Promise<void> {
     const text = (await read())?.edits;
-    if (!text) return;
-    const left = withoutDone(text, ledger);
-    if (left !== text) await update({ [properties.edits!]: { rich_text: pieces(left) } });
+    if (text) {
+      const left = claim.without(withoutDone(text, ledger));
+      if (left !== text) await writeEdits(left);
+    }
+    claim.isHeld = false;
+    claim.isLeft = false;
+  }
+
+  async function writeEdits(text: string): Promise<void> {
+    await update({ [properties.edits!]: { rich_text: pieces(text) } });
   }
 
   async function update(values: object): Promise<void> {

@@ -9,6 +9,7 @@ import {
   type Inline,
 } from '@turner/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pace } from '../src/pages/claim.ts';
 import { addPageBooks } from '../src/pages/index.ts';
 import { block, notionApi, richText, row } from './notion-api.ts';
 
@@ -17,6 +18,7 @@ let api: Awaited<ReturnType<typeof notionApi>>;
 let page: Row;
 
 beforeEach(async () => {
+  Object.assign(pace, { settle: 2, poll: 5, life: 45_000 });
   vi.stubEnv('WEBHOOK_VERIFICATION_TOKEN', 'secret');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   page = row('Minutes');
@@ -143,7 +145,7 @@ it('keeps what is written while it works', async () => {
   let isDone = false;
   // The Worker is uploading the book when the next edit arrives.
   api.uploads.get = (name) => {
-    if (!isDone) leave(batch(1, [change(first!, 'One', 'Two')]), later);
+    if (!isDone) page.properties.Edits.rich_text.push(richText(`\n${writeBatches([later])}`));
     isDone = true;
     return get.call(api.uploads, name);
   };
@@ -227,3 +229,110 @@ it('keeps a book that a reader has emptied', async () => {
   await hear();
   expect(lines()).toEqual(['Again']);
 });
+
+/** What a second process would run. */
+async function otherWorker(): Promise<Worker> {
+  vi.resetModules();
+  const [{ addPageBooks: add }, claim] = await Promise.all([
+    import('../src/pages/index.ts'),
+    import('../src/pages/claim.ts'),
+  ]);
+  Object.assign(claim.pace, pace);
+  const worker = new Worker();
+  add(worker);
+  return worker;
+}
+
+const call = (from: Worker, body: string) =>
+  from.run(
+    'editsWaiting',
+    [{ deliveryId: '1', method: 'POST', body: {}, rawBody: body, headers: {} }],
+    { concreteOutput: true },
+  );
+
+const uuid = '0123456789abcdef0123456789abcdef';
+
+/** A page with an ID like those in Notion. */
+async function open(...texts: string[]) {
+  const minutes = row('Minutes');
+  minutes.properties.Edits = { type: 'rich_text', rich_text: [] };
+  api.close();
+  api = await notionApi({ [uuid]: minutes });
+  vi.stubEnv('NOTION_API_BASE_URL', api.url);
+  api.setBody(
+    uuid,
+    texts.map((words) => block('paragraph', words)),
+  );
+  return {
+    edits: minutes.properties.Edits,
+    ids: api.childrenOf(uuid).map(({ id }) => id as string),
+  };
+}
+
+it('adds text once, however runs in different processes overlap', async () => {
+  Object.assign(pace, { settle: 60, poll: 20 });
+  const workers = [worker, await otherWorker(), await otherWorker()];
+  let seed = 11;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 12; round++) {
+    const { edits, ids } = await open('One', 'Two');
+    const [one, two] = ids;
+    const text = writeBatches([
+      batch(1, [change(one!, 'One', 'One!'), add('1', one!, 'New'), add('2', 'new-1', 'New')]),
+      batch(2, [
+        { type: 'kind', id: two!, base: 'paragraph', kind: 'todo' },
+        add('3', two!, 'Newer'),
+      ]),
+      batch(1, [change(one!, 'One', 'One?')], 'b'),
+    ]);
+    edits.rich_text = [richText(text)];
+    api.slow(() => 1 + random(12));
+    await Promise.all(
+      workers.map(async (from) => {
+        await new Promise((resolve) => setTimeout(resolve, random(120)));
+        await call(from, uuid);
+      }),
+    );
+    const lines = api
+      .childrenOf(uuid)
+      .map((value) =>
+        value[value.type].rich_text.map((item: { plain_text: string }) => item.plain_text).join(''),
+      );
+    expect(lines).toEqual(['One!', 'One?', 'New', 'New', 'Two', 'Newer']);
+    expect(edits.rich_text).toEqual([]);
+  }
+}, 60_000);
+
+it('takes over from a run that was cut off', async () => {
+  const [first] = await start('One');
+  leave(batch(1, [add('1', first!, 'New')]));
+  const claim = JSON.stringify({ turner: 'claim', run: 'gone', until: Date.now() + 80 });
+  page.properties.Edits.rich_text.push(richText(`\n${claim}`));
+  const began = Date.now();
+  await hear();
+  expect(Date.now() - began).toBeGreaterThan(70);
+  expect(lines()).toEqual(['One', 'New']);
+  expect(property()).toBe('');
+});
+
+it('takes a call for a hint and nothing more', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await start('One');
+  api.requests.length = 0;
+  for (const body of ['', 'page', '{"page":"page"}', `${uuid}/children`, 'x'.repeat(10_000)])
+    await call(worker, body);
+  expect(api.requests).toEqual([]);
+  api.fail({ request: /pages/, status: 404, code: 'object_not_found' });
+  await call(worker, uuid);
+  expect(api.requests).toEqual([`GET /v1/pages/${uuid}`]);
+});
+
+it('looks once more if a call comes before the edits', async () => {
+  const { edits, ids } = await open('One');
+  const run = call(worker, uuid);
+  setTimeout(() => {
+    edits.rich_text = [richText(writeBatches([batch(1, [change(ids[0]!, 'One', 'Two')])]))];
+  }, 1000);
+  await run;
+  expect(api.childrenOf(uuid)[0]!.paragraph.rich_text[0].plain_text).toBe('Two');
+}, 10_000);
