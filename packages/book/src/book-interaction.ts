@@ -361,8 +361,8 @@ export class BookInteraction {
     const { book } = this;
     const { phase } = book.state;
     const cover = this.first(book.binding);
-    const left = this.first(book.leftBlock);
-    const right = this.first(book.rightBlock);
+    const left = book.leftBlock.tangible ? this.first(book.leftBlock) : null;
+    const right = book.rightBlock.tangible ? this.first(book.rightBlock) : null;
     let nearest = cover;
     if (left && (!nearest || left.distance < nearest.distance)) nearest = left;
     if (right && (!nearest || right.distance < nearest.distance)) nearest = right;
@@ -389,7 +389,6 @@ export class BookInteraction {
   }
 
   private first(object: Object3D): Intersection | null {
-    if (!object.visible) return null;
     this.hits.length = 0;
     this.raycaster.intersectObject(object, true, this.hits);
     return this.hits[0] ?? null;

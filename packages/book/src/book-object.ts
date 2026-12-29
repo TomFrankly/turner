@@ -984,6 +984,8 @@ export class BookObject extends Group<BookEventMap> {
     const of = (page: number) => this.textures.best(page) ?? this.blank;
     this.leftPage.setMaps(of(ledger.restingLeft * 2 - 1));
     this.rightPage.setMaps(of(ledger.restingRight * 2));
+    this.leftBlock.bare = ledger.restingLeft === 0;
+    this.rightBlock.bare = ledger.restingRight === this.dimensions.leafCount;
     this.showMarks();
     for (const leaf of this.leaves) {
       if (!leaf.flight) continue;

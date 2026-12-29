@@ -17,6 +17,9 @@ import { StackProfile } from './stack-profile.ts';
 /** How deep the gutter between two open pages is: 1 where leaves are sewn, 0 where they lie flat on a coil. */
 export const gutterDepth = (d: BookDimensions): number => (isNotebook(d) ? 0 : 1);
 
+/** Stacks below this are not drawn, cm. */
+const THINNEST = 1e-4;
+
 /** Shade in the gutter, `distance` cm along the leaf from the spine. */
 export function gutterShade(distance: number, openness: number): number {
   return 1 - openness * (0.5 * Math.exp(-distance / 0.35) + 0.16 * Math.exp(-distance / 1.6));
@@ -27,6 +30,8 @@ export class PageBlock extends Group {
   readonly profile: StackProfile;
   /** The visible page, for picking. */
   readonly page: Mesh<BufferGeometry, PaperMaterial>;
+
+  private empty = false;
 
   private readonly edges: Mesh;
   /** Insides of the holes for a coil. */
@@ -63,11 +68,29 @@ export class PageBlock extends Group {
   /** Shows `leaves` leaves, by default as many as the posture says lie on this side. */
   update(pose: BookPose, leaves?: number): void {
     this.profile.update(pose, leaves);
-    this.visible = this.profile.thickness > 1e-4;
-    if (!this.visible) return;
+    this.show();
+    if (!this.tangible) return;
     this.updatePage(pose);
     this.updateEdges();
     this.updateHoles();
+  }
+
+  /**
+   * No leaf rests here, so that the inside of the cover is seen. The posture is ahead of that: it counts a
+   * leaf as soon as it is on its way, and one that has left for a while longer.
+   */
+  set bare(bare: boolean) {
+    this.empty = bare;
+    this.show();
+  }
+
+  /** Whether a pointer finds pages here. While the only leaf is in the air, it is caught by where it belongs. */
+  get tangible(): boolean {
+    return this.profile.thickness > THINNEST;
+  }
+
+  private show(): void {
+    this.visible = !this.empty && this.tangible;
   }
 
   dispose(): void {
