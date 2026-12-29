@@ -21,7 +21,7 @@ import {
 import { flap, TRAITS } from './card.ts';
 import { paintTab, papers, STICKER } from './cards.ts';
 import { CUTS, FOLDER, TRAY } from './layout.ts';
-import { headsOf, type Stand, standFolders } from './leaning.ts';
+import { crowded, headsOf, type Stand, standFolders } from './leaning.ts';
 import { Notebooks } from './notebooks.ts';
 import type { Note } from './notes.ts';
 
@@ -31,6 +31,8 @@ const SHOWN = 4;
 const RAISED = 1.1;
 /** How far the front of a closed folder leans before its back, as a share of the room that the folder has. */
 const MOUTH = 0.7;
+/** Time to give to lettering in a frame, ms. */
+const LETTERING = 4;
 const FOOT = TRAY.floor + 0.05;
 
 export interface DrawerParts {
@@ -65,6 +67,7 @@ const position = new Vector3();
 const quaternion = new Quaternion();
 const bent = new Quaternion();
 const ONE = new Vector3(1, 1, 1);
+const NONE = new Vector3();
 
 /**
  * What is behind the face of a drawer: the tray, folders and the notebooks in them. Its frame has the middle of
@@ -146,11 +149,6 @@ export class DrawerContents extends Group {
     return this.plan?.id ?? null;
   }
 
-  /** Folders to letter still. */
-  get unlettered(): number {
-    return this.unpainted.length;
-  }
-
   fill(plan: DrawerPlan, notes: (bookId: string) => Note | undefined): void {
     const same = this.plan?.id === plan.id;
     this.plan = plan;
@@ -192,6 +190,11 @@ export class DrawerContents extends Group {
   /** Distance of a folder's foot from the inside of the face, cm. */
   footOf(index: number): number {
     return this.stand.feet[index] ?? 0;
+  }
+
+  /** So full that tabs can be read only where folders are parted. */
+  get crowded(): boolean {
+    return this.folders.length > 0 && crowded(this.stand.pitches);
   }
 
   /** The folder that is nearest to a distance from the face. */
@@ -324,15 +327,19 @@ export class DrawerContents extends Group {
     return best;
   }
 
-  /** Letters one more tab. */
-  letter(renderer: WebGLRenderer, atOnce = false): boolean {
+  /** Letters tabs for a few milliseconds, those at the gap first. Until then a tab is bare. */
+  letter(renderer: WebGLRenderer): boolean {
     if (!this.unpainted.length) return false;
+    const start = performance.now();
+    const middle = this.gap ?? 0;
+    this.unpainted.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
     do {
       const index = this.unpainted.shift()!;
       const { label, color } = this.plan!.folders[index]!;
       this.sheet.paint(renderer, index, (ctx, area) => paintTab(ctx, area, label, color));
-    } while (atOnce && this.unpainted.length);
+    } while (this.unpainted.length && performance.now() - start < LETTERING);
     this.sheet.flush(renderer);
+    this.stale = true;
     return true;
   }
 
@@ -393,7 +400,10 @@ export class DrawerContents extends Group {
         // The card is bent there.
         const slope = (bow * 4 * (1 - 2 * t)) / FOLDER.back;
         quaternion.multiply(bent.setFromAxisAngle(X, Math.atan(slope)));
-        this.tabs.setMatrixAt(i, matrix.compose(position, quaternion, ONE));
+        this.tabs.setMatrixAt(
+          i,
+          matrix.compose(position, quaternion, this.unpainted.includes(i) ? NONE : ONE),
+        );
       }
       const inside = this.notes[i]!;
       for (let k = 0; k < SHOWN; k++) {

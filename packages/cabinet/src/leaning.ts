@@ -18,6 +18,12 @@ const REST = 2.4;
 const FORWARD = 8.5;
 const BACKWARD = 6.5;
 
+/** Least distance from tab to tab at which what they say can be read, as three stand side by side. */
+const LETTERED = 1.5;
+
+/** Whether folders are so many that their tabs hide each other, unless they are parted somewhere. */
+export const crowded = (pitches: readonly number[]): boolean => Math.min(...pitches) < 1.2;
+
 export interface Stand {
   /** Creases of the folders. */
   feet: number[];
@@ -49,6 +55,10 @@ export function headsOf({ feet, pitches }: Stand, gap: number | null = null): nu
   return feet.map((foot, i) => {
     const rest = Math.min(foot + REST, furthest - (last - i) * tight);
     if (gap === null) return rest;
+    if (i >= gap && crowded(pitches)) {
+      const spread = foot - 1.5 + (i - gap) * LETTERED;
+      return Math.min(spread, foot + BACKWARD, furthest - (last - i) * tight);
+    }
     if (i < gap) return Math.max(foot - FORWARD, FIRST - 1.6 + i * tight);
     return Math.min(foot + BACKWARD, furthest - (last - i) * tight);
   });

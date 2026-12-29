@@ -193,6 +193,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
         cabinet.open(null, options);
         cabinet.riffle(null);
         this.along = folder === null ? TRAY.length / 2 : contents.footOf(folder);
+        if (contents.crowded) this.shift(0);
       }
     }
     this.clamp();

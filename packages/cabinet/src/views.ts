@@ -58,7 +58,7 @@ export function roomView(plan: CabinetPlan, viewport: Viewport, along = 0): View
 
 /** How far to either side there is something to see. */
 export function roomReach(plan: CabinetPlan, viewport: Viewport, extent: number): number {
-  return Math.max(0, (plan.width * MARGIN.beside - extent * aspectOf(viewport)) / 2);
+  return Math.max(0, (plan.width + 12 - extent * aspectOf(viewport)) / 2);
 }
 
 /** Over an open drawer. @param along distance of what is looked at from the inside of its face, cm */
