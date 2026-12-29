@@ -256,21 +256,13 @@ function* draw(
     context.setTransform = ((a: number, b: number, c: number, d: number, e: number, f: number) =>
       place(a, b, c, d, e, f - top)) as Context2D['setTransform'];
   }
-  yield* painter.drawSteps(context, withSparePage(book, pageIndex), pageIndex, width);
+  yield* painter.drawSteps(context, book, pageIndex, width);
   // A bitmap can be sent between threads, and its memory given back as soon as it is done with.
   return 'transferToImageBitmap' in canvas ? canvas.transferToImageBitmap() : canvas;
 }
 
 const heightOf = ({ trim }: LaidOutBook, widthPx: number): number =>
   Math.round((Math.round(widthPx) * trim.height) / trim.width);
-
-/** Bound with more leaves than its text takes up, a notebook has empty pages after it. */
-function withSparePage(book: LaidOutBook, index: number): LaidOutBook {
-  if (book.pages[index]) return book;
-  const pages: Page[] = [];
-  pages[index] = { index, kind: 'blank', folio: null, items: [] };
-  return { ...book, pages };
-}
 
 /** Enough for the tallest letters and deepest descenders of a line, as a multiple of the size of its type. */
 const REACH = 1.3;

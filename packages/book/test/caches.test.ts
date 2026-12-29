@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { PageImage } from '@turner/core';
 import { LruCache } from '../src/lru-cache.ts';
-import { PageTextures } from '../src/page-textures.ts';
+import { PageTextures, type PatchingRasterizer } from '../src/page-textures.ts';
 
 it('evicts the least recently used entry that is not pinned', () => {
   const evicted: string[] = [];
@@ -51,4 +51,42 @@ it('draws pages in order of urgency, once each, and prefers the sharper version'
   expect((textures.best(4)!.image as { width: number }).width).toBe(100);
   expect((textures.best(3)!.image as { width: number }).width).toBe(10);
   expect(textures.best(7)).toBeUndefined();
+});
+
+it('keeps a changed page in use until its new picture is ready, and draws no more of it than changed', async () => {
+  const calls: string[] = [];
+  const image = (width: number, height: number) => ({ width, height }) as unknown as PageImage;
+  const textures = new PageTextures(
+    {
+      pageCount: 4,
+      aspect: 1.5,
+      rasterize: async (page: number, width: number) => {
+        calls.push(`${page}`);
+        return image(width, width * 1.5);
+      },
+      patch: async (page: number, width: number, from: number, to: number) => {
+        calls.push(`${page}:${from}-${to}`);
+        return { image: image(width, 10), y: 0 };
+      },
+    } as PatchingRasterizer,
+    { draftWidth: 10, fineWidth: 100, draftCapacity: 4, fineCapacity: 4 },
+  );
+  const settle = () =>
+    vi.waitFor(() => {
+      textures.pump(null);
+      expect(textures.complete).toBe(true);
+    });
+  textures.want([{ page: 1, tier: 'fine' }]);
+  await settle();
+  const old = textures.best(1);
+  // Changes made while the first is being drawn go together, and pages never asked for are left alone.
+  textures.redraw(1, 0.4, 0.5);
+  textures.redraw(1, 0.1, 0.2);
+  textures.redraw(1, 0.2, 0.3);
+  textures.redraw(3);
+  expect(textures.best(1)).toBe(old);
+  // Without a renderer to copy the part with, all of the page is drawn anew.
+  await settle();
+  expect(calls).toEqual(['1', '1:0.4-0.5', '1']);
+  expect(textures.best(1)).not.toBe(old);
 });

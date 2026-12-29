@@ -91,6 +91,8 @@ export class Writer extends EventTarget implements PageWriter {
   #setting: Promise<void> | null = null;
   /** What has to wait for the new places of the lines, and everything done after it. */
   readonly #queue: (() => void)[] = [];
+  /** There is no time left to wait: the lines are taken to be where they were last. */
+  #hurried = false;
   /** Where the caret would like to be on lines long enough, points. */
   #goalX: number | undefined;
   /** The page of the caret is to be brought into view. */
@@ -216,8 +218,16 @@ export class Writer extends EventTarget implements PageWriter {
     if (this.#closed) return;
     // What waited for the pages to be set has its turn first.
     await this.#setting;
-    this.#closed = true;
+    if (this.#closed) return;
+    this.dispose();
+    await this.#session.setText(this.book);
+  }
+
+  /** Ends it at once, for a session about to be disposed of: hands over what was changed and leaves the pages alone. */
+  dispose(): void {
+    if (this.#closed) return;
     this.#leaveNow();
+    this.#closed = true;
     this.#abort.abort();
     clearInterval(this.#blink);
     for (const type of ['place', 'phase', 'rest'] as const)
@@ -225,7 +235,6 @@ export class Writer extends EventTarget implements PageWriter {
     this.#field.dispose();
     this.#session.lift = 0;
     this.#session.writer = null;
-    await this.#session.setText(this.book);
   }
 
   // For the session.
@@ -296,7 +305,7 @@ export class Writer extends EventTarget implements PageWriter {
   }
 
   #whenLaid(act: () => void): void {
-    if (this.#laid === this.#draft.document) act();
+    if (this.#hurried || this.#laid === this.#draft.document) act();
     else this.#queue.unshift(act);
   }
 
@@ -540,6 +549,7 @@ export class Writer extends EventTarget implements PageWriter {
         const { document, selection } = this.#draft;
         const { block } = selection.focus;
         const { summary, changed } = await this.#session.setText(bookOf(document), block);
+        if (this.#closed) return;
         this.#carets.length = summary.pageCount;
         for (const { page, carets } of changed) this.#carets[page] = carets;
         this.#laid = document;
@@ -664,6 +674,9 @@ export class Writer extends EventTarget implements PageWriter {
   }
 
   #leaveNow(): void {
+    this.#hurried = true;
+    for (let act = this.#queue.shift(); act; act = this.#queue.shift()) act();
+    this.#hurried = false;
     this.#handOver();
     this.#options.saver?.flush();
   }
