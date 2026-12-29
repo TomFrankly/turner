@@ -10,13 +10,13 @@ import {
   type ReadingText,
   type TypeChoices,
 } from '@turner/reading';
-import type { Binding } from '@turner/book';
+import type { BookBinding } from '@turner/book';
 import type { Study } from '@turner/scene/study';
 import type { Preparation } from '@turner/scene/warm-up';
-import { toReader, type TakenBook } from '@turner/shelf';
+import { toReader } from '@turner/shelf';
 import { Color, Quaternion, Vector3 } from 'three';
 import type { DeskRoom } from './desk-room.ts';
-import type { Furniture } from './furniture.ts';
+import type { Furniture, Taken } from './furniture.ts';
 import type { LibraryStage } from './library-stage.ts';
 import type { Passage } from './passage.ts';
 
@@ -42,7 +42,7 @@ export interface VisitOptions {
   text: ReadingText;
   type: TypeChoices;
   /** Artwork for boards of another size, for type of another size. */
-  coverFor: NonNullable<ReadingOptions['coverFor']>;
+  coverFor?: ReadingOptions['coverFor'];
   /** The book slides along its shelf, or comes to rest there, so many seconds from now. */
   hear(kind: 'slide' | 'rest', after: number): void;
   /** The book is in the reader's hands from here on, though still on its way. */
@@ -88,7 +88,7 @@ export class Visit {
   readonly over: Promise<void>;
 
   readonly #options: VisitOptions;
-  readonly #taken: TakenBook;
+  readonly #taken: Taken;
   #equipment: Equipment | undefined;
   #layout: Layout | undefined;
   /** Where the shelf has the book, or would have it. */
@@ -96,9 +96,9 @@ export class Visit {
   /** The same in the space of the room that the book is read in. */
   readonly #there = newPose();
   readonly #front: ReturnType<Furniture['frontOf']>;
-  #cover: Awaited<ReturnType<TakenBook['artwork']>> | undefined;
+  #cover: Awaited<ReturnType<Taken['artwork']>> | undefined;
   #printing: Preparation | undefined;
-  #boards: Binding | undefined;
+  #boards: BookBinding | undefined;
   /** In the state in which it will replace the shelf's own. */
   #bound: Bound | undefined;
   #passage: Passage | undefined;
@@ -269,9 +269,9 @@ export class Visit {
     return true;
   }
 
-  #bindBoards(): Binding {
+  #bindBoards(): BookBinding {
     const { bench } = this.#equipment!;
-    return new bench.Binding(bench.bookDimensions(this.#options.text), this.#cover!);
+    return bench.bindBook(bench.bookDimensions(this.#options.text), this.#cover!);
   }
 
   #dropCover(): void {
@@ -333,7 +333,7 @@ export class Visit {
       type,
       cover: this.#cover!,
       ...(this.#boards && { binding: this.#boards }),
-      coverFor,
+      ...(coverFor && { coverFor }),
       layouts,
       studio,
       layout: this.#layout!,

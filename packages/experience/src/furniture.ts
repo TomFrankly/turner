@@ -1,13 +1,41 @@
-import type { ShelfBook } from '@turner/core';
+import type { JacketArt, NotebookArt } from '@turner/book';
+import type { BookDimensions, ShelfBook } from '@turner/core';
+import type { JacketSize } from '@turner/reading';
+import type { FurnitureSound } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import type { Pose, ShelfView, TakenBook } from '@turner/shelf';
 import type { Object3D, PerspectiveCamera, Vector3 } from 'three';
 import type { Wording } from './wording.ts';
 
-/** What the reader is told of under the pointer. `anchor` is a point just above it, in world space. */
-export interface HoverEvent {
-  book: ShelfBook | null;
+/** What stands above the thing under the pointer. `anchor` is a point just above it, in world space. */
+export interface Caption {
+  title: string;
+  detail?: string;
   anchor: Vector3;
+}
+
+/** One of the things that can be chosen where the reader is, for a list beside the picture. */
+export interface Entry {
+  label: string;
+  /** Has the picture point at it. */
+  consider(): void;
+  choose(): void;
+}
+
+export interface FurnitureEvents {
+  /** The pointer is on something else, or with null on nothing. */
+  caption(caption: Caption | null): void;
+  /** The reader has gone to another place in it. */
+  place(): void;
+  sound(kind: FurnitureSound, strength: number): void;
+}
+
+/** A book in the hand, or on its way there; see `TakenBook`. */
+export interface Taken extends Pick<
+  TakenBook,
+  'size' | 'position' | 'quaternion' | 'settled' | 'release'
+> {
+  artwork(): Promise<JacketArt | NotebookArt>;
 }
 
 /** The part of a `ShelfScene` that has nothing to do with shelves. */
@@ -20,7 +48,6 @@ export interface FurnitureScene {
   /** Leaves as much time as possible to others who draw. */
   set hurried(hurried: boolean);
   setMood(mood: Mood, options?: { immediate?: boolean }): void;
-  hover(bookId: string | null): void;
   /** Where a book is, in world space and a standing book's axes. */
   poseOf(bookId: string): Pose | undefined;
   /** Moves a book that is in the hand along with it. */
@@ -29,7 +56,6 @@ export interface FurnitureScene {
   show(bookId: string, visible: boolean): void;
   /** True if there is something new to draw. */
   update(dt: number, view: ShelfView): boolean;
-  addEventListener(type: 'hover', listener: (event: HoverEvent) => void): void;
   dispose(): void;
 }
 
@@ -42,8 +68,8 @@ export interface FurnitureBrowser {
   /** Goes where a book can be seen. */
   show(bookId: string, options?: { immediate?: boolean }): void;
   /** Where a book of that size is held up to the reader. */
-  presentation(size: TakenBook['size']): Pose;
-  take(bookId: string, options?: { immediate?: boolean }): TakenBook;
+  presentation(size: Taken['size']): Pose;
+  take(bookId: string, options?: { immediate?: boolean }): Taken;
   putBack(): Promise<void>;
   dispose(): void;
 }
@@ -53,10 +79,30 @@ export interface Furniture {
   readonly scene: FurnitureScene;
   readonly browser: FurnitureBrowser;
   readonly wording: Wording;
-  /** In the order in which they stand. */
-  readonly books: ShelfBook[];
+  /** What is kept in it. */
+  readonly binding: 'bound' | 'coil';
+  /** Calls these from now on. */
+  watch(events: FurnitureEvents): void;
+  /** What there is to choose from here, in the order in which it stands. */
+  entries(canRead: (book: ShelfBook) => boolean): Entry[];
   /** Shows other books, or the same in another order. */
   fill(books: readonly ShelfBook[]): void;
+  /** Has the picture point at a book, wherever it is, or with null at nothing. */
+  consider(bookId: string | null): void;
+  /** The parts that the reader has gone into, from the outermost; none for furniture without any. */
+  readonly within: readonly string[];
+  /** Goes out of the innermost part. False if the reader is in none. */
+  back(): boolean;
+  /** Where the reader is, for `returnTo` after the page has been loaded again. */
+  readonly place: unknown;
+  /** Goes there at once, or as near as it still exists. True if it is all there. */
+  returnTo(place: unknown): boolean;
+  /** Goes where a book is in sight, before it is taken. Left out where taking it does that. */
+  approach?(bookId: string): void;
+  /** The physical book, given the number of its leaves if that is known. */
+  dimensionsOf(book: ShelfBook, leafCount?: number): BookDimensions;
+  /** Artwork for a book of another size. Without it that of a taken book serves for any. */
+  coverFor?(book: ShelfBook, size: JacketSize): Promise<JacketArt | NotebookArt>;
   /** The plane beyond which nothing can hide a book that is being taken out: its normal, and how far along it. */
   frontOf(bookId: string): { out: Vector3; distance: number };
 }

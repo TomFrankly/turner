@@ -1,0 +1,128 @@
+/**
+ * Opens the built app at the filing cabinet: goes into a drawer and a folder, takes out a notebook and turns a page,
+ * finds the way back one step at a time, and loads the page anew over an open folder and over an open notebook. Run
+ * `npm run build` first. Without a GPU this takes a few minutes.
+ */
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { LibraryExperience } from '@turner/experience';
+import { chromium } from 'playwright';
+import { preview } from 'vite';
+
+const root = join(import.meta.dirname, '..');
+const pictures = join(root, 'test-results');
+const patience = { timeout: 180_000 };
+
+declare const window: { __turner?: LibraryExperience };
+
+const server = await preview({
+  root,
+  configFile: join(root, 'vite.config.ts'),
+  preview: { port: 0 },
+  logLevel: 'warn',
+});
+const browser = await chromium.launch({
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+});
+const errors: string[] = [];
+try {
+  await mkdir(pictures, { recursive: true });
+  const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+  page.on('pageerror', (error) => errors.push(String(error)));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  const shot = (name: string) =>
+    page.screenshot({ path: join(pictures, `cabinet-${name}.png`), ...patience });
+
+  /** Waits until the reader is told of being there: in no drawer, in a drawer, or in a folder of it. */
+  const inside = (...names: string[]) =>
+    page.waitForFunction(
+      (wanted) =>
+        [...document.querySelectorAll('.whereabouts span')]
+          .map((part) => part.textContent)
+          .join() === wanted,
+      names.join(),
+      patience,
+    );
+  /** Chooses from the list of what is in view, as with a screen reader. */
+  const choose = async (label: string) => {
+    const entry = page.locator('.spoken button', { hasText: label }).first();
+    await entry.focus(patience);
+    await page.keyboard.press('Enter');
+  };
+  const reading = (number?: number) =>
+    page.waitForFunction(
+      (wanted) => {
+        const session = window.__turner?.session;
+        const covered = !document.querySelector('.frontispiece')!.hasAttribute('data-gone');
+        const at = wanted === undefined || session?.page === wanted;
+        return !covered && session?.legible && session.book.state.settled && at;
+      },
+      number,
+      patience,
+    );
+  const putAway = () => page.waitForFunction(() => !window.__turner!.book, null, patience);
+
+  const address = `${server.resolvedUrls!.local[0]!}?debug&quality=low&shelves=cabinet`;
+  await page.goto(address);
+  await page.waitForFunction(() => window.__turner, null, patience);
+  await shot('room');
+
+  await choose('Cooking');
+  await inside('Cooking');
+  await choose('folder');
+  await inside('Cooking', '#–C');
+  await choose('Bread, from the Beginning');
+  await reading();
+  const before = await page.evaluate(() => window.__turner!.session!.book.state.spread);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(
+    (from) => window.__turner!.session!.book.state.spread === from + 1,
+    before,
+    patience,
+  );
+  await shot('open');
+
+  // One step at a time: the notebook, the folder, the drawer.
+  await page.keyboard.press('Escape');
+  await putAway();
+  await inside('Cooking', '#–C');
+  await shot('folder');
+  await page.keyboard.press('Escape');
+  await inside('Cooking');
+  await page.locator('.whereabouts .back').click(patience);
+  await inside();
+
+  // By name, from anywhere. The drawer that it is taken from stays open.
+  await page.keyboard.type('almond');
+  await page.keyboard.press('Enter');
+  await reading();
+  await page.evaluate(() => window.__turner!.session!.goToPage(4));
+  await reading(4);
+  await page.goto('about:blank');
+  await page.goto(address);
+  await reading(4);
+  await shot('back');
+  await page.keyboard.press('Escape');
+  await putAway();
+  await inside('Cooking', '#–C');
+
+  await page.reload();
+  await page.waitForFunction(() => window.__turner, null, patience);
+  await inside('Cooking', '#–C');
+  if (await page.evaluate(() => window.__turner!.book)) throw new Error('A notebook came back');
+
+  // The bookshelves are one click away, and the way back leads to the same folder.
+  await page.evaluate(() => (window.__turner = undefined));
+  await page.goto(address.replace('cabinet', 'classics'));
+  await page.waitForFunction(() => window.__turner, null, patience);
+  await page.getByRole('button', { name: 'Filing cabinet' }).click(patience);
+  await inside('Cooking', '#–C');
+
+  if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
+  console.log(`Read notes from the filing cabinet and found the way back. Pictures in ${pictures}`);
+} finally {
+  await browser.close();
+  await server.close();
+}

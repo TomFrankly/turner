@@ -1,51 +1,43 @@
-import type { ShelfBook } from '@turner/core';
+import type { Entry } from '../furniture.ts';
 import { element } from './dom.ts';
 
 /**
- * The books as a list, for those who cannot see the shelves or point at them. One stop for the Tab key,
- * however many books there are; the arrow keys go from one to the next.
+ * What can be chosen as a list, for those who cannot see the shelves or point at them. One stop for the Tab key,
+ * however many entries there are; the arrow keys go from one to the next.
  */
 export class Catalogue {
   readonly element = element('nav', { class: 'spoken' });
   readonly #list = element('ul');
   #buttons: HTMLButtonElement[] = [];
-  #books: readonly ShelfBook[] = [];
+  #entries: readonly Entry[] = [];
 
-  constructor(
-    private readonly handlers: {
-      canRead(book: ShelfBook): boolean;
-      consider(book: ShelfBook | null): void;
-      choose(book: ShelfBook): void;
-    },
-    label: string,
-  ) {
+  /** @param leave called when none of them is being considered any more */
+  constructor(label: string, leave: () => void) {
     this.element.setAttribute('aria-label', label);
     this.element.append(this.#list);
     this.element.addEventListener('keydown', (event) => this.#onKey(event));
     this.element.addEventListener('focusin', () => {
       const at = this.#at;
       if (at >= 0) this.#mark(at);
-      if (this.#books[at]) handlers.consider(this.#books[at]);
+      this.#entries[at]?.consider();
     });
-    this.element.addEventListener('focusout', () => handlers.consider(null));
+    this.element.addEventListener('focusout', leave);
     this.#list.addEventListener('click', (event) => {
       const at = this.#buttons.indexOf((event.target as Element).closest('button')!);
-      if (this.#books[at]) handlers.choose(this.#books[at]);
+      this.#entries[at]?.choose();
     });
   }
 
-  /** In the order in which they stand. */
-  setBooks(books: readonly ShelfBook[]): void {
-    this.#books = books;
-    this.#buttons = books.map((book) =>
-      element(
-        'button',
-        { type: 'button', tabindex: -1 },
-        `${book.title}${book.author && `, by ${book.author}`}${this.handlers.canRead(book) ? '' : ' (cover only)'}`,
-      ),
+  /** @param elsewhere they are those of another place, and whoever was in the list begins it anew */
+  setEntries(entries: readonly Entry[], elsewhere = false): void {
+    const follow = elsewhere && this.#at >= 0;
+    this.#entries = entries;
+    this.#buttons = entries.map(({ label }) =>
+      element('button', { type: 'button', tabindex: -1 }, label),
     );
     this.#list.replaceChildren(...this.#buttons.map((button) => element('li', {}, button)));
     this.#mark(0);
+    if (follow) this.#buttons[0]?.focus({ preventScroll: true });
   }
 
   get #at(): number {

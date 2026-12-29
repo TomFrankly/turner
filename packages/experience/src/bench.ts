@@ -7,6 +7,6 @@ export {
   ReadingSession,
   ReadingStudio,
 } from '@turner/reading';
-export { Binding, discardJacket, prepareJacket } from '@turner/book';
+export { bindBook, discardJacket, prepareJacket } from '@turner/book';
 export { Passage } from './passage.ts';
 export { ReadingInterface } from './reading-interface.ts';

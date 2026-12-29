@@ -95,3 +95,13 @@ it('makes nothing of a record that it cannot read', () => {
     expect(load().book).toBeUndefined();
   }
 });
+
+it('knows where in the furniture the reader was, and forgets it when told of nothing', () => {
+  const { load } = phone();
+  const place = { level: 'folder', drawerId: 'garden', folderId: 'garden/a' };
+  load().at = place;
+  expect(load().place).toEqual(place);
+  const visit = load();
+  visit.at = undefined;
+  expect(load().place).toBeUndefined();
+});

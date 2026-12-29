@@ -34,9 +34,11 @@ main {
   border-color: #dcb77c;
   color: #f1e4cc;
 }
+.turner:has(.whereabouts[data-shown]) .collections,
 .collections[inert] {
   opacity: 0;
 }
+.turner:has(.whereabouts[data-shown]) .collections button,
 .collections[inert] button {
   pointer-events: none;
 }

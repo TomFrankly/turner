@@ -1,4 +1,8 @@
-import type { ShelfBook } from '@turner/core';
+import type { JacketArt } from '@turner/book';
+import type { BookDimensions, ShelfBook } from '@turner/core';
+import { composeCover } from '@turner/cover';
+import { bindingOf } from '@turner/library';
+import type { JacketSize } from '@turner/reading';
 import {
   type ShelfArrangement,
   ShelfBrowser,
@@ -7,7 +11,7 @@ import {
   type ShelfSceneOptions,
 } from '@turner/shelf';
 import { Vector3 } from 'three';
-import type { Floor, Furniture } from './furniture.ts';
+import type { Entry, Floor, Furniture, FurnitureEvents } from './furniture.ts';
 import { SHELF_WORDING } from './wording.ts';
 
 /** A book is out of the bookcase when all of it is this far in front, cm. */
@@ -24,21 +28,77 @@ export class Bookshelf implements Furniture {
   readonly scene: ShelfScene;
   readonly browser: ShelfBrowser;
   readonly wording = SHELF_WORDING;
-  readonly #arrange: BookshelfOptions['arrange'];
+  readonly binding = 'bound';
+  readonly within = [];
+  readonly place = undefined;
+  readonly #options: BookshelfOptions;
+  readonly #floor: Floor;
 
-  constructor({ camera, element }: Floor, options: BookshelfOptions) {
+  constructor(floor: Floor, options: BookshelfOptions) {
+    this.#floor = floor;
     const { arrange, onSelect, ...rest } = options;
-    this.#arrange = arrange;
+    this.#options = options;
     this.scene = new ShelfScene({ ...rest, arrangement: arrange(options.books) });
-    this.browser = new ShelfBrowser({ shelf: this.scene, camera, element, onSelect });
+    this.browser = new ShelfBrowser({ shelf: this.scene, ...floor, onSelect });
   }
 
-  get books(): ShelfBook[] {
-    return this.scene.arrangement.books.map(({ bookId }) => this.scene.book(bookId)!);
+  watch({ caption }: FurnitureEvents): void {
+    this.scene.addEventListener('hover', ({ book, anchor }) =>
+      caption(book && { title: book.title, detail: book.author, anchor }),
+    );
+  }
+
+  entries(canRead: (book: ShelfBook) => boolean): Entry[] {
+    return this.scene.arrangement.books.map(({ bookId }) => {
+      const book = this.scene.book(bookId)!;
+      const { title, author } = book;
+      return {
+        label: `${title}${author && `, by ${author}`}${canRead(book) ? '' : ' (cover only)'}`,
+        consider: () => this.consider(bookId),
+        choose: () => this.#options.onSelect(bookId),
+      };
+    });
   }
 
   fill(books: readonly ShelfBook[]): void {
-    this.scene.setArrangement(this.#arrange(books), books);
+    this.scene.setArrangement(this.#options.arrange(books), books);
+  }
+
+  consider(bookId: string | null): void {
+    if (bookId) this.browser.show(bookId);
+    this.scene.hover(bookId);
+  }
+
+  back(): boolean {
+    return false;
+  }
+
+  returnTo(): boolean {
+    return true;
+  }
+
+  approach(bookId: string): void {
+    const { x, y, z } = projected
+      .copy(this.scene.poseOf(bookId)!.position)
+      .project(this.#floor.camera);
+    if (Math.abs(x) >= 0.95 || Math.abs(y) >= 0.9 || z >= 1) this.browser.show(bookId);
+  }
+
+  dimensionsOf(book: ShelfBook, leafCount?: number): BookDimensions {
+    return bindingOf(book, leafCount);
+  }
+
+  async coverFor(book: ShelfBook, { width, height, spine }: JacketSize): Promise<JacketArt> {
+    const { artwork, renewCover, renewIcon } = this.#options;
+    const size = { width, height, thickness: spine };
+    const given = await artwork?.artwork(book, size).catch(() => undefined);
+    if (given?.front && given.spine && given.back && given.clothColor) return given as JacketArt;
+    const designed = await composeCover(book, {
+      size,
+      ...(renewCover && { renew: (failed: string) => renewCover(book.id, failed) }),
+      ...(renewIcon && { renewIcon: (failed: string) => renewIcon(book.id, failed) }),
+    });
+    return { ...designed, ...given };
   }
 
   frontOf(bookId: string): { out: Vector3; distance: number } {
@@ -51,3 +111,5 @@ export class Bookshelf implements Furniture {
     return { out, distance: out.x * x + out.z * z + arrangement.spec.shelfDepth + CLEAR };
   }
 }
+
+const projected = new Vector3();

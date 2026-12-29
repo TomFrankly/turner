@@ -15,17 +15,22 @@ const way = (['full', 'light', 'auto'] as const).find((each) => each === query.g
 const collections = await loadCollections();
 const holderOf = (id: string | undefined): Collection | undefined =>
   collections.find(({ books }) => books.some((book) => book.id === id));
-let shown = collections.find(({ name }) => name === query.get('shelves')) ?? collections[0]!;
+const named = (name: string | null | undefined): Collection =>
+  collections.find((each) => each.name === name) ?? collections[0]!;
+const linked = new URLSearchParams(location.hash.slice(1)).get('book') ?? undefined;
+let shown = holderOf(linked) ?? named(query.get('shelves'));
+const { filing } = shown;
 
 const library = new LibraryExperience(host, {
   title: 'The Library',
   books: shown.books,
+  ...(filing && { furnishing: 'cabinet', filing, memoryPrefix: 'cabinet' }),
   keys: window,
   way: way ?? 'light',
   ...(quality && { quality }),
   ...(setting && { setting }),
-  // Here the address says which book is open; blocks in other pages have none.
-  comeBack: query.has('come-back'),
+  // The address says which book is open, but not which drawer; blocks in other pages have no address.
+  comeBack: query.has('come-back') || filing !== undefined,
   artwork: manifestArtwork(),
   canRead: (book) => holderOf(book.id)?.canRead(book) ?? false,
   loadText: (book) => holderOf(book.id)!.textOf(book),
@@ -47,8 +52,9 @@ let next: Place | undefined;
 
 function go(place: Place | undefined, shelves: string | undefined): void {
   next = undefined;
-  const wanted =
-    holderOf(place?.book) ?? collections.find(({ name }) => name === shelves) ?? collections[0]!;
+  const wanted = holderOf(place?.book) ?? named(shelves);
+  // Other furniture, for which everything is built anew.
+  if (!wanted.filing !== !shown.filing) return location.reload();
   if (wanted !== shown) {
     if (library.book) {
       next = place;

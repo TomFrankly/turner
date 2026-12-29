@@ -3,15 +3,19 @@ import type { Scale } from './ui/scale-row.ts';
 /** `full`: the book is carried to a desk and read there. `light`: it opens before the shelves. */
 export type Way = 'full' | 'light';
 
-export const WAYS = {
-  key: 'way',
-  label: 'Read',
-  steps: [
-    { value: 'full', name: 'At the desk' },
-    { value: 'light', name: 'By the shelves' },
-  ],
-  round: true,
-} satisfies Omit<Scale, 'steps'> & { steps: readonly { name: string; value: Way }[] };
+export const WAYS: readonly Way[] = ['full', 'light'];
+
+/** @param near what it is called to read before the furniture */
+export const ways = (near: string) =>
+  ({
+    key: 'way',
+    label: 'Read',
+    steps: [
+      { value: 'full', name: 'At the desk' },
+      { value: 'light', name: near },
+    ],
+    round: true,
+  }) satisfies Omit<Scale, 'steps'> & { steps: readonly { name: string; value: Way }[] };
 
 /** The desk is some 3 MB more to fetch and a second room to draw; in a small frame little of it would be seen. */
 export function chooseWay(host: HTMLElement): Way {

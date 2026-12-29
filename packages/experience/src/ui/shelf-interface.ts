@@ -1,22 +1,25 @@
 import type { ShelfBook } from '@turner/core';
 import type { SoundMode } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
-import { SHELF_OPTIONS, shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
+import { shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
 import { type Surroundings, SURROUNDINGS, surroundings } from '../surroundings.ts';
-import { type Way, WAYS } from '../way.ts';
+import { type Way, WAYS, ways } from '../way.ts';
 import type { Wording } from '../wording.ts';
+import type { Caption, Entry } from '../furniture.ts';
 import { Catalogue } from './catalogue.ts';
 import { button, SOUND_NAMES } from './controls.ts';
 import { element } from './dom.ts';
 import { Finder } from './finder.ts';
 import { Panel } from './panel.ts';
 import { ScaleRow } from './scale-row.ts';
+import { Whereabouts } from './whereabouts.ts';
 
 export interface ShelfHandlers {
-  canRead(book: ShelfBook): boolean;
   search(query: string): ShelfBook[];
   consider(book: ShelfBook | null): void;
   choose(book: ShelfBook): void;
+  /** One step out of the drawer or folder that the reader is in. */
+  back(): void;
   arrange(option: ShelfOption, by: 1 | -1): void;
   /** Reads at the desk rather than by the shelves, or the reverse. Left out where there is no choice. */
   way?: (() => void) | undefined;
@@ -30,6 +33,8 @@ export interface ShelfHandlers {
 export class ShelfInterface {
   readonly finder: Finder;
   readonly #catalogue: Catalogue;
+  readonly #whereabouts: Whereabouts;
+  readonly #options: readonly ShelfOption[];
   readonly #caption = element('p', { class: 'caption', 'aria-hidden': 'true' });
   readonly #panel: Panel;
   readonly #rows: ScaleRow[];
@@ -42,25 +47,34 @@ export class ShelfInterface {
   readonly #bar: HTMLElement;
   readonly #root: HTMLElement;
 
-  constructor(root: HTMLElement, handlers: ShelfHandlers, wording: Wording) {
+  /** @param options what can be chosen about the way in which things stand */
+  constructor(
+    root: HTMLElement,
+    handlers: ShelfHandlers,
+    wording: Wording,
+    options: readonly ShelfOption[],
+  ) {
     this.#root = root;
+    this.#options = options;
+    this.#whereabouts = new Whereabouts(handlers.back);
     const { label, title } = wording.options;
     this.#panel = new Panel('arrange', label);
     this.#arrange = button(label, title);
     this.finder = new Finder(handlers, wording.find);
-    this.#catalogue = new Catalogue(handlers, wording.list);
-    this.#rows = SHELF_OPTIONS.map(
+    this.#catalogue = new Catalogue(wording.list, () => handlers.consider(null));
+    this.#rows = options.map(
       (option) => new ScaleRow(option, (by) => handlers.arrange(option, by)),
     );
     this.#panel.element.append(...this.#rows.map((row) => row.element));
     if (handlers.way) {
-      this.#way = new ScaleRow(WAYS, handlers.way);
+      this.#way = new ScaleRow(ways(wording.near), handlers.way);
       this.#panel.element.append(this.#way.element);
     }
     if (handlers.setting) {
       this.#setting = new ScaleRow(surroundings(wording.alone), handlers.setting);
       this.#panel.element.append(this.#setting.element);
     }
+    this.#arrange.hidden = !options.length && !handlers.way && !handlers.setting;
     this.#arrange.setAttribute('aria-controls', 'arrange');
     this.#arrange.addEventListener('click', () => this.showPanel(!this.#panel.open));
     this.#light.addEventListener('click', handlers.light);
@@ -72,14 +86,21 @@ export class ShelfInterface {
       this.finder.element,
       element('div', { class: 'toggles' }, this.#arrange, this.#light, this.#sound),
     );
-    root.append(this.#catalogue.element, this.#caption, this.#panel.element, this.#bar);
+    root.append(
+      this.#whereabouts.element,
+      this.#catalogue.element,
+      this.#caption,
+      this.#panel.element,
+      this.#bar,
+    );
     this.showPanel(false);
   }
 
   /** Stands back while a book is in the reader's hands. */
   set hidden(hidden: boolean) {
     if (hidden) this.showPanel(false);
-    for (const part of [this.#bar, this.#catalogue.element]) part.inert = hidden;
+    for (const part of [this.#bar, this.#catalogue.element, this.#whereabouts.element])
+      part.inert = hidden;
     this.#root.toggleAttribute('data-reading', hidden);
   }
 
@@ -92,16 +113,20 @@ export class ShelfInterface {
     this.#arrange.setAttribute('aria-expanded', String(open));
   }
 
-  setBooks(books: readonly ShelfBook[]): void {
-    this.#catalogue.setBooks(books);
+  setEntries(entries: readonly Entry[], elsewhere = false): void {
+    this.#catalogue.setEntries(entries, elsewhere);
+  }
+
+  setWhereabouts(within: readonly string[]): void {
+    this.#whereabouts.show(within);
   }
 
   setChoices(choices: ShelfChoices): void {
-    SHELF_OPTIONS.forEach((option, i) => this.#rows[i]!.show(shelfStep(choices, option)));
+    this.#options.forEach((option, i) => this.#rows[i]!.show(shelfStep(choices, option)));
   }
 
   setWay(way: Way): void {
-    this.#way?.show(WAYS.steps.findIndex(({ value }) => value === way));
+    this.#way?.show(WAYS.indexOf(way));
   }
 
   setSurroundings(setting: Surroundings): void {
@@ -118,13 +143,14 @@ export class ShelfInterface {
     this.#soundName.textContent = SOUND_NAMES[mode];
   }
 
-  /** Names a book, or with null none. */
-  setCaption(book: ShelfBook | null): void {
-    this.#caption.toggleAttribute('data-shown', book !== null);
-    if (book) {
+  /** Names what is pointed at, or with null nothing. */
+  setCaption(caption: Omit<Caption, 'anchor'> | null): void {
+    this.#caption.toggleAttribute('data-shown', caption !== null);
+    if (caption) {
+      const { title, detail } = caption;
       this.#caption.replaceChildren(
-        element('b', {}, book.title),
-        ...(book.author ? [element('span', {}, book.author)] : []),
+        element('b', {}, title),
+        ...(detail ? [element('span', {}, detail)] : []),
       );
     }
   }
@@ -139,7 +165,13 @@ export class ShelfInterface {
   }
 
   dispose(): void {
-    for (const part of [this.#catalogue.element, this.#caption, this.#panel.element, this.#bar])
+    for (const part of [
+      this.#whereabouts.element,
+      this.#catalogue.element,
+      this.#caption,
+      this.#panel.element,
+      this.#bar,
+    ])
       part.remove();
   }
 }
