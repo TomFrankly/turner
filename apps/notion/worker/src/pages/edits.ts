@@ -6,13 +6,14 @@ import {
 } from '@notionhq/client';
 import {
   applyEdits,
+  commentsIn,
   editedPage,
   pendingBatches,
   readBatches,
   Refused,
   writeBatches,
 } from '../generated/notes.ts';
-import { readBlocks } from './read-blocks.ts';
+import { readBlocks, readChildren, type BlockTree } from './read-blocks.ts';
 import { toBook, type EditLedger } from './to-book.ts';
 
 export interface EditBatch {
@@ -69,6 +70,8 @@ export async function carryOut(
     const blocks = await readBlocks(notion, pageId);
     return editedPage(pageId, blocks, toBook(blocks, undefined, undefined, true));
   };
+  /** The property that has the title. */
+  let titled = 'title';
   const pen = {
     async read(id: string) {
       try {
@@ -104,20 +107,25 @@ export async function carryOut(
     async trash(id: string) {
       await refusable(notion.blocks.delete({ block_id: id }));
     },
-    async markdown(id = pageId) {
-      try {
-        return pageMarkdown(
-          await notion.pages.retrieveMarkdown({ page_id: id, markdown_version: 'v2' }),
-        );
-      } catch (error) {
-        const isRefused =
-          isFinal(error) ||
-          (isNotionClientError(error) && error.code === APIErrorCode.RestrictedResource);
-        if (!isRefused) throw error;
-        // What a reader has written counts for more than comments that may be there.
-        console.warn(`${pageId}: comments on words cannot be seen: ${(error as Error).message}`);
-        return undefined;
+    markdown: (id = pageId) => readMarkdown(notion, id),
+    children: (id: string) => readChildren(notion, id),
+    async title() {
+      const page = await notion.pages.retrieve({ page_id: pageId });
+      if (!('properties' in page) || page.in_trash) return undefined;
+      for (const [name, property] of Object.entries(page.properties)) {
+        if (property.type !== 'title') continue;
+        titled = name;
+        return property.title;
       }
+      return undefined;
+    },
+    async rename(title: object[]) {
+      await refusable(
+        notion.pages.update({
+          page_id: pageId,
+          properties: { [titled]: { title } },
+        } as Parameters<Client['pages']['update']>[0]),
+      );
     },
     async replace(content_updates: { old_str: string; new_str: string }[]) {
       await check();
@@ -137,6 +145,45 @@ export async function carryOut(
   console.log(
     `${pageId}: edits: ${changed} blocks changed, ${copied} versions added, ${kept} left, ${uncommented} without the comments on their words`,
   );
+}
+
+/** Where there are comments is only in the page's Markdown. `undefined` if Notion does not give it. */
+async function readMarkdown(notion: Client, id: string) {
+  try {
+    return pageMarkdown(
+      await notion.pages.retrieveMarkdown({ page_id: id, markdown_version: 'v2' }),
+    );
+  } catch (error) {
+    const isRefused =
+      isFinal(error) ||
+      (isNotionClientError(error) && error.code === APIErrorCode.RestrictedResource);
+    if (!isRefused) throw error;
+    // What a reader has written counts for more than comments that may be there.
+    console.warn(`${id}: comments cannot be seen: ${(error as Error).message}`);
+    return undefined;
+  }
+}
+
+/** Of these, readers can only move or change what has no comments. */
+const guarded = new Set([
+  'bulleted_list_item',
+  'numbered_list_item',
+  'to_do',
+  'table',
+  'code',
+  'image',
+]);
+
+/** Tells which blocks of a page have comments, or may have. */
+export async function commentsOn(
+  notion: Client,
+  pageId: string,
+  blocks: BlockTree[],
+): Promise<(id: string) => boolean> {
+  const isGuarded = ({ type, children }: BlockTree): boolean =>
+    guarded.has(type) || children.some(isGuarded);
+  if (!blocks.some(isGuarded)) return () => false;
+  return commentsIn(await readMarkdown(notion, pageId), blocks) as (id: string) => boolean;
 }
 
 /** Trying again would not change an invalid request, or bring back a block that is gone. */

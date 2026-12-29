@@ -68,7 +68,7 @@ const written = (blocks: Json[], depth = 0): { block: Json; mark: string; text: 
   });
 
 /** Throws where Notion would refuse blocks: its documented limits, counting UTF-16 units to be on the safe side. */
-function checkBlocks(blocks: Json[], depth = 0): number {
+function checkBlocks(blocks: Json[], depth = 0, width = 0): number {
   if (!Array.isArray(blocks) || blocks.length > 100) throw new Error('more than 100 children');
   if (blocks.length > 0 && depth > 2) throw new Error('more than two levels of nesting');
   let count = 0;
@@ -85,6 +85,8 @@ function checkBlocks(blocks: Json[], depth = 0): number {
       }
     }
     count += 1 + checkBlocks(body.children ?? [], depth + 1);
+    if (child.type === 'table_row' && depth === 0 && body.cells.length !== width)
+      throw new Error('not as wide as the table');
     if (child.type === 'table' && !body.children?.length) throw new Error('a table without rows');
   }
   if (depth === 0 && count > 1000) throw new Error('more than 1000 blocks');
@@ -100,7 +102,7 @@ const stored = (blocks: Json[]): Json[] =>
         .filter(({ text }) => text?.content !== '')
         .map((item) => ({
           ...item,
-          plain_text: item.text?.content ?? item.equation.expression,
+          plain_text: item.text?.content ?? item.equation?.expression ?? '@',
           href: item.text?.link?.url,
         }));
     for (const name of ['rich_text', 'caption']) if (body[name]) body[name] = read(body[name]);
@@ -214,7 +216,7 @@ export async function notionApi(
     if (isJson && data.length > 500_000) return refuse('body too large');
     if (json.children) {
       try {
-        checkBlocks(json.children);
+        checkBlocks(json.children, 0, known.get(id ?? '')?.table?.table_width);
       } catch (error) {
         return refuse((error as Error).message);
       }
@@ -280,7 +282,8 @@ export async function notionApi(
         const body = json[found.type] as Json | undefined;
         if (!body) return refuse(`not a ${found.type}`);
         try {
-          checkBlocks([{ type: found.type, [found.type]: body }]);
+          const width = known.get(parent!)?.table?.table_width;
+          checkBlocks([{ type: found.type, [found.type]: body }], 0, width);
         } catch (error) {
           return refuse((error as Error).message);
         }
@@ -357,6 +360,9 @@ export async function notionApi(
           }
           const [text] = stored([{ type: 'paragraph', paragraph: { ...value } }]);
           Object.assign(pages[id!]!.properties[name], text!.paragraph);
+        } else if (value.title) {
+          const [text] = stored([{ type: 'paragraph', paragraph: { rich_text: value.title } }]);
+          pages[id!]!.properties[name].title = text!.paragraph.rich_text;
         } else Object.assign(pages[id!]!.properties[name], value);
       return send({ object: 'page', id, ...pages[id!] });
     }

@@ -8,6 +8,8 @@ export interface Book {
   meta: { title: string; author: string; language: string };
   sections: { id: string; title?: string; blocks: { type: string }[] }[];
   edits?: EditLedger;
+  /** Given if readers can change more than texts, with the title if that is one of these. */
+  writing?: object;
 }
 
 /** Which edits of readers are in a book: the last batch of each client, and the IDs of the blocks they added. */
@@ -24,16 +26,19 @@ const options = { ownContentOnly: true };
 /**
  * @param images copies of the page's images, by the ID of the block. Of other images only the captions are kept.
  * @param editable whether the book names the blocks it is from, so that readers can change them
+ * @param isCommented whether there are comments that a block would lose if it was made again
  */
 export function toBook(
   blocks: BlockTree[],
   title?: Title,
   images: ReadonlyMap<string, BookImage> = new Map(),
   editable = false,
+  isCommented: (id: string) => boolean = () => false,
 ): Book {
   const page = title && { properties: { title } };
   const imageSource = (_: string, { id }: { id?: string }) => images.get(id ?? '') ?? null;
-  return notionToBook({ page, blocks }, {}, { ...options, editable, imageSource }) as Book;
+  const all = { ...options, editable, isCommented, imageSource };
+  return notionToBook({ page, blocks }, {}, all) as Book;
 }
 
 /** The images that were uploaded to the page and would be in its book, in order. */

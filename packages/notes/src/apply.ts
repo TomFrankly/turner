@@ -2,24 +2,58 @@ import {
   copyId,
   fold,
   hasWords,
-  flatText,
+  mentionKey,
+  partId,
   pendingBatches,
   planEdits,
   resolveId,
+  type BlockKind,
   type Book,
+  type Change,
   type EditBatch,
   type EditLedger,
   type EditPlan,
   type Inline,
   type Insert,
-  type BlockKind,
+  type Move,
+  type RowInsert,
 } from '@turner/core';
-import { commentedBlocks, hasText, isWritten, replacements, type Replacement } from './anchors.ts';
-import { isOwnContent } from './convert.ts';
-import { canEdit, original, says, takenFrom, writeText, type Taken } from './edit-text.ts';
+import {
+  commentedBlocks,
+  discussedBlocks,
+  hasText,
+  isWritten,
+  replacements,
+  type Replacement,
+} from './anchors.ts';
+import { isOwnContent, pictureKey } from './convert.ts';
+import {
+  asBlock,
+  asRequest,
+  canEdit,
+  canEditCode,
+  canRewrite,
+  codeOf,
+  original,
+  piecesOf,
+  says,
+  takenFrom,
+  writeCode,
+  writeText,
+  type Taken,
+} from './edit-text.ts';
 import { rawInlines, type Reading } from './inline.ts';
+import {
+  bareId,
+  bodyOf,
+  childrenOf,
+  richText,
+  type NotionBlock,
+  type NotionFile,
+  type NotionRichText,
+} from './notion.ts';
 import { ENGLISH } from './options.ts';
-import { bareId, bodyOf, childrenOf, richText, type NotionBlock } from './notion.ts';
+import { canRebuild, requestFor } from './rebuild.ts';
 
 /** Thrown where Notion will not do what it is asked, however often. */
 export class Refused extends Error {}
@@ -40,6 +74,11 @@ export interface NotionPen {
   markdown?(id?: string): Promise<PageMarkdown | undefined>;
   /** Replaces text in the page's Markdown. */
   replace?(changes: Replacement[]): Promise<PageMarkdown>;
+  /** The blocks inside another as they are now, each without what is inside it. */
+  children?(id: string): Promise<NotionBlock[]>;
+  /** The page's title as it is now, if it can be changed. */
+  title?(): Promise<readonly NotionRichText[] | undefined>;
+  rename?(title: Record<string, unknown>[]): Promise<void>;
 }
 
 export interface PageMarkdown {
@@ -165,7 +204,8 @@ class Run {
       if (from) this.#taken.push(...takenFrom(from, inlines));
     }
     for (const [id, { known }] of deletes) {
-      const from = this.#original(this.#find(id)?.block, known);
+      const { block } = this.#find(id) ?? {};
+      const from = block && this.#isText(block) ? this.#original(block, known) : undefined;
       if (from) this.#taken.push(...takenFrom(from, []));
     }
   }
@@ -183,30 +223,74 @@ class Run {
   }
 
   async all(): Promise<void> {
-    await this.#insert();
-    for (const [id, change] of this.#plan.texts) await this.#write(id, change);
-    for (const [id, checked] of this.#plan.ticks) await this.#tick(id, checked);
-    for (const [id, kind] of this.#plan.kinds) await this.#convert(id, kind);
+    const { title, steps, texts, codes, captions, rows, cells, rowDeletes, ticks, kinds } =
+      this.#plan;
+    let inserts: Insert[] = [];
+    for (const step of steps) {
+      if (step.type === 'insert') {
+        inserts.push(step);
+        continue;
+      }
+      await this.#insert(inserts);
+      inserts = [];
+      await this.#move(step);
+    }
+    await this.#insert(inserts);
+    for (const id of texts.keys()) await this.#writeOnce(id);
+    for (const [id, change] of codes) await this.#writeCode(id, change);
+    for (const [id, change] of captions) await this.#writeCaption(id, change);
+    for (const row of rows) await this.#insertRow(row);
+    for (const [id, changes] of cells) await this.#writeCells(id, changes);
+    for (const [id, { known }] of rowDeletes) await this.#deleteRow(id, known);
+    for (const id of ticks.keys()) await this.#tickOnce(id);
+    for (const [id, kind] of kinds) await this.#convert(this.#now(id), kind);
     // Whatever is inside a block comes before it.
     const depth = (id: string): number => {
       const found = this.#find(id);
       return found ? 1 + depth(found.parent) : 0;
     };
-    const deletes = [...this.#plan.deletes].sort(([a], [b]) => depth(b) - depth(a));
-    for (const [id, { known }] of deletes) await this.#delete(id, known);
+    const deletes = [...this.#plan.deletes].map(([id, how]) => ({ ...how, id: this.#now(id) }));
+    deletes.sort((a, b) => depth(b.id) - depth(a.id));
+    for (const { id, known, seen } of deletes) await this.#delete(id, known, seen);
+    if (title) await this.#rename(title);
+  }
+
+  /** The ID of a block that may have been made again in this run. */
+  #now = (id: string): string => resolveId(this.#context.ledger, this.#context.client, id);
+
+  async #fresh(id: string): Promise<NotionBlock | undefined> {
+    const found = this.#find(this.#now(id));
+    return found && this.#context.pen.read(found.block.id!);
+  }
+
+  /** What has been done before its turn, as something was to be moved. */
+  readonly #done = new Set<string>();
+
+  async #writeOnce(id: string): Promise<void> {
+    const change = this.#plan.texts.get(id);
+    if (!change || this.#done.has(`text ${id}`)) return;
+    this.#done.add(`text ${id}`);
+    await this.#write(this.#now(id), change);
+  }
+
+  async #tickOnce(id: string): Promise<void> {
+    const checked = this.#plan.ticks.get(id);
+    if (checked === undefined || this.#done.has(`tick ${id}`)) return;
+    this.#done.add(`tick ${id}`);
+    await this.#tick(this.#now(id), checked);
   }
 
   async #write(id: string, { known, inlines }: { known: Inline[][]; inlines: Inline[] }) {
     const { client, ledger, pen } = this.#context;
-    const found = this.#find(id);
-    const block = found && (await pen.read(found.block.id!));
-    const from = block && this.#isText(block) ? this.#original(block, known) : undefined;
-    if (block && from) {
+    let block = await this.#fresh(id);
+    // Notion refuses mentions of pages that the connection may not see.
+    for (const withMentions of hasMention(inlines) ? [true, false] : [true]) {
+      const from = block && this.#isText(block) ? this.#original(block, known) : undefined;
+      if (!block || !from) break;
       if (sameRuns(this.#words(block), inlines)) return;
-      const text = writeText(inlines, from, this.#taken);
-      if (text.length <= MOST_ITEMS) {
-        if (await this.#rewrite(block, text)) return;
-      }
+      const text = writeText(inlines, from, this.#taken, withMentions);
+      if (text.length <= MOST_ITEMS && (await this.#rewrite(block, text))) return;
+      block = await pen.read(block.id!);
     }
     // Notion's version stays, and the reader's is put after it.
     if (inlines.length === 0) {
@@ -219,6 +303,323 @@ class Run {
     const ids = await this.#put(made, block ? id : undefined, null);
     ledger.made[copy] = ids.at(-1)!;
     this.counts.copied++;
+  }
+
+  /** Puts the reader's version of part of a block after it, as a paragraph. */
+  async #copy(name: string, inlines: Inline[], after: string | undefined): Promise<void> {
+    if (inlines.length === 0) {
+      this.counts.kept++;
+      return;
+    }
+    const { client, ledger } = this.#context;
+    const ids = await this.#put(this.#blocks('paragraph', inlines), after, null);
+    ledger.made[copyId(client, name)] = ids.at(-1)!;
+    this.counts.copied++;
+  }
+
+  /** Rich text for what a reader made of some that is part of a block, unless it was changed in Notion since. */
+  #rewritten(
+    items: unknown,
+    { known, inlines }: Change,
+    withMentions: boolean,
+  ): Record<string, unknown>[] | undefined {
+    const block = asBlock(items);
+    const from = this.#isText(block) ? this.#original(block, known) : undefined;
+    if (!from) return undefined;
+    if (sameRuns(this.#words(block), inlines)) return asRequest(richText(items));
+    const text = writeText(inlines, from, this.#taken, withMentions);
+    return text.length <= MOST_ITEMS ? text : undefined;
+  }
+
+  async #countComments(...ids: string[]): Promise<void> {
+    const commented = commentedBlocks((await this.#context.comments())?.text ?? '');
+    if (ids.some((id) => commented.has(bareId(id)))) this.counts.uncommented++;
+  }
+
+  async #writeCode(id: string, change: CodeChange): Promise<void> {
+    const { client, ledger, pen } = this.#context;
+    const { known, text, language } = change;
+    const block = await this.#fresh(id);
+    const { rich_text, language: before } = (block && bodyOf(block)) || {};
+    const items = richText(rich_text);
+    const now = codeOf(items);
+    if (block?.type === 'code' && canEditCode(items) && known.includes(now)) {
+      const body = text === now ? {} : { rich_text: writeCode(items, text) };
+      const all = language === undefined || language === before ? body : { ...body, language };
+      if (Object.keys(all).length === 0) return;
+      for (const code of all === body ? [body] : [all, body]) {
+        if (Object.keys(code).length === 0) return;
+        if (!(await this.#allowed(() => pen.update(block.id!, { code })))) continue;
+        if (code.rich_text) await this.#countComments(block.id!);
+        return;
+      }
+    }
+    if (text === '') {
+      this.counts.kept++;
+      return;
+    }
+    const ids = await this.#put(
+      codeBlocks(text, language),
+      block ? this.#now(id) : undefined,
+      null,
+    );
+    ledger.made[copyId(client, id)] = ids.at(-1)!;
+    this.counts.copied++;
+  }
+
+  async #writeCaption(id: string, change: Change): Promise<void> {
+    const block = await this.#fresh(id);
+    if (block?.type === 'image' || block?.type === 'code') {
+      const { caption: items } = bodyOf(block);
+      for (const withMentions of hasMention(change.inlines) ? [true, false] : [true]) {
+        const caption = this.#rewritten(items, change, withMentions);
+        if (!caption) break;
+        if (isSame(caption, asRequest(richText(items)))) return;
+        const { pen } = this.#context;
+        if (await this.#allowed(() => pen.update(block.id!, { [block.type!]: { caption } }))) {
+          await this.#countComments(block.id!);
+          return;
+        }
+      }
+    }
+    await this.#copy(partId(id, 'caption'), change.inlines, block ? this.#now(id) : undefined);
+  }
+
+  async #writeCells(id: string, changes: ReadonlyMap<number, Change>): Promise<void> {
+    const row = await this.#fresh(id);
+    const table = this.#find(this.#find(this.#now(id))?.parent ?? null)?.block;
+    const cells = (row?.type === 'table_row' && bodyOf(row).cells) || [];
+    const canWrite =
+      table &&
+      !bodyOf(table).merged_cells?.length &&
+      cells.every((cell) => canRewrite(richText(cell)));
+    const left = new Map(changes);
+    if (canWrite)
+      for (const withMentions of [true, false]) {
+        const next = cells.map((cell) => asRequest(richText(cell)));
+        const written: number[] = [];
+        for (const [column, change] of changes) {
+          const text = cells[column] && this.#rewritten(cells[column], change, withMentions);
+          if (!text) continue;
+          next[column] = text;
+          written.push(column);
+        }
+        const isSaid = cells.every((cell, i) => isSame(next[i], asRequest(richText(cell))));
+        // One request for all of them, which counts as one block.
+        const isDone =
+          isSaid ||
+          (await this.#allowed(() =>
+            this.#context.pen.update(row!.id!, { table_row: { cells: next } }),
+          ));
+        if (!isDone) continue;
+        if (!isSaid) await this.#countComments(row!.id!, table.id!);
+        for (const column of written) left.delete(column);
+        break;
+      }
+    for (const [column, { inlines }] of left)
+      await this.#copy(partId(id, column), inlines, table?.id);
+  }
+
+  async #insertRow({ id, table: tableId, after, cells }: RowInsert): Promise<void> {
+    const { ledger } = this.#context;
+    const table = await this.#fresh(tableId);
+    const { table_width: width = 0, merged_cells: merged } = (table && bodyOf(table)) || {};
+    if (table?.type !== 'table' || merged?.length || cells.length > width) {
+      const words = cells.flatMap((cell, i) => (i > 0 ? [{ text: ' | ' }, ...cell] : cell));
+      const isEmpty = cells.every((cell) => cell.length === 0);
+      await this.#copy(id, isEmpty ? [] : words, table?.id);
+      return;
+    }
+    const row = (plain: boolean) => ({
+      type: 'table_row',
+      table_row: {
+        cells: Array.from({ length: width }, (_, i) =>
+          (plain
+            ? asWords(cells[i] ?? [])
+            : writeText(cells[i] ?? [], undefined, this.#taken)
+          ).slice(0, MOST_ITEMS),
+        ),
+      },
+    });
+    const before = after && this.#now(after);
+    // Beside a row that is gone there is still the table.
+    const isThere = before === null || this.#find(before)?.parent === table.id;
+    const [made] = await this.#put(
+      [{ block: row(false), plain: row(true) }],
+      isThere ? before : undefined,
+      table.id!,
+    );
+    ledger.made[id] = made!;
+  }
+
+  async #deleteRow(id: string, known: Inline[][][]): Promise<void> {
+    const { pen, reading } = this.#context;
+    const row = await this.#fresh(id);
+    if (!row) return;
+    const parent = this.#find(this.#now(id))!.parent;
+    const table = this.#find(parent)?.block;
+    const cells = (row.type === 'table_row' && bodyOf(row).cells) || [];
+    const isKnown =
+      cells.length > 0 &&
+      cells.every((cell, i) => says(asBlock(cell), known[i] ?? [[]], reading)) &&
+      !(table && bodyOf(table).merged_cells?.length);
+    // A table without rows is none.
+    const isLast = isKnown && ((await pen.children?.(parent)) ?? childrenOf(table!)).length < 2;
+    if (!isKnown || isLast || !(await this.#allowed(() => pen.trash(row.id!)))) this.counts.kept++;
+  }
+
+  async #rename(change: Change): Promise<void> {
+    const { pen } = this.#context;
+    const inlines = change.inlines.map(({ break: lineBreak, ...run }) =>
+      lineBreak ? { ...run, text: `${run.text} ` } : run,
+    );
+    for (const withMentions of hasMention(inlines) ? [true, false] : [true]) {
+      const items = await pen.title?.();
+      const title = items && this.#rewritten(items, { ...change, inlines }, withMentions);
+      if (!title || !pen.rename) break;
+      if (isSame(title, asRequest(items))) return;
+      if (await this.#allowed(() => pen.rename!(title))) return;
+    }
+    this.counts.kept++;
+  }
+
+  /** The block and all that is in it, as they are now. */
+  async #tree(id: string): Promise<NotionBlock | undefined> {
+    const { pen } = this.#context;
+    const inside = async (block: NotionBlock): Promise<NotionBlock> => {
+      if (!block.has_children) return { ...block, children: [] };
+      const children: NotionBlock[] = [];
+      for (const child of (await pen.children?.(block.id!)) ?? [])
+        children.push(await inside(child));
+      return { ...block, children };
+    };
+    const block = await pen.read(id);
+    return block && inside(block);
+  }
+
+  /**
+   * Makes a list item, with all that is in it, again in another place, and puts the old one in the trash: Notion has no
+   * request to move one. It stays where it is if anything would be lost.
+   */
+  async #move({ id: name, after: afterName, parent: parentName }: Move): Promise<void> {
+    const { ledger, pen } = this.#context;
+    const id = this.#now(name);
+    const after = afterName && this.#now(afterName);
+    const parent = parentName && this.#now(parentName);
+    const found = this.#find(id);
+    const isPlace = [after, parent].every((target) => target === null || this.#find(target));
+    if (!isPlace) {
+      this.counts.kept++;
+      return;
+    }
+    if (!found) {
+      this.#recognise(name, after, parent);
+      return;
+    }
+    // Then the new blocks have the new words from the beginning, and can be recognised by them.
+    const own = this.#within(found.block);
+    for (const text of this.#plan.texts.keys())
+      if (own.has(bareId(text))) await this.#writeOnce(text);
+    for (const tick of this.#plan.ticks.keys())
+      if (own.has(bareId(tick))) await this.#tickOnce(tick);
+
+    const { around, before } = this.#place(after, parent);
+    const old = await this.#tree(found.block.id!);
+    const page = await pen.markdown?.();
+    const isCommented = pen.markdown ? commentsIn(page, this.#page.blocks) : () => false;
+    const canMove =
+      old &&
+      LIST_ITEMS.has(old.type ?? '') &&
+      canRebuild(old, isCommented) &&
+      ![around, before].some((target) => target && own.has(bareId(target)));
+    if (!canMove) {
+      this.counts.kept++;
+      return;
+    }
+    const pairs = new Map<string, string>();
+    const build = async (
+      blocks: readonly NotionBlock[],
+      around: string,
+      before: string | null | undefined,
+    ) => {
+      for (let i = 0; i < blocks.length; i += MOST_BLOCKS) {
+        const part = blocks.slice(i, i + MOST_BLOCKS);
+        const requests = part.map((block) => requestFor(block)!);
+        const there = this.#alreadyMade(requests, around, before);
+        const made = there.length > 0 ? there : await pen.insert(around, requests, before);
+        part.forEach((block, j) => pairs.set(block.id!, made[j]!));
+        if (before !== undefined) before = made.at(-1)!;
+      }
+      for (const block of blocks) await build(childrenOf(block), pairs.get(block.id!)!, null);
+    };
+    /** Only what has just been made, and is still somewhere else. */
+    const undo = async () => {
+      const made = pairs.get(old.id!);
+      if (made) await this.#ignored(() => pen.trash(made));
+      this.counts.kept++;
+    };
+    try {
+      await build([old], around, before);
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      return undo();
+    }
+    // Someone may have been writing in it.
+    const now = await this.#tree(old.id!);
+    if (now && !isSame(contentOf(now), contentOf(old))) return undo();
+    for (const [from, to] of pairs) ledger.made[from] = to;
+    try {
+      if (now) await pen.trash(old.id!);
+    } catch (error) {
+      const left = await pen.read(old.id!).catch(() => old);
+      if (left) for (const from of pairs.keys()) delete ledger.made[from];
+      if (error instanceof Refused && left) return undo();
+      if (!(error instanceof Refused)) throw error;
+    }
+    this.counts.changed++;
+    const renamed = (block: NotionBlock): NotionBlock => ({
+      ...block,
+      id: pairs.get(block.id!)!,
+      children: childrenOf(block).map(renamed),
+    });
+    this.#index([renamed(old)], around);
+  }
+
+  #within(block: NotionBlock): Set<string> {
+    const ids = new Set<string>();
+    const add = (all: readonly NotionBlock[]): void =>
+      all.forEach((one) => {
+        ids.add(bareId(one.id));
+        add(childrenOf(one));
+      });
+    add([block]);
+    return ids;
+  }
+
+  /** An item that is gone may have been moved by an earlier attempt that did not live to say so. */
+  #recognise(name: string, after: string | null, parent: string | null): void {
+    const { client, ledger, reading } = this.#context;
+    const { around, before } = this.#place(after, parent);
+    const siblings = this.#siblings(around);
+    const at = before ? siblings.findIndex(({ id }) => id === before) + 1 : 0;
+    const there = siblings[at];
+    const change = this.#plan.texts.get(name);
+    if (
+      there?.id &&
+      LIST_ITEMS.has(there.type ?? '') &&
+      this.#isFree(there) &&
+      (!change || says(there, [change.inlines], reading))
+    )
+      ledger.made[resolveId(ledger, client, name)] = there.id;
+    else this.counts.kept++;
+  }
+
+  async #ignored(request: () => Promise<void>): Promise<void> {
+    try {
+      await request();
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+    }
   }
 
   /** @returns whether the block has the text now. If not, someone else may have changed it. */
@@ -299,8 +700,14 @@ class Run {
     const words = this.#words(block);
     const text = writeText(words, original(block, words));
     const { color } = bodyOf(block) as { color?: string };
+    await this.#countComments(block.id!);
     const [next] = await this.#put(
-      [{ type, [type]: { rich_text: text, ...(color && { color }), ...ticked(type, false) } }],
+      [
+        {
+          block: { type, [type]: { rich_text: text, ...(color && { color }), ...ticked(type) } },
+          plain: { type, [type]: { rich_text: asWords(words), ...ticked(type) } },
+        },
+      ],
       id,
       null,
     );
@@ -319,18 +726,29 @@ class Run {
     }
   }
 
-  async #delete(id: string, known: Inline[][]): Promise<void> {
-    const { pen, reading } = this.#context;
+  async #delete(id: string, known: Inline[][], seen: string | undefined): Promise<void> {
+    const { pen } = this.#context;
     const found = this.#find(id);
     const block = found && (await pen.read(found.block.id!));
     if (!block) return;
-    const isKnown =
-      block.type === 'divider' || (this.#isText(block) && says(block, known, reading));
-    if (!isKnown || block.has_children) {
+    if (!this.#canDelete(block, known, seen) || block.has_children) {
       this.counts.kept++;
       return;
     }
     if (!(await this.#allowed(() => pen.trash(block.id!)))) this.counts.kept++;
+  }
+
+  #canDelete(block: NotionBlock, known: Inline[][], seen: string | undefined): boolean {
+    const { reading } = this.#context;
+    const { rich_text, caption } = bodyOf(block);
+    if (block.type === 'divider') return true;
+    if (block.type === 'code')
+      return known.some((text) => text.map(({ text }) => text).join('') === codeOf(rich_text));
+    if (block.type === 'image')
+      return (
+        pictureKey(bodyOf(block) as NotionFile) === seen && says(asBlock(caption), known, reading)
+      );
+    return this.#isText(block) && says(block, known, reading);
   }
 
   /** @returns whether Notion did it */
@@ -346,11 +764,9 @@ class Run {
   }
 
   /** Adds the new blocks, those that follow each other at once. */
-  async #insert(): Promise<void> {
+  async #insert(inserts: readonly Insert[]): Promise<void> {
     const { ledger } = this.#context;
-    const waiting = this.#plan.steps.flatMap((step) =>
-      step.type === 'insert' && hasWords(step) ? [step] : [],
-    );
+    const waiting = [...inserts];
     while (waiting.length > 0) {
       // One that comes after another new block has to wait for that.
       const isNew = (id: string | null) => waiting.some((insert) => insert.id === id);
@@ -362,10 +778,13 @@ class Run {
         chain.push(...waiting.splice(next, 1));
       }
       const { after, parent } = chain[0]!;
-      const blocks: Record<string, unknown>[] = [];
+      const blocks: Request[] = [];
       const lasts: number[] = [];
-      for (const { kind, inlines, checked } of chain) {
-        blocks.push(...this.#blocks(this.#typeOf(kind), inlines, checked));
+      for (const insert of chain) {
+        if (hasWords(insert))
+          blocks.push(...this.#blocks(this.#typeOf(insert.kind), insert.inlines, insert.checked));
+        else if (insert.kind === 'code') blocks.push(...codeBlocks(insert.text, insert.language));
+        else blocks.push({ block: DIVIDER, plain: DIVIDER });
         lasts.push(blocks.length - 1);
       }
       const resolved = (id: string | null) => id && resolveId(ledger, this.#context.client, id);
@@ -383,7 +802,7 @@ class Run {
    * @param onMade is told of every block as soon as it exists
    */
   async #put(
-    blocks: Record<string, unknown>[],
+    blocks: readonly Request[],
     after: string | null | undefined,
     parent: string | null,
     onMade: (ids: string[]) => void = () => {},
@@ -393,11 +812,12 @@ class Run {
     const ids: string[] = [];
     for (let i = 0; i < blocks.length; i += MOST_BLOCKS) {
       const part = blocks.slice(i, i + MOST_BLOCKS);
-      const there = this.#alreadyMade(part, around, before);
+      const wanted = part.map(({ block }) => block);
+      const there = this.#alreadyMade(wanted, around, before);
       const made = there.length > 0 ? there : await this.#added(around, part, before);
       ids.push(...made);
       onMade(ids);
-      made.forEach((id, j) => this.#remember({ ...part[j]!, id }, around));
+      made.forEach((id, j) => this.#remember({ ...part[j]!.block, id }, around));
       if (before !== undefined) before = ids.at(-1)!;
       this.counts.changed += made.length - there.length;
     }
@@ -407,20 +827,20 @@ class Run {
   /** The words matter more than how they look, and that more than where they are. */
   async #added(
     around: string,
-    blocks: Record<string, unknown>[],
+    blocks: readonly Request[],
     before?: string | null,
   ): Promise<string[]> {
     const { pen } = this.#context;
-    const plain = (type?: string) =>
-      blocks.map((block) => {
-        const kind = type ?? (block.type as string);
-        const { checked } = bodyOf(block);
-        return { type: kind, [kind]: { rich_text: plainText(block), ...ticked(kind, checked) } };
-      });
+    const plain = blocks.map(({ plain }) => plain);
     const attempts = [
-      () => pen.insert(around, blocks, before),
-      () => pen.insert(around, plain(), before),
-      () => pen.insert(this.#page.id, plain('paragraph')),
+      () =>
+        pen.insert(
+          around,
+          blocks.map(({ block }) => block),
+          before,
+        ),
+      () => pen.insert(around, plain, before),
+      () => pen.insert(this.#page.id, plain.map(asParagraph)),
     ];
     for (const attempt of attempts.slice(0, -1))
       try {
@@ -479,16 +899,19 @@ class Run {
         ? siblings.length - blocks.length
         : siblings.findIndex(({ id }) => id === before) + 1;
     if (start < 0 || (before && start === 0)) return [];
-    const others = new Set(Object.values(this.#context.ledger.made).map(bareId));
-    const since = Date.parse(this.#context.since) - CLOCK_ERROR;
     const ids = blocks.map((block, i) => {
-      const there = siblings[start + i] as (NotionBlock & { created_time?: string }) | undefined;
-      if (!there?.id || there.type !== block.type || others.has(bareId(there.id))) return undefined;
-      if (!(Date.parse(there.created_time ?? '') >= since)) return undefined;
-      const says = (value: NotionBlock) => fold(flatText(this.#words(value))).text;
-      return says(there) === says(block as NotionBlock) ? there.id : undefined;
+      const there = siblings[start + i];
+      if (!there?.id || there.type !== block.type || !this.#isFree(there)) return undefined;
+      return signature(there) === signature(block as NotionBlock) ? there.id : undefined;
     });
     return ids.every((id) => id !== undefined) ? ids : [];
+  }
+
+  /** Whether a block is no older than the edits, and not known to be from another. */
+  #isFree(block: NotionBlock & { created_time?: string }): boolean {
+    const others = new Set(Object.values(this.#context.ledger.made).map(bareId));
+    const since = Date.parse(this.#context.since) - CLOCK_ERROR;
+    return !others.has(bareId(block.id)) && Date.parse(block.created_time ?? '') >= since;
   }
 
   #typeOf(kind: BlockKind): string {
@@ -498,12 +921,18 @@ class Run {
   }
 
   /** A block of a type for a text, or several if one cannot hold it. */
-  #blocks(type: string, inlines: readonly Inline[], checked = false): Record<string, unknown>[] {
+  #blocks(type: string, inlines: readonly Inline[], checked = false): Request[] {
     const text = writeText(inlines, undefined, this.#taken);
-    const parts: Record<string, unknown>[][] = [];
-    for (let i = 0; i === 0 || i < text.length; i += MOST_ITEMS)
-      parts.push(text.slice(i, i + MOST_ITEMS));
-    return parts.map((rich_text) => ({ type, [type]: { rich_text, ...ticked(type, checked) } }));
+    const parts = inParts(text);
+    const plain = inParts(asWords(inlines));
+    const blockOf = (rich_text: Record<string, unknown>[]) => ({
+      type,
+      [type]: { rich_text, ...ticked(type, checked) },
+    });
+    return parts.map((part, i) => ({
+      block: blockOf(part),
+      plain: blockOf(plain.length === parts.length ? plain[i]! : withoutSolids(part)),
+    }));
   }
 }
 
@@ -551,11 +980,73 @@ const TYPES_OF_TEXT = new Set([
 ]);
 const CONVERTIBLE = TYPES_OF_TEXT;
 
-const plainText = (block: NotionBlock): Record<string, unknown>[] =>
-  richText(bodyOf(block).rich_text).map((item) => ({
+const LIST_ITEMS = new Set(['bulleted_list_item', 'numbered_list_item', 'to_do']);
+
+/** A block to be added. */
+interface Request {
+  block: Record<string, unknown>;
+  /** What to do with if Notion refuses that: only the words. */
+  plain: Record<string, unknown>;
+}
+type CodeChange = EditPlan['codes'] extends Map<string, infer T> ? T : never;
+
+const DIVIDER = { type: 'divider', divider: {} };
+
+const inParts = <T>(text: readonly T[]): T[][] => {
+  const parts: T[][] = [];
+  for (let i = 0; i === 0 || i < text.length; i += MOST_ITEMS)
+    parts.push(text.slice(i, i + MOST_ITEMS));
+  return parts;
+};
+
+function codeBlocks(text: string, language = 'plain text'): Request[] {
+  return inParts(writeCode([], text)).map((rich_text) => ({
+    block: { type: 'code', code: { rich_text, language } },
+    plain: { type: 'code', code: { rich_text, language: 'plain text' } },
+  }));
+}
+
+/** What a reader wrote as words and nothing else. */
+const asWords = (inlines: readonly Inline[]): Record<string, unknown>[] =>
+  writeText(
+    inlines.map(({ text, break: lineBreak }) => ({ text, ...(lineBreak && { break: true }) })),
+  );
+
+const withoutSolids = (items: readonly NotionRichText[]): Record<string, unknown>[] =>
+  items.map((item) => ({
     type: 'text',
     text: { content: item.text?.content ?? item.equation?.expression ?? '@' },
   }));
+
+function asParagraph(block: Record<string, unknown>): Record<string, unknown> {
+  const { rich_text, cells = [] } = bodyOf(block);
+  const words = cells.flatMap((cell, i) =>
+    i > 0 ? [{ type: 'text', text: { content: ' | ' } }, ...cell] : cell,
+  );
+  const items = richText(rich_text ?? words).slice(0, MOST_ITEMS);
+  return { type: 'paragraph', paragraph: { rich_text: items } };
+}
+
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const hasMention = (inlines: readonly Inline[]): boolean => inlines.some(({ mention }) => mention);
+
+/** All that a block and those in it say and look like. */
+const contentOf = (block: NotionBlock): unknown => [
+  requestFor(block),
+  childrenOf(block).map((child) => [child.id, contentOf(child)]),
+];
+
+/** What a block says, whether it was read or is to be written. */
+function signature(block: NotionBlock): string {
+  const { rich_text, cells = [], expression = '' } = bodyOf(block);
+  const texts = rich_text ? [rich_text] : cells;
+  const wordsOf = (items: unknown) =>
+    richText(items)
+      .flatMap(piecesOf)
+      .map(({ text }) => text)
+      .join('');
+  return [expression, ...texts.map((items) => fold(wordsOf(items)).text)].join('\u0001');
+}
 
 const ticked = (type: string, checked = false) => (type === 'to_do' ? { checked } : {});
 
@@ -563,13 +1054,35 @@ const ticked = (type: string, checked = false) => (type === 'to_do' ? { checked 
 const follows = (insert: Insert, chain: readonly Insert[]): boolean =>
   insert.after === chain.at(-1)!.id && insert.parent === chain[0]!.parent;
 
+/**
+ * Whether a block has comments, or may have because the page's Markdown does not have it or does not say whose they are.
+ */
+export function commentsIn(
+  page: PageMarkdown | undefined,
+  blocks: readonly NotionBlock[],
+): (id: string) => boolean {
+  // No more than these are named.
+  if (!page || page.missing.length >= 100) return () => true;
+  const ids = discussedBlocks(page.text);
+  if (ids.has(true)) return () => true;
+  const missing = new Set(page.missing.map(bareId));
+  const add = (all: readonly NotionBlock[], isMissing: boolean): void => {
+    for (const block of all) {
+      const isIt = isMissing || missing.has(bareId(block.id));
+      if (isIt) ids.add(bareId(block.id));
+      add(childrenOf(block), isIt);
+    }
+  };
+  add(blocks, false);
+  return (id) => ids.has(bareId(id));
+}
+
 /** Whether nothing at all is different, looks included. */
 function sameRuns(a: readonly Inline[], b: readonly Inline[]): boolean {
   const units = (inlines: readonly Inline[]) =>
     inlines
       .flatMap(({ text, break: lineBreak, styles, ...run }) =>
-        text
-          .split('')
+        (run.mention ? [mentionKey(run as Inline)] : text.split(''))
           .concat(lineBreak ? ['\n'] : [])
           .map((unit) =>
             JSON.stringify([unit, [...(styles ?? [])].sort(), run.link, run.equation]),

@@ -12,6 +12,7 @@ import { leadingTitle, makeSections, sameTitle } from './sections.ts';
 export { bookToBlocks, type BlockRequest, type TextRequest } from './pack.ts';
 export {
   applyEdits,
+  commentsIn,
   Refused,
   editedPage,
   type EditCounts,

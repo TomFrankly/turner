@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Client, PageObjectResponse } from '@notionhq/client';
 import {
   carryOut,
+  commentsOn,
   isEmptyLedger,
   isPending,
   mergeLedgers,
@@ -24,7 +25,7 @@ export type PublishResult =
   | 'ignored';
 
 /** Changing how pages become books means that every page must be published again. */
-const converter = 4;
+const converter = 5;
 
 /**
  * `page-<fingerprint of the text>-<length in words>.json`, with `-edited` before the dot if readers have changed the page
@@ -104,6 +105,8 @@ async function publish(
           isClaimed = true;
           if (!claim.isHeld) continue;
           await carryOut(notion, pageId, batches, ledger, () => claim.check());
+          // The title may be another now.
+          page.title = (await read())?.title ?? page.title;
         }
       } catch (error) {
         if (error instanceof Superseded) continue;
@@ -137,7 +140,8 @@ async function publish(
       present,
       page.files.length - present.length,
     );
-    const book = toBook(blocks, page.title, images, isEditable);
+    const isCommented = isEditable ? await commentsOn(notion, pageId, blocks) : undefined;
+    const book = toBook(blocks, page.title, images, isEditable, isCommented);
     const hasEdits = !isEmptyLedger(ledger);
     // A text that a reader has emptied can be written on.
     if (isEmpty(book) && !hasEdits)
@@ -145,6 +149,7 @@ async function publish(
     // The text, and not the page's last edited time, decides: attaching the file is itself an edit of the page. Images are
     // in the text by the names of their copies, which stay the same as long as the images do.
     const hash = createHash('sha256').update(`${converter}${JSON.stringify(book.sections)}`);
+    if (book.writing) hash.update(JSON.stringify(book.writing));
     if (hasEdits) {
       book.edits = ledger;
       hash.update(JSON.stringify(ledger));

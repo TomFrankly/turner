@@ -94,6 +94,14 @@ export function commentedBlocks(markdown: string): Set<string | true> {
   return out;
 }
 
+/** Blocks that have comments on them or on some of their words. */
+export function discussedBlocks(markdown: string): Set<string | true> {
+  const out = new Set<string | true>();
+  for (const [url] of markdown.matchAll(/discussion:\/\/[^\s",<>]+/g))
+    out.add(blockIn(url) ?? true);
+  return out;
+}
+
 const blockIn = (url: string): string | undefined => {
   const [, block] = /^discussion:\/\/[^/]+\/([^/]+)\/[^/]+$/.exec(url.trim()) ?? [];
   return block && bareId(block);
@@ -505,11 +513,34 @@ function addedUnits(
   );
   return added.map((piece) => {
     if (!piece.solid && piece.text !== '\n') return { piece, comments };
-    // These cannot be written, only moved.
     const i = pieces.findIndex((other) => keyOf(other) === keyOf(piece));
-    if (i < 0) throw new Unsafe();
+    if (i < 0) return { piece, comments, copy: mentionIn(piece) };
     return { piece, comments, copy: markdown.slice(cells[i]!.from, cells[i]!.to) };
   });
+}
+
+/** Markdown for a mention that is not in the text yet. */
+function mentionIn({ solid }: Piece): string {
+  const { type, date, page } = (solid?.mention ?? {}) as {
+    type?: string;
+    date?: { start: string; end?: string; time_zone?: string };
+    page?: { id: string };
+  };
+  if (type === 'page') return `<mention url="https://www.notion.so/${bareId(page!.id)}" />`;
+  if (type !== 'date' || /[Z+]|T.*-/.test(`${date!.start}${date!.end ?? ''}`)) throw new Unsafe();
+  const [start, startTime] = date!.start.split('T');
+  const [end, endTime] = (date!.end ?? '').split('T');
+  const attributes = {
+    start,
+    end,
+    'start-time': startTime?.slice(0, 5),
+    'end-time': endTime?.slice(0, 5),
+    'time-zone': date!.time_zone,
+  };
+  const all = Object.entries(attributes).flatMap(([name, value]) =>
+    value ? [`${name}="${value}"`] : [],
+  );
+  return `<date ${all.join(' ')} />`;
 }
 
 function replaced(

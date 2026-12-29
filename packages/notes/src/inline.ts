@@ -46,14 +46,14 @@ function apart({ atom: _atom, break: lineBreak, ...run }: Inline): Inline[] {
 
 /** Collapses whitespace and, in English, sets typographic punctuation, but not in code, equations or addresses. */
 export function polish(inlines: readonly Inline[], language: string): Inline[] {
-  const kept: string[] = [];
-  const keep = (text: string, mark = STAND_IN): string => {
-    kept.push(text);
+  const kept: { text: string; mention?: Mention }[] = [];
+  const keep = (text: string, mark = STAND_IN, mention?: Mention): string => {
+    kept.push({ text, ...(mention && { mention }) });
     return mark;
   };
-  const masked = inlines.map((run) => {
+  const masked = inlines.map(({ mention, ...run }): Inline => {
     if (run.text === '') return run;
-    if (run.atom) return { ...run, text: keep(run.text, ATOM_STAND_IN) };
+    if (run.atom) return { ...run, text: keep(run.text, ATOM_STAND_IN, mention) };
     const isAddress = run.link !== undefined && /^\S+[./]\S+$/.test(run.text);
     const literal = run.styles?.includes('code') || run.equation !== undefined || isAddress;
     return {
@@ -64,10 +64,11 @@ export function polish(inlines: readonly Inline[], language: string): Inline[] {
   const collapsed = collapseInlines(masked);
   const set = /^en\b/i.test(language) ? typographicInlines(collapsed) : collapsed;
   let next = 0;
-  return set.flatMap(apart).map((run) => ({
-    ...run,
-    text: run.text.replace(STAND_INS, () => kept[next++]!),
-  }));
+  return set.flatMap(apart).map((run) => {
+    const { mention } = (run.atom && kept[next]) || {};
+    const text = run.text.replace(STAND_INS, () => kept[next++]!.text);
+    return { ...run, text, ...(mention && { mention }) };
+  });
 }
 
 const STYLES: InlineStyle[] = [

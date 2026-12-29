@@ -435,8 +435,9 @@ a block may change the properties of a page, with the reader's own access, but n
 ### What becomes of the page
 
 - A line in **Edits** is one batch: `{"turner":1,"client":…,"seq":…,"at":…,"edits":[…]}`. The edits are `BookEdit` in
-  `packages/core/src/edit.ts`: the new text of a block, a new kind, a tick, a new block, a deleted one. They name blocks
-  by their IDs, and carry the text that the reader started from. Lines of any other form stay where they are.
+  `packages/core/src/edit.ts`: the new text of a block, a new kind, a tick, a new, moved or deleted block, and changes to
+  the title, code, captions and tables. They name blocks by their IDs, and carry the text that the reader started from.
+  Lines of any other form stay where they are.
 - **The Worker reads each block again before it changes it, and compares it with what the reader had.** If someone has
   changed it in Notion, their version stays and the reader's is put after it. A block is moved to the trash only if an
   edit names it, it still has the words that the reader saw, and nothing is left inside it.
@@ -444,7 +445,24 @@ a block may change the properties of a page, with the reader's own access, but n
   where the book shows typographic quotation marks. So does text that is split off or joined to another block.
 - Notion cannot change the type of a block, so a paragraph that becomes a list item is a new block, and the old one goes to
   the trash, with any comments on it. Blocks with others inside keep their type.
-- Not offered for editing: the titles of chapters and toggles, tables, code, pictures, equations in blocks, quotations
+- Nor can it move a block. A list item that goes in or out is made again in its new place, with all that is in it, and the
+  old one goes to the trash. The book offers this only for items that lose nothing by it. Not for those with a picture,
+  file, table or synced block inside, a numbered list with a start of its own, or comments. The Worker looks at the
+  comments again before it moves an item, and leaves it where it is if there are some, or if Notion does not show the
+  Markdown that tells of them.
+- The cells of a table and its rows can be changed, not its columns, and not a table with merged cells. Notion takes a
+  row as a whole, so the Worker compares only the changed cells with what the reader had and writes back the others as they
+  are. Of a cell or caption that was changed in Notion, the reader's version becomes a paragraph after the table or picture;
+  of code, a second block of code. The last row stays.
+- A row, caption or code with comments cannot be changed in the book. If a comment came after the book was published, the
+  change is made and a comment on words goes; the log counts these.
+- The title is that of the page. If it was changed in Notion, that one stays, and the reader's is dropped.
+- A picture is moved to the trash only if it is the one that the reader saw, by the path of its file, with the caption that
+  the reader saw.
+- Mentions of dates and pages that a reader puts in become mentions. If Notion refuses one, such as a page that the
+  connection may not see, its words are written. The book has the ID of each page that is mentioned, but not its title, as
+  not everyone who reads the book may see that page.
+- Not offered for editing: the titles of chapters and toggles, equations in blocks, embeds and files, quotations
   with an attribution, text of more than 8,000 characters, and text with a link preview, a link within the page, or blank
   lines inside. Neither are blocks synced from elsewhere. A locked page can only be read; edits that were on their way
   wait until it is unlocked.
