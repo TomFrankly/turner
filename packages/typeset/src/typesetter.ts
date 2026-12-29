@@ -28,7 +28,16 @@ import {
 } from './frontmatter.ts';
 import { Hyphenator, patternLanguage } from './hyphenate.ts';
 import { swelledRule } from './ornaments.ts';
-import { paginate, type FlowBlock, type PlannedPage } from './paginate.ts';
+import { LayoutMemory, type MadePage } from './memory.ts';
+import type { PageCarets } from './carets.ts';
+import type { LayoutChange, LiveLayout, UpdateOptions } from './live.ts';
+import {
+  fillPages,
+  paginate,
+  type FlowBlock,
+  type PaginateOptions,
+  type PlannedPage,
+} from './paginate.ts';
 import {
   pageMetrics,
   resolveStyle,
@@ -68,6 +77,9 @@ interface Draft {
   part?: string;
   /** Where in its section the page starts. */
   offset?: number;
+  carets?: (x: number) => PageCarets;
+  /** The same for pages with the same text at the same places. */
+  stamp?: string;
 }
 
 /**
@@ -125,6 +137,37 @@ export class BookTypesetter {
 
   /** The same work in steps of about a paragraph or a page; see `Steps`. */
   *layoutSteps(book: Book): Steps<LaidOutBook> {
+    return (yield* this.#layOut(book)).layout;
+  }
+
+  /** Sets a book that is to be edited. */
+  edit(book: Book): LiveLayout {
+    const memory = new LayoutMemory();
+    let current = finish(this.#layOut(book, memory));
+    memory.opened = true;
+    return {
+      get layout() {
+        return current.layout;
+      },
+      get carets() {
+        return current.carets;
+      },
+      update: (changed: Book, { writing }: UpdateOptions = {}): LayoutChange => {
+        memory.writing = writing;
+        const before = current.layout.pages;
+        current = finish(this.#layOut(changed, memory));
+        const changedPages = current.layout.pages.flatMap((page, i) =>
+          page === before[i] ? [] : [i],
+        );
+        return { ...current, changedPages };
+      },
+    };
+  }
+
+  *#layOut(
+    book: Book,
+    memory?: LayoutMemory,
+  ): Steps<{ layout: LaidOutBook; carets: PageCarets[] }> {
     const { meta } = book;
     const language = patternLanguage(meta.language) ?? meta.language;
     const hyphenator = this.#hyphenators.get(language);
@@ -139,6 +182,13 @@ export class BookTypesetter {
       hyphenator: this.style.hyphenation.enabled ? hyphenator : null,
       measure: this.metrics.measure,
       lines: this.metrics.lines,
+      memory,
+    };
+    const made = <T extends object>(key: string, make: () => T): T =>
+      memory ? memory.made(key, make) : make();
+    const stamped = (kind: PageKind, matter: unknown, make: () => PageArt): Draft => {
+      const stamp = memory ? `${kind} ${JSON.stringify(matter)}` : '';
+      return { ...plain(kind, made(stamp, make)), ...(memory ? { stamp } : {}) };
     };
 
     const isDisplay = (s: Section): boolean => s.kind === 'dedication' || s.kind === 'epigraph';
@@ -152,9 +202,11 @@ export class BookTypesetter {
     const bodyDrafts = yield* this.#body(body, composer, context, 0);
     const listed = book.sections.filter((s) => !isDisplay(s));
     const slim =
-      this.style.frontMatter === 'auto'
+      memory?.slim ??
+      (this.style.frontMatter === 'auto'
         ? textLength(book) <= SLIM_LENGTH
-        : this.style.frontMatter === 'slim';
+        : this.style.frontMatter === 'slim');
+    if (memory) memory.slim = slim;
     const headed = listed.filter((s) => s.label || s.title);
     const entered = headed.filter((s) => s.kind !== 'part').length;
     const wantsContents =
@@ -166,19 +218,24 @@ export class BookTypesetter {
     const prefatory = front.filter((s) => !isDisplay(s));
     const build = function* (this: BookTypesetter, entries: ContentsEntry[]): Steps<Draft[]> {
       const title = [
-        plain('title', titlePage(composer, meta)),
-        plain('copyright', copyrightPage(composer, meta)),
+        stamped('title', meta, () => titlePage(composer, meta)),
+        stamped('copyright', meta, () => copyrightPage(composer, meta)),
       ];
       const drafts: Draft[] = slim
         ? title
-        : [plain('half-title', halfTitle(composer, meta)), blank(), ...title];
+        : [stamped('half-title', meta, () => halfTitle(composer, meta)), blank(), ...title];
       for (const section of display) {
         toRecto(drafts);
         drafts.push(...(yield* this.#displaySection(section, context)));
       }
       if (wantsContents) {
         toRecto(drafts);
-        for (const art of contentsPages(composer, entries)) drafts.push(plain('contents', art));
+        const arts = made(`contents ${JSON.stringify(entries)}`, () =>
+          contentsPages(composer, entries),
+        );
+        for (const [i, art] of arts.entries()) {
+          drafts.push(stamped('contents', [i, entries], () => art));
+        }
       }
       if (prefatory.length > 0) {
         toRecto(drafts);
@@ -208,7 +265,7 @@ export class BookTypesetter {
     const colophon = this.style.colophon === 'auto' ? !slim : this.style.colophon;
     if (colophon) {
       if (bodyDrafts.length % 2 === 1) end.push(blank());
-      end.push(plain('colophon', colophonPage(composer)));
+      end.push(stamped('colophon', null, () => colophonPage(composer)));
     }
     const drafts = [...frontDrafts, ...bodyDrafts, ...end];
     while (drafts.length % 2 === 1 || drafts.length < 2 * this.style.minLeaves) {
@@ -216,15 +273,38 @@ export class BookTypesetter {
     }
 
     const pages: Page[] = [];
+    const carets: PageCarets[] = [];
     for (const [index, draft] of drafts.entries()) {
       yield;
       const inFront = index < frontDrafts.length;
       const n = inFront ? roman(index + 1) : String(index - frontDrafts.length + 1);
       const folio = draft.silent ? null : n;
-      const items = this.#page(draft, index, folio, book, composer);
-      const page: Page = { index, kind: draft.kind, folio, items };
-      if (draft.sectionId) page.sectionId = draft.sectionId;
-      pages.push(page);
+      const make = (): MadePage => {
+        const items = this.#page(draft, index, folio, book, composer);
+        const page: Page = { index, kind: draft.kind, folio, items };
+        if (draft.sectionId) page.sectionId = draft.sectionId;
+        const { inner, outer } = this.style.margins;
+        const left = index % 2 === 0 ? inner : outer;
+        return { page, carets: draft.carets?.(left) ?? { left, lines: [], boxes: [] } };
+      };
+      const { kind, sectionId, heads, drop, chapter, part, stamp } = draft;
+      const { title, author } = meta;
+      const look = [
+        index,
+        folio,
+        kind,
+        sectionId,
+        heads,
+        drop,
+        chapter,
+        part,
+        title,
+        author,
+        stamp,
+      ];
+      const set = memory ? memory.page(JSON.stringify(look), make) : make();
+      pages.push(set.page);
+      if (memory) carets.push(set.carets);
     }
 
     const laidOut: LaidOutBook = {
@@ -237,7 +317,8 @@ export class BookTypesetter {
     };
     const missing = missingCharacters(pages);
     if (missing.length > 0) laidOut.missing = missing;
-    return laidOut;
+    memory?.turn();
+    return { layout: laidOut, carets };
   }
 
   #usedFonts(pages: Page[]): LaidOutBook['fonts'] {
@@ -263,6 +344,7 @@ export class BookTypesetter {
         if (!recto()) drafts.push(blank());
         drafts.push({
           ...plain('part', partPage(composer, section.label, section.title)),
+          stamp: JSON.stringify([section.label, section.title]),
           sectionId: section.id,
         });
         drafts.push(blank());
@@ -276,7 +358,7 @@ export class BookTypesetter {
 
       const { blocks, opening } = yield* this.#sectionFlow(section, composer, context);
       if (blocks.length === 0) continue;
-      const planned = yield* paginate(blocks, {
+      const planned = yield* this.#plan(section, blocks, context, {
         lines: this.metrics.lines,
         startsOn: recto() ? 'recto' : 'verso',
         ...(recto() && facing !== undefined ? { firstDepth: facing } : {}),
@@ -292,6 +374,12 @@ export class BookTypesetter {
           drop: first,
           offset: i === 0 ? 0 : startOffset(blocks, page),
           art: (x) => this.#text(blocks, page, x),
+          ...(context.memory
+            ? {
+                carets: (x: number) => this.#caretsOn(blocks, page, x),
+                stamp: stampOf(blocks, page),
+              }
+            : {}),
         };
         if (name) draft.chapter = name;
         if (part) draft.part = part;
@@ -304,6 +392,21 @@ export class BookTypesetter {
     return drafts;
   }
 
+  /** Divides a section into pages, near what they were if somebody is writing in it. */
+  *#plan(
+    section: Section,
+    blocks: FlowBlock[],
+    { memory }: FlowContext,
+    options: PaginateOptions,
+  ): Steps<PlannedPage[]> {
+    let planned: PlannedPage[];
+    if (this.style.flow === 'steady') planned = fillPages(blocks, options.lines);
+    else if (memory?.writing === undefined) planned = yield* paginate(blocks, options);
+    else planned = fillPages(blocks, options.lines, memory.standing(section.id, blocks));
+    memory?.keepPlan(section.id, blocks, planned);
+    return planned;
+  }
+
   *#sectionFlow(
     section: Section,
     composer: DisplayComposer,
@@ -312,7 +415,10 @@ export class BookTypesetter {
     const flow = new FlowBuilder(context);
     const opening = section.kind !== 'part';
     if (opening) flow.blocks.push(this.#chapterHead(section, composer));
-    yield* flow.section(section.blocks, opening);
+    const { memory } = context;
+    const initial = opening && (!memory?.opened || memory.initials.has(section.id));
+    yield* flow.section(section.blocks, initial);
+    if (memory && !memory.opened && flow.hasInitial) memory.initials.add(section.id);
     return { blocks: flow.finish(), opening };
   }
 
@@ -351,6 +457,7 @@ export class BookTypesetter {
       return items;
     });
     head.keepWithNext = true;
+    head.stamp = JSON.stringify([label, title]);
     return head;
   }
 
@@ -372,6 +479,9 @@ export class BookTypesetter {
     return planned.map((page) => ({
       ...plain('dedication', (x) => this.#text(blocks, page, x)),
       sectionId: section.id,
+      ...(context.memory
+        ? { carets: (x: number) => this.#caretsOn(blocks, page, x), stamp: stampOf(blocks, page) }
+        : {}),
     }));
   }
 
@@ -386,6 +496,22 @@ export class BookTypesetter {
       }
     }
     return items;
+  }
+
+  #caretsOn(blocks: FlowBlock[], page: PlannedPage, left: number): PageCarets {
+    const { firstBaseline, leading } = this.metrics;
+    const carets: PageCarets = { left, lines: [], boxes: [] };
+    for (const { block, option, from, to, at } of page.placements) {
+      const { carets: find, shift = 0 } = blocks[block]!;
+      if (!find) continue;
+      for (let line = from; line < to; line++) {
+        const y = firstBaseline + (at + line - from) * leading + (at > 0 ? shift : 0);
+        const { lines, boxes } = find(option, line, left, y);
+        carets.lines.push(...lines);
+        carets.boxes.push(...boxes);
+      }
+    }
+    return carets;
   }
 
   #page(
@@ -445,6 +571,14 @@ function headText(head: RunningHead, book: Book, draft: Draft): string | null {
   if (head === 'chapter') return draft.chapter ?? book.meta.title;
   return book.meta.title;
 }
+
+const stampOf = (blocks: FlowBlock[], { placements }: PlannedPage): string =>
+  placements
+    .map(({ block, option, from, to, at }) => {
+      const { stamp, shift, options } = blocks[block]!;
+      return `${stamp} ${shift} ${options[option]!.lines} ${from}-${to}@${at}`;
+    })
+    .join('|');
 
 /** The first characters of the source to be found on a page. */
 function startOffset(blocks: FlowBlock[], page: PlannedPage): number | undefined {

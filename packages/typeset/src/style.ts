@@ -61,6 +61,11 @@ export interface BookStyle {
   /** Optical margin alignment, as a fraction of the built-in protrusion amounts. */
   protrusion: number;
   hyphenation: HyphenationStyle;
+  /**
+   * `optimal` weighs every way to divide a paragraph into lines and a chapter into pages. `steady` fills
+   * line after line and page after page, as a hand does, so that adding text never moves what is before it.
+   */
+  flow: 'optimal' | 'steady';
   runningHeads: { verso: RunningHead; recto: RunningHead };
   /** `any` starts chapters on the next page; `recto` always on a right-hand page. */
   chapterStart: 'any' | 'recto';
@@ -175,6 +180,7 @@ export const defaultStyle: BookStyle = {
   expansion: 0.015,
   protrusion: 1,
   hyphenation: { enabled: true, minBefore: 2, minAfter: 3, maxConsecutive: 2, exceptions: [] },
+  flow: 'optimal',
   runningHeads: { verso: 'author', recto: 'title' },
   chapterStart: 'any',
   chapterSink: 9,

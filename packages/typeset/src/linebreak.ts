@@ -77,6 +77,8 @@ const PENULTIMATE_HYPHEN_DEMERITS = 60000;
 const REPEATED_WORD_DEMERITS = 2500;
 const SHORT_LAST_LINE_DEMERITS = 30000;
 const OVERFULL = 1e7;
+/** Penalty of a break to be used only when there is no other, such as inside a word. */
+const DESPERATE = 800;
 /** Settings this many lines longer or shorter than the best so far are given up. */
 const MAX_LINES_ASTRAY = 12;
 
@@ -202,6 +204,62 @@ function* attempt(
     if (active.length === 0) return new Map();
   }
   return new Map();
+}
+
+/**
+ * Fills one line after the other, so that text added at the end leaves the lines above it alone. `held`
+ * gives breaks to keep, by line, from an earlier setting; the first that is missing ends them.
+ */
+export function firstFit(
+  breaks: Breakpoint[],
+  options: LineBreakOptions,
+  held: readonly number[] = [],
+): Map<number, Setting> {
+  const { space, expansion } = options;
+  const last = breaks.length - 1;
+  const lines: BrokenLine[] = [];
+  let keeping = true;
+  for (let from = 0; from < last;) {
+    const start = breaks[from]!;
+    const target = options.measure(lines.length);
+    const slackAt = (to: number): number => {
+      const end = breaks[to]!;
+      const glyphs = end.endWidth - start.startWidth;
+      const spaces = end.endSpaces - start.startSpaces;
+      return target - glyphs - spaces * space.natural + start.startHang + end.endHang;
+    };
+    let to = keeping ? (held[lines.length] ?? -1) : -1;
+    if (to <= from || to >= last) {
+      keeping = false;
+      let emergency = -1;
+      to = -1;
+      for (let b = from + 1; b <= last; b++) {
+        const { hyphen, penalty } = breaks[b]!;
+        if (hyphen && b < last) continue;
+        // The margin forgives rounding.
+        if (slackAt(b) < -0.01) break;
+        if (penalty < DESPERATE) to = b;
+        else emergency = b;
+      }
+      if (to < 0) to = emergency > 0 ? emergency : from + 1;
+    }
+    const slack = slackAt(to);
+    const glyphs = breaks[to]!.endWidth - start.startWidth;
+    const spaces = breaks[to]!.endSpaces - start.startSpaces;
+    const stretch = spaces * space.stretch + glyphs * expansion;
+    const shrink = spaces * space.shrink + glyphs * expansion;
+    const ratio =
+      slack < 0
+        ? shrink > 0
+          ? Math.max(-1, slack / shrink)
+          : -1
+        : to === last
+          ? 0
+          : slack / stretch;
+    lines.push({ from, to, ratio });
+    from = to;
+  }
+  return new Map([[lines.length, { lines, demerits: 0 }]]);
 }
 
 function collect(ends: Iterable<Node>): Map<number, Setting> {

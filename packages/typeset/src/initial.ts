@@ -90,6 +90,12 @@ export function makeInitial(
   const text = inlines.map((i) => i.text).join('');
   const match = OPENING.exec(text);
   if (!match || depth < 2) return null;
+  let equation = 0;
+  for (const inline of inlines) {
+    if (inline.equation !== undefined) break;
+    equation += inline.text.length;
+  }
+  if (equation < match[0].length) return null;
   const [, quote, letter] = match as unknown as [string, string, string];
   const { style } = shaper;
   const { fontSize, leading } = style;
@@ -124,7 +130,7 @@ export function makeInitial(
   indents.fill(Math.max(...indents), 1);
 
   const skip = match[0].length;
-  const lead = leadInLength(text.slice(skip));
+  const lead = leadInLength(text.slice(skip, equation));
   const rest: StyledRun[] = [];
   let offset = 0;
   for (const inline of inlines) {

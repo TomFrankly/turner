@@ -14,8 +14,10 @@ import { graphemes, IDEOGRAPH } from './fallback.ts';
 import { asterism, openBox, tickedBox, type Ornament } from './ornaments.ts';
 import type { FlowBlock } from './paginate.ts';
 import { roman } from './numerals.ts';
+import type { LayoutMemory, Remembered, Source } from './memory.ts';
+import type { CaretLine, PageCarets } from './carets.ts';
 import type { Steps } from './steps.ts';
-import { Paragraph, type ParagraphShape } from './paragraph.ts';
+import { Paragraph, type ParagraphShape, type Steady } from './paragraph.ts';
 import { RunBuilder, TextShaper, type StyledRun, type TextStyle } from './text.ts';
 
 const IDEOGRAPHS = new RegExp(IDEOGRAPH.source, 'gu');
@@ -53,6 +55,8 @@ export interface FlowContext {
   measure: number;
   /** Lines on a page. */
   lines: number;
+  /** For a layout to be edited: keeps what has been set, and makes room for carets. */
+  memory?: LayoutMemory | undefined;
 }
 
 interface Column {
@@ -64,6 +68,24 @@ interface Column {
   depth: number;
   numbered: number;
 }
+
+interface Marker {
+  /** The same for markers that are drawn the same. */
+  stamp: string;
+  draw(x: number, y: number): DisplayItem[];
+  boxes?(x: number, y: number): PageCarets['boxes'];
+}
+
+/** Finds the places for a caret on the lines of a paragraph. */
+interface CaretsOf {
+  source: Source;
+  line(paragraph: Paragraph, count: number, line: number, x: number, y: number): CaretLine;
+}
+
+/** Blocks that hold others. Their id goes to the first paragraph inside. */
+const HOLDERS: ReadonlySet<string> = new Set(['quote', 'callout', 'list']);
+/** Blocks that an editor steps over. */
+const SOLID: ReadonlySet<string> = new Set(['image', 'table', 'equation', 'divider', 'break']);
 
 export function drawOrnament(
   ornament: Ornament,
@@ -116,7 +138,13 @@ export class FlowBuilder {
   /** Characters of the source set so far; see `TextAnchor`. */
   #offset = 0;
   /** Bullets and numbers waiting for the first line of their items. */
-  #markers: ((x: number, y: number) => DisplayItem[])[] = [];
+  #markers: Marker[] = [];
+  /** Id of the block being set, while an editor may put a caret in its text. */
+  #id: string | undefined;
+  /** Id of a quotation or an item of a list, for the first paragraph in it. */
+  #handedDown: string | undefined;
+  /** Whether the text opened with an initial. */
+  hasInitial = false;
 
   constructor(context: FlowContext) {
     this.#context = context;
@@ -136,6 +164,7 @@ export class FlowBuilder {
     for (const [i, block] of blocks.entries()) {
       if (i === 0 && initial && block.type === 'paragraph') {
         const next = blocks[1];
+        this.#id = this.#context.memory && block.id;
         if (yield* this.#opening(block.inlines, !next || next.type === 'paragraph')) continue;
       }
       yield* this.#block(block, column);
@@ -143,17 +172,26 @@ export class FlowBuilder {
   }
 
   #push(block: FlowBlock): void {
-    const { draw } = block;
+    const { draw, carets } = block;
     if (this.#markers.length > 0 && block.kind === 'text') {
       const markers = this.#markers;
       this.#markers = [];
-      this.blocks.push({
+      const marked: FlowBlock = {
         ...block,
         draw: (option, line, x, y) => [
-          ...(line === 0 ? markers.flatMap((marker) => marker(x, y)) : []),
+          ...(line === 0 ? markers.flatMap((marker) => marker.draw(x, y)) : []),
           ...(draw?.(option, line, x, y) ?? []),
         ],
-      });
+      };
+      if (this.#context.memory) {
+        marked.stamp = `${markers.map(({ stamp }) => stamp).join()} ${block.stamp ?? ''}`;
+        marked.carets = (option, line, x, y) => {
+          const { lines = [], boxes = [] } = carets?.(option, line, x, y) ?? {};
+          const own = line === 0 ? markers.flatMap((marker) => marker.boxes?.(x, y) ?? []) : [];
+          return { lines, boxes: [...own, ...boxes] };
+        };
+      }
+      this.blocks.push(marked);
     } else this.blocks.push(block);
   }
 
@@ -185,7 +223,13 @@ export class FlowBuilder {
 
   *#block(block: Block, column: Column): Steps<void> {
     yield;
-    const { shaper } = this.#context;
+    const { shaper, memory } = this.#context;
+    const from = this.blocks.length;
+    if (memory) {
+      this.#id = block.id ?? this.#handedDown;
+      this.#handedDown = HOLDERS.has(block.type) ? this.#id : undefined;
+      if (SOLID.has(block.type)) this.#id = undefined;
+    }
     if (block.type !== 'paragraph') {
       if (this.#beside.length > 0) this.#push(space(this.#beside.length));
       this.#beside = [];
@@ -241,6 +285,7 @@ export class FlowBuilder {
         if (block.variant === 'extract') inner.size = column.size * 0.94;
         for (const child of block.blocks) {
           if (block.variant === 'inscription' && child.type === 'paragraph') {
+            this.#id = memory && child.id;
             yield* this.#centered(this.#capsRuns(child.inlines), inner);
             this.#offset++;
           } else yield* this.#block(child, inner);
@@ -311,10 +356,40 @@ export class FlowBuilder {
         yield* this.#equation(block, column);
         break;
     }
+    if (memory && !HOLDERS.has(block.type)) this.#stampFrom(from, block, column);
     if (block.type !== 'paragraph') {
       this.#displayed = ['equation', 'code', 'image', 'table'].includes(block.type);
     }
     this.#offset++;
+  }
+
+  /** Tells the blocks made from one of the source apart from others, and gives it a box if it has no text. */
+  #stampFrom(from: number, block: Block, column: Column): void {
+    const { measure, shaper } = this.#context;
+    const { leading } = shaper.style;
+    let stamp: string | undefined;
+    for (let k = from; k < this.blocks.length; k++) {
+      const set = this.blocks[k]!;
+      if (set.kind !== 'text' || set.stamp?.includes('¶')) continue;
+      stamp ??= JSON.stringify([block, column]);
+      set.stamp = `${set.stamp ?? ''} ${k - from} ${stamp}`;
+      const { id } = block;
+      if (id === undefined || !SOLID.has(block.type)) continue;
+      const { carets } = set;
+      set.carets = (option, line, x, y) => {
+        const { lines = [], boxes = [] } = carets?.(option, line, x, y) ?? {};
+        if (line > 0) return { lines, boxes };
+        const box = {
+          block: id,
+          kind: 'solid' as const,
+          x: round(x + column.left),
+          y: round(y - 0.8 * leading),
+          width: round(measure - column.left - column.right),
+          height: round(set.options[option]!.lines * leading),
+        };
+        return { lines, boxes: [...boxes, box] };
+      };
+    }
   }
 
   *#callout(block: Extract<Block, { type: 'callout' }>, column: Column): Steps<void> {
@@ -333,13 +408,17 @@ export class FlowBuilder {
       solid(1, (x, y) => [
         hairline(x + column.left, y - 0.3 * this.#base, measure - column.left - column.right),
       ]);
-    this.#figure({ ...rule(), keepWithNext: 'firm' });
+    const stamp = `rule ${column.left} ${column.right}`;
+    this.#figure({ ...rule(), stamp, keepWithNext: 'firm' });
     this.#flush = true;
     if (icon) {
-      this.#markers.push((x, y) => {
-        const line = new RunBuilder(y);
-        line.add(icon, x + left);
-        return line.items();
+      this.#markers.push({
+        stamp: `${block.icon} ${left}`,
+        draw(x, y) {
+          const line = new RunBuilder(y);
+          line.add(icon, x + left);
+          return line.items();
+        },
       });
     }
     for (const [i, child] of block.blocks.entries()) {
@@ -354,7 +433,7 @@ export class FlowBuilder {
     this.#markers = [];
     this.#trimSpace();
     this.#keepWithPrevious('firm');
-    this.#figure(rule());
+    this.#figure({ ...rule(), stamp });
     this.#flush = false;
   }
 
@@ -390,20 +469,45 @@ export class FlowBuilder {
 
     for (const [i, item] of list.items.entries()) {
       const fragment = fragments[i]!;
-      this.#markers.push((x, y) => {
-        if (list.marker === 'todo') {
-          const ornament = item.checked ? tickedBox : openBox;
-          return [drawOrnament(ornament, x + left - gap - box, y + 0.03 * column.size, box)];
-        }
-        const line = new RunBuilder(y);
-        // Numbers align on their full points, bullets on the left.
-        const at = list.marker === 'number' ? left - gap - fragment.width : left - gap - label;
-        line.add(fragment, x + at);
-        return line.items();
+      const { id } = item;
+      const todo = list.marker === 'todo';
+      this.#markers.push({
+        stamp: `${labels[i]} ${todo ? !!item.checked : ''} ${left} ${column.size}`,
+        draw(x, y) {
+          if (todo) {
+            const ornament = item.checked ? tickedBox : openBox;
+            return [drawOrnament(ornament, x + left - gap - box, y + 0.03 * column.size, box)];
+          }
+          const line = new RunBuilder(y);
+          // Numbers align on their full points, bullets on the left.
+          const at = list.marker === 'number' ? left - gap - fragment.width : left - gap - label;
+          line.add(fragment, x + at);
+          return line.items();
+        },
+        ...(todo && id !== undefined
+          ? {
+              boxes: (x, y) => [
+                {
+                  block: id,
+                  kind: 'todo' as const,
+                  x: round(x + left - gap - box),
+                  y: round(y + 0.03 * column.size - box),
+                  width: round(box),
+                  height: round(box),
+                },
+              ],
+            }
+          : {}),
       });
       this.#flush = true;
       const from = this.blocks.length;
-      for (const child of item.blocks) {
+      let { blocks } = item;
+      if (this.#context.memory && id !== undefined) {
+        this.#handedDown = id;
+        // An item that has just been added.
+        if (blocks.length === 0) blocks = [{ type: 'paragraph', inlines: [] }];
+      }
+      for (const child of blocks) {
         yield* this.#block(child, { ...column, left, depth: depth + 1, numbered });
       }
       if (this.#markers.length > 0) this.#push(solid(1, () => []));
@@ -425,7 +529,10 @@ export class FlowBuilder {
     const inset = 0.9 * this.#base;
     const left = column.left + inset;
     const room = measure - column.right - left;
-    const source = block.text.replace(/\t/g, '  ').replace(/\s+$/, '').split('\n');
+    const id = this.#id;
+    const source = (id === undefined ? block.text.replace(/\s+$/, '') : block.text)
+      .replace(/\t/g, '  ')
+      .split('\n');
     const style = shaper.code(column.size * 0.94);
     const cell = shaper.fragment([{ text: '0', style }]).width / style.size;
     const longest = Math.max(...source.map((line) => graphemes(line).length));
@@ -441,6 +548,7 @@ export class FlowBuilder {
       for (const row of turnLines(line, width)) rows.push({ ...row, offset: offset + row.offset });
       offset += line.length + 1;
     }
+    const start = this.#offset;
     this.#offset = offset;
 
     this.#space(1);
@@ -471,6 +579,26 @@ export class FlowBuilder {
         };
         return [bar, ...builder.items()];
       },
+      ...(id === undefined
+        ? {}
+        : {
+            carets: (_, line, x, y) => {
+              const { text, indent, offset: at } = rows[line]!;
+              const { above, below } = shaper.extent(style);
+              const offsets = [0];
+              for (const letter of graphemes(text)) offsets.push(offsets.at(-1)! + letter.length);
+              const from = x + left + indent * cell * style.size;
+              const place: CaretLine = {
+                block: id,
+                top: round(y - above),
+                height: round(above + below),
+                baseline: round(y),
+                offsets: offsets.map((n) => sourceOffset(block.text, at - start + n)),
+                xs: offsets.map((_, n) => round(from + n * cell * style.size)),
+              };
+              return { lines: [place], boxes: [] };
+            },
+          }),
     });
     yield* this.#caption(block.caption, column);
     this.#space(1);
@@ -481,6 +609,7 @@ export class FlowBuilder {
   *#caption(inlines: readonly Inline[] | undefined, column: Column): Steps<void> {
     if (!inlines?.some((i) => i.text.trim())) return;
     const { shaper } = this.#context;
+    this.#id = undefined;
     this.#keepWithPrevious('firm');
     const inset = 1.5 * this.#base;
     const style = shaper.body({ face: 'italic', size: column.size * 0.92 });
@@ -563,7 +692,7 @@ export class FlowBuilder {
 
   /** Columns as wide as their matter asks, between rules above and below. */
   *#table(block: TableBlock, column: Column): Steps<void> {
-    const { shaper, measure, hyphenator } = this.#context;
+    const { shaper, measure } = this.#context;
     const columns = Math.max(0, ...block.rows.map((row) => row.length));
     if (columns === 0) return;
     const { leading } = shaper.style;
@@ -648,7 +777,7 @@ export class FlowBuilder {
         };
         const at: Line[] = [];
         for (const { runs: piece } of splitAtBreaks(runs)) {
-          const paragraph = yield* Paragraph.compose(piece, shape, shaper, hyphenator);
+          const { paragraph } = yield* this.#compose(piece, shape);
           for (let n = 0; n < paragraph.bestCount; n++) at.push({ paragraph, line: n, x });
         }
         lines.push(at);
@@ -739,8 +868,9 @@ export class FlowBuilder {
     };
     const runs = this.#context.shaper.fromInlines(inlines, style);
     if (beside.length === 0) return yield* this.#set(runs, shape);
-    const paragraph = yield* this.#compose(runs, shape);
-    this.#fixed(paragraph, beside, this.#advance(runs));
+    const source = this.#sourceOf(0);
+    const set = yield* this.#compose(runs, shape, true, source);
+    this.#fixed(set, beside, this.#advance(runs), this.#caretsOf(runs, 0, source));
   }
 
   /** Straight or ragged right edges, by the reader's choice and the width of the column. */
@@ -768,20 +898,61 @@ export class FlowBuilder {
     return start;
   }
 
-  #compose(runs: StyledRun[], shape: ParagraphShape, final = true): Steps<Paragraph> {
-    const { shaper, hyphenator } = this.#context;
-    return Paragraph.compose(runs, shape, shaper, hyphenator, final);
+  *#compose(
+    runs: StyledRun[],
+    shape: ParagraphShape,
+    final = true,
+    source?: Source,
+  ): Steps<Remembered> {
+    const { shaper, hyphenator, memory } = this.#context;
+    const always = shaper.style.flow === 'steady' ? { starts: [] as number[] } : undefined;
+    const compose = (steady: Steady | undefined = always): Steps<Paragraph> =>
+      Paragraph.compose(runs, shape, shaper, hyphenator, final, steady);
+    if (!memory) return { paragraph: yield* compose(), stamp: '' };
+    return yield* memory.paragraph(runs, shape, final, source, compose);
+  }
+
+  #sourceOf(piece: number): Source | undefined {
+    return this.#id === undefined ? undefined : { block: this.#id, piece };
+  }
+
+  /** How to find the places for a caret in text that starts `at` characters into its block. */
+  #caretsOf(
+    runs: readonly StyledRun[],
+    at: number,
+    source: Source | undefined,
+  ): CaretsOf | undefined {
+    if (!source) return undefined;
+    const { shaper } = this.#context;
+    const { above, below } = shaper.extent(runs[0]?.style ?? shaper.body());
+    const { block } = source;
+    return {
+      source,
+      line(paragraph, count, line, x, y) {
+        const { offsets, xs, ends } = paragraph.stops(count, line, x);
+        return {
+          block,
+          top: round(y - above),
+          height: round(above + below),
+          baseline: round(y),
+          offsets: offsets.map((offset) => at + offset),
+          xs,
+          ...(ends ? { ends } : {}),
+        };
+      },
+    };
   }
 
   /** Adds a paragraph, breaking it where its inlines force a new line. */
-  *#set(runs: StyledRun[], shape: ParagraphShape): Steps<void> {
-    const pieces = splitAtBreaks(runs);
+  *#set(runs: StyledRun[], shape: ParagraphShape, before = 0): Steps<void> {
+    const pieces = splitAtBreaks(runs, this.#id !== undefined);
     const offset = this.#advance(runs);
     for (const [i, { runs: piece, at }] of pieces.entries()) {
       const continued: ParagraphShape = i === 0 ? shape : { ...shape, left: () => shape.left(1e6) };
       if (i > 0) this.#keepWithPrevious();
-      const paragraph = yield* this.#compose(piece, continued, i === pieces.length - 1);
-      this.#push(textBlock(paragraph, offset + at));
+      const source = this.#sourceOf(before + i);
+      const set = yield* this.#compose(piece, continued, i === pieces.length - 1, source);
+      this.#push(textBlock(set, offset + at, this.#caretsOf(piece, before + at + i, source)));
     }
   }
 
@@ -790,11 +961,13 @@ export class FlowBuilder {
     const left = column?.left ?? measure * 0.08;
     const right = column?.right ?? measure * 0.08;
     const shape: ParagraphShape = { measure: measure - right, align: 'center', left: () => left };
-    const pieces = splitAtBreaks(runs);
+    const pieces = splitAtBreaks(runs, this.#id !== undefined);
     const offset = this.#advance(runs);
     for (const [i, { runs: piece, at }] of pieces.entries()) {
       const last = i === pieces.length - 1;
-      const block = textBlock(yield* this.#compose(piece, shape, last), offset + at);
+      const source = this.#sourceOf(i);
+      const set = yield* this.#compose(piece, shape, last, source);
+      const block = textBlock(set, offset + at, this.#caretsOf(piece, at + i, source));
       this.#push({ ...block, minHead: 99, minTail: 99, keepWithNext: !column || !last });
     }
   }
@@ -815,10 +988,12 @@ export class FlowBuilder {
     // The poem is centred on its longest line; lines that do not fit turn over with an indent.
     const left = column.left + Math.max(0, (room - widest) / 2);
     this.#space(1);
+    const start = this.#offset;
     for (const [i, { runs, indent }] of lines.entries()) {
       const offset = this.#advance(runs);
       this.#offset++;
-      if (!runs.some((r) => r.text.trim())) {
+      const source = this.#sourceOf(i);
+      if (!source && !runs.some((r) => r.text.trim())) {
         this.#space(1);
         continue;
       }
@@ -828,7 +1003,8 @@ export class FlowBuilder {
         left: (n) => left + indent + (n > 0 ? 2 * step : 0),
       };
       if (i === lines.length - 1) this.#keepWithPrevious();
-      const block = textBlock(yield* this.#compose(runs, shape), offset);
+      const set = yield* this.#compose(runs, shape, true, source);
+      const block = textBlock(set, offset, this.#caretsOf(runs, offset - start, source));
       this.#push(i === 0 ? { ...block, keepWithNext: true } : block);
     }
     this.#space(1);
@@ -838,31 +1014,52 @@ export class FlowBuilder {
   /** The first paragraph of a chapter. Returns false if it cannot carry an initial. */
   *#opening(inlines: readonly Inline[], followed: boolean): Steps<boolean> {
     const { shaper, measure } = this.#context;
+    if (inlines.some((inline) => inline.break)) return false;
     const initial = makeInitial(inlines, shaper.style.dropCapLines, shaper);
     if (!initial) return false;
-    const paragraph = yield* this.#compose(initial.rest, {
+    const source = this.#sourceOf(0);
+    const shape: ParagraphShape = {
       ...this.#alignment(
         { left: 0, right: 0, size: this.#base, italic: false, depth: 0, numbered: 0 },
         inlines,
       ),
       left: (n) => initial.indents[n] ?? 0,
-    });
+    };
+    const set = yield* this.#compose(initial.rest, shape, true, source);
+    const { paragraph } = set;
     // Only another paragraph can fill the space beside an initial that this one leaves.
     if (paragraph.bestCount < initial.lines && !followed) return false;
     this.#flush = false;
     const start = this.#advance(initial.rest) + initial.taken;
     this.#offset += initial.taken + 1;
-    const block = paragraph.bestCount >= initial.lines ? textBlock(paragraph, start) : null;
+    this.hasInitial = true;
+    const text = this.#caretsOf(initial.rest, initial.taken, source);
+    const carets: CaretsOf | undefined = text && {
+      source: text.source,
+      line(paragraph, count, line, x, y) {
+        const found = text.line(paragraph, count, line, x, y);
+        if (line > 0) return found;
+        const before = Array.from({ length: initial.taken }, (_, i) => i);
+        found.offsets.unshift(...before);
+        found.xs.unshift(...before.map(() => round(x)));
+        found.ends?.unshift(
+          ...before.map((i) => (i < initial.taken - 1 ? x : found.xs.at(i + 1)!)),
+        );
+        return found;
+      },
+    };
+    const block = paragraph.bestCount >= initial.lines ? textBlock(set, start, carets) : null;
     if (block) {
       this.#push({
         ...block,
+        ...(block.stamp ? { stamp: `initial ${block.stamp}` } : {}),
         options: block.options.filter((o) => o.lines >= initial.lines),
         draw: (option, line, x, y) => {
           const items = block.draw!(option, line, x, y);
           return line === 0 ? [...initial.draw(x, y), ...items] : items;
         },
       });
-    } else this.#fixed(paragraph, initial.indents, start, initial.draw);
+    } else this.#fixed(set, initial.indents, start, carets, initial.draw);
     return true;
   }
 
@@ -871,9 +1068,10 @@ export class FlowBuilder {
    * left over can be promised to the paragraph after it.
    */
   #fixed(
-    paragraph: Paragraph,
+    { paragraph, stamp }: Remembered,
     indents: number[],
     offset: number,
+    carets?: CaretsOf,
     decorate?: (x: number, y: number) => DisplayItem[],
   ): void {
     const count = paragraph.bestCount;
@@ -889,6 +1087,8 @@ export class FlowBuilder {
         ...(line === 0 && decorate ? decorate(x, y) : []),
         ...paragraph.draw(count, line, x, y),
       ],
+      ...(stamp ? { stamp: `${decorate ? 'initial ' : ''}${stamp}` } : {}),
+      ...(carets ? { ...caretsOn(paragraph, carets, () => count) } : {}),
     });
   }
 
@@ -920,6 +1120,14 @@ function ordinal(n: number, depth: number): string {
     letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
   }
   return letters;
+}
+
+/** The place in code that corresponds to one in the same code with two spaces for each tab. */
+function sourceOffset(text: string, at: number): number {
+  let shown = 0;
+  let offset = 0;
+  while (offset < text.length && shown < at) shown += text[offset++] === '\t' ? 2 : 1;
+  return offset;
 }
 
 /** Divides a line of code that is too long, by preference after a space or a mark. */
@@ -967,8 +1175,11 @@ function trimRuns(runs: readonly StyledRun[]): StyledRun[] {
   return runs.map((run, i) => (i === runs.length - 1 ? { ...run, text: run.text.trimEnd() } : run));
 }
 
-/** Groups runs into lines or paragraphs that end where an inline forces a break. */
-function splitAtBreaks(runs: readonly StyledRun[]): { runs: StyledRun[]; at: number }[] {
+/** Groups runs into lines or paragraphs that end where an inline forces a break, `all` with those that are empty. */
+function splitAtBreaks(
+  runs: readonly StyledRun[],
+  all = false,
+): { runs: StyledRun[]; at: number }[] {
   const pieces: { runs: StyledRun[]; at: number }[] = [{ runs: [], at: 0 }];
   let at = 0;
   for (const run of runs) {
@@ -976,18 +1187,40 @@ function splitAtBreaks(runs: readonly StyledRun[]): { runs: StyledRun[]; at: num
     at += run.text.length;
     if (run.break) pieces.push({ runs: [], at });
   }
+  if (all) return pieces;
   return pieces.filter((p) => p.runs.some((r) => r.text.trim()));
 }
 
-function textBlock(paragraph: Paragraph, offset: number): FlowBlock {
+const NOWHERE: Omit<PageCarets, 'left'> = { lines: [], boxes: [] };
+
+function caretsOn(
+  paragraph: Paragraph,
+  { source, line: caretLine }: CaretsOf,
+  countOf: (option: number) => number,
+): Pick<FlowBlock, 'source' | 'paragraph' | 'carets'> {
+  return {
+    source,
+    paragraph,
+    carets: (option, line, x, y) => ({
+      ...NOWHERE,
+      lines: [caretLine(paragraph, countOf(option), line, x, y)],
+    }),
+  };
+}
+
+function textBlock(
+  { paragraph, stamp, count }: Remembered,
+  offset: number,
+  carets?: CaretsOf,
+): FlowBlock {
   const best = paragraph.bestCount;
   const least = paragraph.settings.get(best)!.demerits;
   // Verse and centred matter are broken for sense; only justified text can give or take a line.
   const { align, hyphenate } = paragraph.shape;
   const justified = align === 'justify';
   const looseness = justified ? LOOSENESS : hyphenate !== undefined && best > 3 ? 1 : 0;
-  const counts = [...paragraph.settings.keys()]
-    .filter((c) => Math.abs(c - best) <= looseness)
+  const counts = (count === undefined ? [...paragraph.settings.keys()] : [count])
+    .filter((c) => c === count || Math.abs(c - best) <= looseness)
     .sort((a, b) => Math.abs(a - best) - Math.abs(b - best));
   return {
     kind: 'text',
@@ -1002,5 +1235,7 @@ function textBlock(paragraph: Paragraph, offset: number): FlowBlock {
     offsetAt: (option, line) => offset + paragraph.startOf(counts[option]!, line),
     endsInHyphen: (option, line) => paragraph.endsInHyphen(counts[option]!, line),
     draw: (option, line, x, y) => paragraph.draw(counts[option]!, line, x, y),
+    ...(stamp ? { stamp } : {}),
+    ...(carets ? caretsOn(paragraph, carets, (option) => counts[option]!) : {}),
   };
 }

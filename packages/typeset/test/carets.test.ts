@@ -1,0 +1,215 @@
+import type { Block, Book } from '@turner/core';
+import { describe, expect, it } from 'vitest';
+import {
+  caretAt,
+  moveCaret,
+  positionAt,
+  rangeRects,
+  type PageCarets,
+  type TextPosition,
+} from '../src/carets.ts';
+import { readingStyle } from '../src/reading.ts';
+import { loadBundledFont } from '../src/node.ts';
+import { BookTypesetter } from '../src/typesetter.ts';
+import { identified, texts } from './editing.ts';
+import { fixture } from './fixture.ts';
+import { notes } from './notes.ts';
+
+const note = (...blocks: Block[]): Book => ({
+  meta: { title: 'Note', author: '', language: 'en' },
+  sections: [{ id: 'n', kind: 'chapter', title: 'Note', blocks }],
+});
+const p = (id: string, text: string): Block => ({ type: 'paragraph', id, inlines: [{ text }] });
+
+async function edit(book: Book, choices = {}) {
+  const typesetter = await BookTypesetter.create({
+    loadFont: loadBundledFont,
+    book,
+    style: { ...readingStyle(choices) },
+  });
+  return { typesetter, live: typesetter.edit(book) };
+}
+
+const linesOf = (pages: readonly PageCarets[], block: string) =>
+  pages.flatMap((page) => page.lines.filter((line) => line.block === block));
+
+const graphemes = (text: string): number[] => [
+  ...Array.from(new Intl.Segmenter().segment(text), ({ index }) => index),
+  text.length,
+];
+
+describe.each([
+  ['notes', identified(notes)],
+  ['a specimen of every construct', identified(fixture)],
+])('%s', (_, book) => {
+  it('is set for editing as it is for reading', async () => {
+    const { typesetter, live } = await edit(book);
+    expect(live.layout).toEqual(typesetter.layout(book));
+    expect(live.carets).toHaveLength(live.layout.pages.length);
+  });
+
+  it('has a stop on either side of every character', async () => {
+    const { live } = await edit(book, { size: 3 });
+    const equation = [...texts(book)].find(([, text]) => text.includes('a wheel of 2m'))?.[0];
+    for (const [block, text] of texts(book)) {
+      const stops = new Set(linesOf(live.carets, block).flatMap((line) => line.offsets));
+      const missing = graphemes(text).filter((at) => !stops.has(at));
+      // An equation in the text is one thing.
+      if (block === equation) expect(missing).toEqual([text.indexOf('2m') + 1]);
+      else expect(missing, `${block}: ${text}`).toEqual([]);
+    }
+  });
+
+  it('finds the way back from every place to its position', async () => {
+    const { live } = await edit(book);
+    for (const { lines } of live.carets) {
+      for (const { block, offsets, xs } of lines) {
+        offsets.forEach((offset, i) => {
+          if (xs[i] === xs[i - 1] || xs[i] === xs[i + 1]) return;
+          const end = i === offsets.length - 1;
+          for (const affinity of end ? (['before', 'after'] as const) : (['after'] as const)) {
+            const at = caretAt(live.carets, { block, offset, affinity })!;
+            const back = positionAt(live.carets, at.page, at.x, at.top + at.height / 2)!;
+            expect([back.block, back.offset]).toEqual([block, offset]);
+          }
+        });
+      }
+    }
+  });
+
+  it('stays with the ink', async () => {
+    const { live } = await edit(book);
+    live.layout.pages.forEach((page, i) => {
+      for (const { baseline, xs, top, height } of live.carets[i]!.lines) {
+        expect(top).toBeLessThan(baseline);
+        expect(top + height).toBeGreaterThan(baseline);
+        const ink = page.items.flatMap((item) =>
+          item.type === 'glyphs' && Math.abs(item.y - baseline) < 0.02 && item.font !== 'display'
+            ? item.xs
+            : [],
+        );
+        if (ink.length === 0) continue;
+        expect(Math.max(...xs)).toBeGreaterThan(Math.max(...ink) - 0.02);
+      }
+    });
+  });
+
+  it('steps through every line down the pages and up again', async () => {
+    const { live } = await edit(book);
+    const count = live.carets.flatMap(({ lines }) => lines).length;
+    const first = live.carets.flatMap(({ lines }) => lines)[0]!;
+    let at: TextPosition = { block: first.block, offset: first.offsets[0]! };
+    let goal: number | undefined;
+    for (const move of ['down', 'up'] as const) {
+      let steps = 1;
+      for (let next = moveCaret(live.carets, at, move, goal); next; steps++) {
+        ({ position: at, goalX: goal } = next);
+        next = moveCaret(live.carets, at, move, goal);
+      }
+      expect(steps).toBe(count);
+    }
+  });
+});
+
+describe('a caret', () => {
+  it('stands inside a ligature and beside an accent of its own', async () => {
+    const { live } = await edit(note(p('a', 'office e\u0301clair')), { typeface: 'garamond' });
+    const [line] = linesOf(live.carets, 'a');
+    expect(line!.offsets).toEqual(graphemes('office e\u0301clair'));
+    line!.xs.slice(1).forEach((x, i) => expect(x).toBeGreaterThan(line!.xs[i]!));
+  });
+
+  it('has a line in an empty paragraph, and moves with spaces and forced breaks at the end', async () => {
+    const { live } = await edit(
+      note(
+        p('a', ''),
+        p('b', 'one  '),
+        { type: 'paragraph', id: 'c', inlines: [{ text: 'two', break: true }] },
+        p('d', '  '),
+      ),
+    );
+    expect(caretAt(live.carets, { block: 'a', offset: 0 })).not.toBeNull();
+    const xs = [3, 4, 5].map((offset) => caretAt(live.carets, { block: 'b', offset })!.x);
+    expect(xs[1]).toBeGreaterThan(xs[0]!);
+    expect(xs[2]).toBeGreaterThan(xs[1]!);
+    const end = caretAt(live.carets, { block: 'c', offset: 4 })!;
+    expect(end.top).toBeGreaterThan(caretAt(live.carets, { block: 'c', offset: 3 })!.top);
+    expect(caretAt(live.carets, { block: 'd', offset: 2 })!.x).toBeGreaterThan(
+      caretAt(live.carets, { block: 'd', offset: 0 })!.x,
+    );
+  });
+
+  it('tells the end of a divided word from its continuation', async () => {
+    const { live } = await edit(identified(notes));
+    const pages = live.carets;
+    const lines = pages.flatMap((page) => page.lines);
+    const i = lines.findIndex(
+      (line, n) =>
+        line.block === lines[n + 1]?.block && line.offsets.at(-1) === lines[n + 1]!.offsets[0],
+    );
+    expect(i).toBeGreaterThan(-1);
+    const { block, offsets } = lines[i]!;
+    const at = { block, offset: offsets.at(-1)! };
+    const before = caretAt(pages, { ...at, affinity: 'before' })!;
+    const after = caretAt(pages, at)!;
+    expect(after.top !== before.top || after.page !== before.page).toBe(true);
+    expect(moveCaret(pages, { ...at, affinity: 'before' }, 'lineEnd')!.position).toEqual({
+      ...at,
+      affinity: 'before',
+    });
+  });
+
+  it('steps over an equation in the text', async () => {
+    const inlines = [{ text: 'so ' }, { text: 'x + y', equation: 'x+y' }, { text: ' holds' }];
+    const { live } = await edit(note({ type: 'paragraph', id: 'a', inlines }));
+    const { offsets } = linesOf(live.carets, 'a')[0]!;
+    expect(offsets).toEqual([0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14]);
+  });
+
+  it('goes from right to left in text that does, and words follow in that order', async () => {
+    const hebrew = 'שלום עולם, abc def סוף';
+    const { live } = await edit(note(p('a', hebrew)), { align: 'ragged' });
+    const [line] = linesOf(live.carets, 'a');
+    const { offsets, xs, ends } = line!;
+    expect(ends).toHaveLength(offsets.length - 1);
+    const x = (at: number): number => xs[offsets.indexOf(at)]!;
+    expect(x(0)).toBeGreaterThan(x(1));
+    expect(x(3)).toBeGreaterThan(x(5));
+    expect(x(11)).toBeLessThan(x(12));
+    expect(x(11)).toBeLessThan(x(15));
+    expect(x(19)).toBeLessThan(x(11));
+    const [rect, ...more] = rangeRects(
+      live.carets,
+      { block: 'a', offset: 0 },
+      { block: 'a', offset: 4 },
+    );
+    expect(more).toEqual([]);
+    expect(rect!.x + rect!.width).toBeCloseTo(x(0), 0);
+  });
+});
+
+describe('a selection', () => {
+  it('covers whole lines between its ends, whichever way it was made', async () => {
+    const book = identified(notes);
+    const { live } = await edit(book);
+    const lines = live.carets.flatMap((page) => page.lines);
+    const a = { block: lines[1]!.block, offset: lines[1]!.offsets[4]! };
+    const b = { block: lines[5]!.block, offset: lines[5]!.offsets[3]! };
+    const rects = rangeRects(live.carets, a, b);
+    expect(rects).toEqual(rangeRects(live.carets, b, a));
+    expect(rects).toHaveLength(5);
+    expect(rects[0]!.x).toBe(lines[1]!.xs[4]);
+    expect(rects[1]!.x).toBe(lines[2]!.xs[0]);
+    expect(rects[4]!.x + rects[4]!.width).toBeCloseTo(lines[5]!.xs[3]!);
+    expect(rangeRects(live.carets, a, a)).toEqual([]);
+  });
+
+  it('gives a to-do its box to tick', async () => {
+    const { live } = await edit(identified(notes));
+    const boxes = live.carets.flatMap((page) => page.boxes);
+    const todos = boxes.filter(({ kind }) => kind === 'todo');
+    expect(todos.length).toBeGreaterThan(0);
+    for (const { width, height } of todos) expect(Math.min(width, height)).toBeGreaterThan(5);
+    expect(boxes.some(({ kind }) => kind === 'solid')).toBe(true);
+  });
+});

@@ -1,4 +1,7 @@
 import type { DisplayItem } from '@turner/core';
+import type { PageCarets } from './carets.ts';
+import type { Source } from './memory.ts';
+import type { Paragraph } from './paragraph.ts';
 import type { Steps } from './steps.ts';
 
 /**
@@ -32,6 +35,12 @@ export interface FlowBlock {
   shift?: number;
   /** Draws one line; `x` is the left edge of the text block and `y` the line's baseline. */
   draw?(option: number, line: number, x: number, y: number): DisplayItem[];
+  /** The rest is there only in a layout for editing. This is what `draw` is to ink. */
+  carets?(option: number, line: number, x: number, y: number): Omit<PageCarets, 'left'>;
+  /** The same for blocks that are drawn the same. */
+  stamp?: string;
+  source?: Source;
+  paragraph?: Paragraph;
 }
 
 export interface Placement {
@@ -303,6 +312,83 @@ export function* paginate(blocks: FlowBlock[], options: PaginateOptions): Steps<
     if (cost < least) [best, least] = [s, cost];
   }
   return trace(blocks, best!);
+}
+
+/**
+ * Fills one page after the other, as a hand does. Pages stay as they are when text is added after them.
+ * `kept` are pages to go on from: those of an earlier plan as far as its first `same` blocks reach.
+ */
+export function fillPages(
+  blocks: readonly FlowBlock[],
+  lines: number,
+  kept: { planned: readonly PlannedPage[]; same: number } = { planned: [], same: 0 },
+): PlannedPage[] {
+  const { planned, same } = kept;
+  if (same === Infinity) return [...planned];
+  const pages: PlannedPage[] = [];
+  for (const { depth, placements } of planned) {
+    const staying = placements.filter(({ block }) => block < same);
+    // The page on which the first change stands began with it, and does so still.
+    if (staying.length === 0 && placements.every(({ from }) => from === 0) && pages.length > 0) {
+      if (staying.length < placements.length && placements[0]!.block === same)
+        pages.push({ depth, used: 0, placements: [] });
+      break;
+    }
+    if (staying.length === 0) break;
+    const last = staying[staying.length - 1]!;
+    pages.push({ depth, used: last.at + last.to - last.from, placements: staying });
+    if (staying.length < placements.length) break;
+  }
+  const depthOf = (page: number): number => planned[page]?.depth ?? lines;
+  const turn = (): PlannedPage => {
+    const page = { depth: depthOf(pages.length), used: 0, placements: [] };
+    pages.push(page);
+    return page;
+  };
+  let page = pages[pages.length - 1] ?? turn();
+  // Space before the first change is not among the placements.
+  const next = pages.flatMap((p) => p.placements).at(-1)?.block ?? -1;
+  for (let b = next + 1; b < blocks.length; b++) {
+    const block = blocks[b]!;
+    const total = block.options[0]!.lines;
+    if (block.kind === 'space') {
+      if (page.used > 0) page.used = Math.min(page.depth, page.used + total);
+      continue;
+    }
+    const whole = block.whole || Math.min(block.minHead, block.minTail) >= total;
+    let from = 0;
+    while (from < total) {
+      const room = page.depth - page.used;
+      const rest = total - from;
+      if (page.used > 0 && (room <= 0 || (whole && rest > room))) {
+        const before = page;
+        page = turn();
+        if (from === 0) carryOver(blocks, before, page);
+        continue;
+      }
+      const to = from + (whole ? rest : Math.min(rest, room));
+      page.placements.push({ block: b, option: 0, from, to, at: page.used });
+      page.used = Math.min(page.depth, page.used + to - from);
+      from = to;
+    }
+  }
+  return pages;
+}
+
+/** Takes a heading, or whatever else belongs with the next block, along to the next page. */
+function carryOver(blocks: readonly FlowBlock[], from: PlannedPage, to: PlannedPage): void {
+  let first = from.placements.length;
+  while (first > 0) {
+    const { block, from: line } = from.placements[first - 1]!;
+    if (!blocks[block]!.keepWithNext || line > 0) break;
+    first--;
+  }
+  if (first === 0 || first === from.placements.length) return;
+  const moved = from.placements.splice(first);
+  const top = moved[0]!.at;
+  for (const placement of moved) to.placements.push({ ...placement, at: placement.at - top });
+  to.used = from.used - top;
+  from.used = top;
 }
 
 function trace(blocks: FlowBlock[], end: State): PlannedPage[] {

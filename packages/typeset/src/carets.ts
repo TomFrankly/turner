@@ -137,10 +137,9 @@ export function rangeRects(
   let from = find(pages, a);
   let to = find(pages, b);
   if (!from || !to) return [];
-  if (from.page - to.page || from.line - to.line || from.stop - to.stop) {
-    const backwards = (from.page - to.page || from.line - to.line || from.stop - to.stop) > 0;
-    if (backwards) [from, to] = [to, from];
-  } else return [];
+  const order = from.page - to.page || from.line - to.line || from.stop - to.stop;
+  if (order === 0) return [];
+  if (order > 0) [from, to] = [to, from];
   const rects: TextRect[] = [];
   for (let page = from.page; page <= to.page; page++) {
     const { lines } = pages[page]!;
@@ -188,7 +187,10 @@ function find(pages: readonly PageCarets[], position: TextPosition): Found | nul
       }
       // Spaces swallowed between two lines belong to the end of the first.
       if (found && offsets[0]! > offset) return found;
-      if (found && offsets[0] === offset && affinity === 'before') return found;
+      if (found && offsets[0] === offset && affinity === 'before') {
+        const before: CaretLine = pages[found.page]!.lines[found.line]!;
+        if (before.offsets[found.stop] === offset) return found;
+      }
       let stop = offsets.length - 1;
       while (stop > 0 && offsets[stop]! > offset) stop--;
       found = { page, line, stop };

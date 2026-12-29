@@ -1,6 +1,6 @@
 import type { DisplayItem, GlyphRun, Inline, InkColor, SystemTextItem } from '@turner/core';
 import { graphemes, systemTextWidth, type MeasureText, type SystemFont } from './fallback.ts';
-import type { Face } from './fonts.ts';
+import type { Face, Shaped } from './fonts.ts';
 import type { BookStyle, FaceName } from './style.ts';
 import { leftProtrusion, rightProtrusion } from './protrusion.ts';
 
@@ -34,6 +34,8 @@ export interface StyledRun {
   style: TextStyle;
   /** The line ends after this run, wherever it stands. */
   break?: boolean;
+  /** This many characters from here on are one thing to an editor, such as an equation. */
+  atom?: number;
 }
 
 /** Part of a run that one font can set. */
@@ -50,6 +52,11 @@ export interface GlyphStrip {
   glyphs: number[];
   xs: number[];
   dys: number[];
+  /** Where the strip begins, and what it was made from, for finding places between its characters. */
+  start: number;
+  shaped?: Shaped;
+  /** Points to a font unit. */
+  scale?: number;
   /** Set when the text has to come from a system font; there are no glyphs then. */
   system?: { width: number; font: SystemFont };
 }
@@ -64,6 +71,10 @@ export interface Fragment {
 }
 
 const round = (v: number): number => Math.round(v * 100) / 100;
+
+/** Text of scripts that are written from right to left. */
+export const RIGHT_TO_LEFT =
+  /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 
 /** Capitals of this size stand in for small capitals in typefaces that have none. */
 const FALSE_SMALL_CAP = 0.8;
@@ -163,6 +174,7 @@ export class TextShaper {
 
       const runs: StyledRun[] =
         equation === undefined ? [{ text, style }] : this.mathematics(text, style);
+      if (equation !== undefined && runs[0]) runs[0].atom = text.length;
       if (ends && runs.length > 0) runs[runs.length - 1]!.break = true;
       return runs;
     });
@@ -238,6 +250,7 @@ export class TextShaper {
           glyphs: [],
           xs: [x],
           dys: [],
+          start: x,
           system: { width, font },
         });
         x += width;
@@ -252,7 +265,16 @@ export class TextShaper {
       // A leaning letter would run into an upright one after it; baseline punctuation is safe.
       if (!italic && afterItalic > 0 && !/^[.,]/.test(text)) x += 0.7 * afterItalic;
 
-      const strip: GlyphStrip = { style, text: source, glyphs: [], xs: [], dys: [] };
+      const strip: GlyphStrip = {
+        style,
+        text: source,
+        glyphs: [],
+        xs: [],
+        dys: [],
+        start: x,
+        shaped,
+        scale,
+      };
       if (suffix && r === pieces.length - 1) strip.text += '\u00ad';
       for (let i = 0; i < shaped.glyphs.length; i++) {
         const glyph = shaped.glyphs[i]!;
@@ -274,8 +296,104 @@ export class TextShaper {
       }
       strips.push(strip);
     });
+    if (strips.length > 1 && strips.some((strip) => RIGHT_TO_LEFT.test(strip.text))) {
+      // Within such a word, what the fonts divided still follows from right to left.
+      const ends = strips.map((_, i) => strips[i + 1]?.start ?? x);
+      strips.forEach((strip, i) => {
+        const shift = x - ends[i]! - strip.start;
+        strip.xs = strip.xs.map((at) => at + shift);
+        strip.start += shift;
+      });
+    }
     return { strips, width: x, hangLeft, hangRight };
   }
+
+  /** Height above the baseline and depth below it of a caret in this style. */
+  extent({ face: name, size }: TextStyle): { above: number; below: number } {
+    const face = this.face(name);
+    const [ascender, descender] = ['d', 'p'].map((c) => {
+      const glyph = face.shape(c, '').glyphs[0];
+      return face.bounds(glyph ?? 0);
+    });
+    const scale = size / face.unitsPerEm;
+    return {
+      above: Math.min(1.05 * size, Math.max(0.6 * size, ascender!.yMax * scale + 0.08 * size)),
+      below: Math.min(0.4 * size, Math.max(0.18 * size, -descender!.yMin * scale + 0.03 * size)),
+    };
+  }
+
+  /** The characters of a fragment and the room each takes up, in the order of the text. */
+  cells(fragment: Fragment): Cell[] {
+    const cells: Cell[] = [];
+    let at = 0;
+    for (const strip of fragment.strips) {
+      const text = strip.text.replace(/\u00ad$/, '');
+      if (strip.system) this.#systemCells(strip, text, at, cells);
+      else if (strip.shaped) shapedCells(strip, text, at, cells);
+      at += text.length;
+    }
+    return cells;
+  }
+
+  #systemCells({ system, start }: GlyphStrip, text: string, at: number, cells: Cell[]): void {
+    const { width, font } = system!;
+    const whole = this.#measureText(text, font) || 1;
+    const backwards = RIGHT_TO_LEFT.test(text);
+    let length = 0;
+    let near = 0;
+    for (const cluster of graphemes(text)) {
+      length += cluster.length;
+      const far = (this.#measureText(text.slice(0, length), font) / whole) * width;
+      const place = (x: number): number => start + (backwards ? width - x : x);
+      cells.push({ at: at + length - cluster.length, from: place(near), to: place(far) });
+      near = far;
+    }
+  }
+}
+
+/** A character as readers count them: where it starts in the text, and its sides in reading order. */
+export interface Cell {
+  at: number;
+  from: number;
+  to: number;
+}
+
+/** A ligature is divided evenly among its letters; marks belong to the letter before them. */
+function shapedCells(strip: GlyphStrip, text: string, at: number, cells: Cell[]): void {
+  const { start, style } = strip;
+  const { advances, clusters } = strip.shaped!;
+  const scale = strip.scale!;
+  const sides = new Map<number, [number, number]>();
+  let pen = start;
+  clusters.forEach((cluster, i) => {
+    const next = pen + advances[i]! * scale + style.tracking;
+    const side = sides.get(cluster);
+    if (side) side[1] = next;
+    else sides.set(cluster, [pen, next]);
+    pen = next;
+  });
+  const backwards = clusters.length > 1 && clusters[0]! > clusters[clusters.length - 1]!;
+  const starts = [...sides.keys()].sort((a, b) => a - b);
+  let g = 0;
+  let from = 0;
+  const letters = graphemes(text);
+  starts.forEach((cluster, i) => {
+    if (cluster >= text.length) return;
+    const end = starts[i + 1] ?? Infinity;
+    const [left, right] = sides.get(cluster)!;
+    const inside: number[] = [];
+    for (; g < letters.length && from < end; from += letters[g++]!.length) inside.push(from);
+    if (inside.length === 0) {
+      const last = cells[cells.length - 1];
+      if (last) last.to = backwards ? Math.min(last.to, left) : Math.max(last.to, right);
+      return;
+    }
+    const each = (right - left) / inside.length;
+    inside.forEach((letter, n) => {
+      const near = backwards ? right - n * each : left + n * each;
+      cells.push({ at: at + letter, from: near, to: backwards ? near - each : near + each });
+    });
+  });
 }
 
 interface Mark {
