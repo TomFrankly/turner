@@ -29,9 +29,9 @@ function open(): CabinetStage {
     adaptive: !query.has('fixed'),
   });
   Object.assign(window, { stage: made });
-  made.cabinet.addEventListener('hover', ({ target, label }) => {
-    caption.style.opacity = target ? '1' : '0';
-    if (target) caption.textContent = label;
+  made.cabinet.addEventListener('hover', ({ what, label }) => {
+    caption.style.opacity = what ? '1' : '0';
+    if (what) caption.textContent = label;
   });
   let last = performance.now();
   if (!query.has('manual')) {

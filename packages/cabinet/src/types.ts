@@ -78,8 +78,8 @@ export interface TakenNotebook {
 }
 
 export interface CabinetEventMap {
-  /** `anchor` is a point just above it, in world space, where a caption might stand. */
-  hover: { target: CabinetTarget | null; label: string; book: ShelfBook | null; anchor: Vector3 };
+  /** `what` is pointed at. `anchor` is a point just above it, in world space, where a caption might stand. */
+  hover: { what: CabinetTarget | null; label: string; book: ShelfBook | null; anchor: Vector3 };
   take: { book: ShelfBook };
   putback: { book: ShelfBook };
   /** Something heavy moves: for sounds. `strength` is 0 to 1. */

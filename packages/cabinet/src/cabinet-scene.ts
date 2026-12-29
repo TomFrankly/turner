@@ -474,7 +474,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (target?.kind === 'folder' && !this.opened) this.prepare(target.drawerId, target.folderId);
     this.dispatchEvent({
       type: 'hover',
-      target,
+      what: target,
       label: target ? this.labelOf(target) : '',
       book: target?.kind === 'notebook' ? (this.book(target.bookId) ?? null) : null,
       anchor: target ? this.anchorOf(target) : new Vector3(),
