@@ -47,6 +47,7 @@ function start(): void {
     form,
     instance: instance.type === 'view' ? instance.viewId : instance.blockId,
     loadBook: (id) => library.loadBook(id),
+    saver: (id) => library.saver(id),
     loadImage: (id, src) => library.loadImage(id, src),
     coverUrl: (id, failed) => library.coverUrl(id, failed),
     iconUrl: (id, failed) => library.iconUrl(id, failed),

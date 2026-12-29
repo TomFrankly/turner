@@ -1,4 +1,4 @@
-import type { Book, ShelfBook } from '@turner/core';
+import type { Book, EditLedger, ShelfBook } from '@turner/core';
 import bundled from 'virtual:bundled-books';
 import { booksHost } from '../../src/config.ts';
 import { RowFiles, type RowFile } from './row-files.ts';
@@ -40,10 +40,23 @@ export class Texts {
       text.catch(() => this.#cache.delete(key));
       if (this.#cache.size > KEPT) this.#cache.delete(this.#cache.keys().next().value!);
     }
-    const { meta, sections } = await text;
+    const { meta, sections, edits } = await text;
     if (!file) return { meta, sections };
     // The row may have been renamed since its text was published.
-    return { meta: { ...meta, title: book.title, author: book.author, year: book.year }, sections };
+    return {
+      meta: { ...meta, title: book.title, author: book.author, year: book.year },
+      sections,
+      ...(edits && { edits }),
+    };
+  }
+
+  /** Which edits are in a page's text as it is attached now. */
+  async ledger({ name, url }: RowFile): Promise<EditLedger> {
+    const none = { done: {}, made: {} };
+    if (!name?.endsWith('-edited.json')) return none;
+    const known = this.#cache.get(name);
+    const book = known ? await known : ((await (await download(url)).json()) as Book);
+    return book.edits ?? none;
   }
 
   /** An image of a page's text, by the `src` in its block. Rejects when the page no longer has it. */

@@ -1,4 +1,4 @@
-import type { Book, ShelfBook } from '@turner/core';
+import type { Book, BookSaver, ShelfBook } from '@turner/core';
 import type { Filing } from '@turner/library';
 
 /**
@@ -32,6 +32,12 @@ export interface LibraryServices {
   readonly instance: string;
   /** The words. Rejects with a message for the reader. */
   loadBook(bookId: string): Promise<Book>;
+  /**
+   * Where what a reader writes in the book goes. `undefined` for a book that can only be read. Whether this reader may
+   * change the page is known only when something has been saved: then the state is `failed` and `final`. Subscribe to it
+   * before the first letter is typed, and call `flush` when the page is about to be hidden.
+   */
+  saver(bookId: string): BookSaver | undefined;
   /**
    * A picture in the book, by the `src` of its block, which is a name and not an address. Bound to a book, this is the
    * `ImageLoader` that `measureImages` and `PagePainter` of `@turner/typeset` take. Rejects when the picture is gone;

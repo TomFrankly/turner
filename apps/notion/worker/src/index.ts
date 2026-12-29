@@ -17,10 +17,19 @@ const source =
     ? { type: 'project' as const, path: './block' }
     : { type: 'static' as const, path: './site' };
 
-const grants = (dataSources: string[], hosts: string[]) => [
+const grants = (dataSources: string[], hosts: string[], writable: string) => [
+  { action: 'page.update', resource: `data_source:${writable}` },
   ...dataSources.map((key) => ({ action: 'page.read', resource: `data_source:${key}` })),
   ...hosts.filter((host) => host !== '').map((resource) => ({ action: 'network.fetch', resource })),
 ];
+
+/** Without it books can only be read. */
+const edits = {
+  name: 'Edits',
+  type: 'rich_text' as const,
+  description:
+    'Leave it to the block, which puts here what readers write, until the Worker has brought it to the page.',
+};
 
 worker.customBlock('library', {
   ...source,
@@ -55,6 +64,7 @@ worker.customBlock('library', {
           type: 'files',
           description: 'Leave it to the Worker, which keeps the text of the page here.',
         },
+        edits,
         gutenberg: {
           name: 'Gutenberg ID',
           type: 'number',
@@ -70,7 +80,7 @@ worker.customBlock('library', {
       },
     },
   },
-  grants: grants([booksKey], [filesHost, booksHost, ...coverHosts]),
+  grants: grants([booksKey], [filesHost, booksHost, ...coverHosts], booksKey),
 });
 
 worker.customBlock('cabinet', {
@@ -107,6 +117,7 @@ worker.customBlock('cabinet', {
           type: 'files',
           description: 'Leave it to the Worker, which keeps the text of the page here.',
         },
+        edits,
       },
     },
     [tagsKey]: {
@@ -118,5 +129,5 @@ worker.customBlock('cabinet', {
       },
     },
   },
-  grants: grants([notesKey, tagsKey], [filesHost, ...coverHosts]),
+  grants: grants([notesKey, tagsKey], [filesHost, ...coverHosts], notesKey),
 });

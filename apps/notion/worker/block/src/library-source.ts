@@ -1,4 +1,4 @@
-import type { Book } from '@turner/core';
+import { withEdits, type Book, type BookSaver } from '@turner/core';
 import { fromRows, type Filing } from '@turner/library';
 import type {
   DataSourceQueryItem,
@@ -8,8 +8,18 @@ import type {
 } from '@notionhq/custom-blocks/data-sources';
 import type { NotionPage, NotionPageData } from '@notionhq/custom-blocks/pages';
 import { followRows } from './follow-rows.ts';
-import { RowFiles } from './row-files.ts';
-import { columns, coverFiles, iconFiles, rowValues } from './rows.ts';
+import { Outbox, pagesWithEdits } from './outbox.ts';
+import { NotSaved, PageSaver, type PageDesk } from './page-saver.ts';
+import { RowFiles, type RowFile } from './row-files.ts';
+import {
+  bookFiles,
+  columns,
+  coverFiles,
+  editsText,
+  editsValue,
+  iconFiles,
+  rowValues,
+} from './rows.ts';
 import { Texts } from './texts.ts';
 import type { PageBook } from './view.ts';
 
@@ -37,6 +47,7 @@ export interface LibrarySource {
   /** The row that a book came from. */
   page(bookId: string): NotionPage | undefined;
   loadBook(bookId: string): Promise<Book>;
+  saver(bookId: string): BookSaver | undefined;
   loadImage(bookId: string, src: string): Promise<Blob>;
   coverUrl(bookId: string, failed?: string): Promise<string | undefined>;
   iconUrl(bookId: string, failed?: string): Promise<string | undefined>;
@@ -51,6 +62,10 @@ export class NotionLibrary implements LibrarySource {
   readonly #texts = new Texts();
   #books = new Map<string, PageBook>();
   #rows = new Map<string, DataSourceQueryItem>();
+  readonly #outboxes = new Map<string, Outbox>();
+  /** For edits left from an earlier visit. */
+  #hasLooked = false;
+  readonly #savers = new Map<string, PageSaver>();
 
   constructor(source: NotionDataSource, reach: { fromBothEnds?: boolean } = {}) {
     this.#source = source;
@@ -68,7 +83,51 @@ export class NotionLibrary implements LibrarySource {
   async loadBook(bookId: string): Promise<Book> {
     const book = this.#books.get(bookId);
     if (!book) throw new Error('This book is no longer in the library');
-    return this.#texts.load(book);
+    const text = await this.#texts.load(book);
+    if (!this.#texts.pages.known(bookId)) return text;
+    // What the reader wrote last time may still be on its way.
+    return withEdits(text, this.#outbox(bookId).all());
+  }
+
+  /** Takes what readers write in a book, if the page has a property for that. */
+  saver(bookId: string): BookSaver | undefined {
+    if (editsText(this.row(bookId)) === undefined || !this.#texts.pages.known(bookId))
+      return undefined;
+    let saver = this.#savers.get(bookId);
+    if (!saver) {
+      saver = new PageSaver(this.#outbox(bookId), this.#desk(bookId));
+      this.#savers.set(bookId, saver);
+      saver.check();
+    }
+    return saver;
+  }
+
+  #outbox(bookId: string): Outbox {
+    let outbox = this.#outboxes.get(bookId);
+    if (!outbox) this.#outboxes.set(bookId, (outbox = new Outbox(bookId)));
+    return outbox;
+  }
+
+  #desk(bookId: string): PageDesk {
+    let file: RowFile | undefined;
+    const page = (): NotionPage => {
+      const page = this.page(bookId);
+      if (!page) throw new NotSaved('This page is no longer in the library', false);
+      return page;
+    };
+    return {
+      read: async () => {
+        const result = await page().get();
+        if (result.status === 'error') throw notSaved(result.error);
+        [file] = bookFiles(result.data);
+        return { edits: editsText(result.data), book: file?.name };
+      },
+      ledger: async () => (file ? this.#texts.ledger(file) : { done: {}, made: {} }),
+      write: async (edits) => {
+        const result = await page().updateByKey({ properties: { edits: editsValue(edits) } });
+        if (result.status === 'error') throw notSaved(result.error);
+      },
+    };
   }
 
   async loadImage(bookId: string, src: string): Promise<Blob> {
@@ -124,9 +183,33 @@ export class NotionLibrary implements LibrarySource {
       columns,
     ).map((book): PageBook => ({ ...book, readable: this.#texts.has(book) }));
     this.#books = new Map(books.map((book) => [book.id, book]));
+    if (!this.#hasLooked && items.length > 0) {
+      this.#hasLooked = true;
+      for (const id of pagesWithEdits([...this.#rows.keys()])) this.saver(id);
+    }
+    for (const saver of this.#savers.values()) saver.check();
     return books;
   }
 }
+
+/** Codes of failures that the reader cannot get past by waiting. */
+const final = new Set([
+  'permission_denied',
+  'grant_required',
+  'operation_not_allowed',
+  'unmapped_property',
+  'does_not_exist',
+]);
+
+const notSaved = ({ code, message }: { code: string; message: string }): NotSaved =>
+  new NotSaved(
+    code === 'permission_denied' || code === 'operation_not_allowed'
+      ? 'You can read this page in Notion, but not change it.'
+      : code === 'grant_required'
+        ? 'This block has not been allowed to change pages.'
+        : message,
+    final.has(code),
+  );
 
 /** What stands in the way of showing books, if anything. */
 export function problemOf(

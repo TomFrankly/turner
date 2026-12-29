@@ -325,7 +325,8 @@ So the text travels through the page:
 
 3. In the connection's **Webhooks** tab, subscribe that address to `page.created`, `page.content_updated` and
    `page.undeleted`. Notion sends a verification token, which the Worker writes to its log. Store it, and enter it in
-   the **Webhooks** tab.
+   the **Webhooks** tab. For [writing in books](#writing-in-books), add `page.properties_updated`, `page.locked` and
+   `page.unlocked`.
 
    ```sh
    ntn workers runs list
@@ -355,7 +356,8 @@ viewer's own access to the page**, and the Worker answers no requests for text. 
   option of `@turner/notes`. Images in such blocks are not fetched either.
 - Images are copied as they are, with any details that a camera stored in them. Whoever can open the page could already
   download the originals.
-- The Worker writes to the data source, though only to the **Book** property. It removes files there that it no longer
+- The Worker writes to the data source, though only to the **Book** property, unless readers are to
+  [write](#writing-in-books). It removes files there that it no longer
   needs, which it knows by their names: `page-<16 digits>-<number>.json` and `page-image-<32 digits>.<type>`. Other files
   are kept. As Notion replaces the whole list at once, a file that someone adds in the instant between the Worker's
   last reading of the list and its writing would be lost.
@@ -388,6 +390,65 @@ The alternatives are worse or larger:
 - To know whether an image has changed, the Worker downloads it on every run.
 - Transcripts of meetings are left out; summaries and notes are kept.
 - Every book is hyphenated as English.
+
+## Writing in books
+
+A reader can write in the book of any page whose data source has a **Text** property called **Edits**. Leave it out of a
+data source of published books, which are there to be read. The words go the way of the book in the other direction, since
+a block may change the properties of a page, with the reader's own access, but not its body:
+
+1. The block keeps every change in the browser at once, and shows it from there at the next opening.
+2. It writes the change into **Edits**, as a line of text. Notion refuses this to readers who may not edit the page.
+3. Notion tells the Worker with `page.properties_updated`. This takes a moment, or a minute or more after another change.
+4. The Worker changes the blocks of the page, publishes the book with a note of which changes are in it, and only then
+   takes them out of **Edits**.
+5. The block finds the note in the new book and forgets its copy. If the changes are neither in **Edits** nor in the
+   book, someone has written over them, and the block puts them there again.
+
+### Set up †
+
+1. Add a property **Edits** of type Text to the data source, and hide it in its views. For another name, set
+   `EDITS_PROPERTY` as in `.env.example`.
+2. Subscribe the webhook to `page.properties_updated`, `page.locked` and `page.unlocked`. The connection needs the
+   capabilities it has: to read, insert and update content.
+3. Deploy. In the block, match **Edits** under **Data access**, and allow the block to change pages, as each viewer who
+   writes has to.
+4. Run `bindPages` once more. Books published before the property existed do not name the blocks they are from.
+
+### What becomes of the page
+
+- A line in **Edits** is one batch: `{"turner":1,"client":…,"seq":…,"at":…,"edits":[…]}`. The edits are `BookEdit` in
+  `packages/core/src/edit.ts`: the new text of a block, a new kind, a tick, a new block, a deleted one. They name blocks
+  by their IDs, and carry the text that the reader started from. Lines of any other form stay where they are.
+- **The Worker reads each block again before it changes it, and compares it with what the reader had.** If someone has
+  changed it in Notion, their version stays and the reader's is put after it. A block is moved to the trash only if an
+  edit names it, it still has the words that the reader saw, and nothing is left inside it.
+- Only what the reader changed in a text is changed. The rest keeps its colours, mentions, links and characters, also
+  where the book shows typographic quotation marks. So does text that is split off or joined to another block.
+- Notion cannot change the type of a block, so a paragraph that becomes a list item is a new block, and the old one goes to
+  the trash, with any comments on it. Blocks with others inside keep their type.
+- Not offered for editing: the titles of chapters and toggles, tables, code, pictures, equations in blocks, quotations
+  with an attribution, text of more than 8,000 characters, and text with a link preview, a link within the page, or blank
+  lines inside. Neither are blocks synced from elsewhere. A locked page can only be read; edits that were on their way
+  wait until it is unlocked.
+- Whatever Worker runs come late, twice or in another order: batches are counted for each reader, and each is carried out
+  once. Of a run that fails halfway, the next one takes up the rest.
+- IDs in an edit count only if the block is on that page, as the token reaches further than the reader does.
+- The Worker's own changes send events too. With nothing in **Edits**, such an event costs one request.
+
+### What can go wrong
+
+- Two runs at the same moment in different processes could both add the same new paragraph, as Notion offers no lock.
+  Nothing would be lost, but the paragraph would be there twice. So it would if a run is cut off at the wrong moment, and
+  the page is changed around the new paragraph before the next.
+- Between the Worker's last look at a block and its change lies a fraction of a second. What someone types in that block in
+  Notion during it is written over, and is then only in the page's history.
+- Whether comments on a stretch of text survive when the API writes the text of the block is not documented.† The words
+  they hang on may be rewritten even where they are unchanged, since the API replaces the text of a block as a whole.
+- Edits that have not reached **Edits** are in one browser only. They go out when the block is opened there again. A
+  browser that keeps nothing for frames of other sites loses them; the block says so.
+- How much text Notion takes from a block in one property is not documented.† The block stops at 170,000 characters,
+  within the API's 100 pieces of 2,000, and sends the rest later.
 
 ## Where the text comes from
 

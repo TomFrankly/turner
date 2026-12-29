@@ -4,7 +4,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { estimateLength, markdownToBlocks, markdownToBook } from '@turner/notes';
+import { estimateLength, markdownToBlocks, notionToBook, type NotionBlock } from '@turner/notes';
 import { readNotes } from './import/note-files.ts';
 
 const folder = resolve(import.meta.dirname, '../../../../packages/notes/fixtures/cabinet');
@@ -15,10 +15,33 @@ export function sampleTexts(): Map<string, () => string> {
   return new Map(
     readNotes(folder).notes.map(({ title, name }) => [
       `notes/${name}.json`,
-      () => JSON.stringify(markdownToBook(readFileSync(resolve(folder, name), 'utf8'), { title })),
+      () => {
+        const blocks = named(markdownToBlocks(readFileSync(resolve(folder, name), 'utf8')));
+        return JSON.stringify(notionToBook({ blocks }, { title }, { editable: true }));
+      },
     ]),
   );
 }
+
+/** Gives blocks what they would have in Notion, so that the notes can be written in: IDs, and text in two forms. */
+const named = (blocks: readonly NotionBlock[], parent = 'block'): NotionBlock[] =>
+  blocks.map((block, i) => {
+    const id = `${parent}-${i + 1}`;
+    const type = block.type!;
+    const body = (block as Record<string, unknown>)[type] as { rich_text?: NotionRichText[] };
+    const rich_text = body.rich_text?.map((item) => ({
+      ...item,
+      ...((item.type ?? 'text') === 'text' && {
+        text: { content: item.plain_text ?? '', link: item.href ? { url: item.href } : null },
+      }),
+    }));
+    return {
+      ...block,
+      id,
+      [type]: { ...body, ...(rich_text && { rich_text }) },
+      ...(block.children && { children: named(block.children, id) }),
+    };
+  });
 
 function writeSamples(origin: string): void {
   const { tags, notes } = readNotes(folder);
@@ -50,6 +73,7 @@ function writeSamples(origin: string): void {
       colour: { name: 'Colour', type: 'rich_text' },
       cover: { name: 'Cover', type: 'files' },
       book: { name: 'Book', type: 'files' },
+      edits: { name: 'Edits', type: 'rich_text' },
     },
     rows: notes.map(({ title, tags, date, icon, name }, i) => {
       const blocks = markdownToBlocks(readFileSync(resolve(folder, name), 'utf8'));

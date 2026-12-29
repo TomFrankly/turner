@@ -29,6 +29,7 @@ export class NotionCabinet implements LibrarySource {
 
   page = (noteId: string) => this.#notes.page(noteId);
   loadBook = (noteId: string) => this.#notes.loadBook(noteId);
+  saver = (noteId: string) => this.#notes.saver(noteId);
   loadImage = (noteId: string, src: string) => this.#notes.loadImage(noteId, src);
   coverUrl = (noteId: string, failed?: string) => this.#notes.coverUrl(noteId, failed);
 

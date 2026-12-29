@@ -1,6 +1,10 @@
 import type { NotionFilePropertyItem } from '@notionhq/custom-blocks';
 import type { DataSourceQueryItem } from '@notionhq/custom-blocks/data-sources';
-import type { NotionPageData, NotionPagePropertyValue } from '@notionhq/custom-blocks/pages';
+import type {
+  NotionPageData,
+  NotionPagePropertyValue,
+  NotionPagePropertyWrites,
+} from '@notionhq/custom-blocks/pages';
 import type { ColumnMapping } from '@turner/library';
 import type { RowFile } from './row-files.ts';
 
@@ -100,6 +104,22 @@ const isImageName = (name: string | undefined): boolean => name?.startsWith('pag
 export function wordsIn(name: string | undefined): number | undefined {
   const words = name?.match(/^page-[0-9a-f]+-(\d+)(?:-edited)?\.json$/)?.[1];
   return words === undefined ? undefined : Number(words);
+}
+
+/** What is in the property for readers' edits; `undefined` if the page has none that this reader can see. */
+export function editsText(data: NotionPageData | undefined): string | undefined {
+  const property = data?.getPropertyByKey('edits');
+  if (property?.type !== 'rich_text' || property.restricted) return undefined;
+  return property.richText.map((item) => item.plainText ?? '').join('');
+}
+
+/** A text as a value of that property, in the pieces that Notion takes. */
+export function editsValue(text: string): NotionPagePropertyWrites[string] {
+  const pieces = text.match(/[\s\S]{1,1999}(?![\udc00-\udfff])/g) ?? [];
+  return {
+    type: 'rich_text',
+    richText: pieces.map((content) => ({ type: 'text', text: { content }, plainText: content })),
+  };
 }
 
 /** The page's icon, if it is a picture. */
