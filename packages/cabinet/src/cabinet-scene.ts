@@ -648,6 +648,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       release: () => {
         loose.visible = false;
         this.changed = true;
+        this.draw();
       },
     };
     const share = immediate ? 1 : (loose.hand?.share ?? 0);
@@ -689,16 +690,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const loose = this.inHand(bookId);
     if (!loose?.hand) return;
     copyPose(this.toLocal(to), loose.hand.at);
-    this.pose(loose);
     this.changed = true;
+    this.draw();
   }
 
-  /** Leaves a notebook out of the picture, or draws it again, whatever it is doing. */
+  /** Leaves a notebook out of the very next picture, or draws it again, whatever it is doing. */
   show(bookId: string, visible: boolean): void {
     const loose = this.looseOf(bookId);
     if (!loose || loose.visible === visible) return;
     loose.visible = visible;
     this.changed = true;
+    this.draw();
   }
 
   /** Where a notebook is if it is out of its folder, in world space and a standing book's axes. */
@@ -1142,22 +1144,28 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       moving = true;
     }
     if (!moving && !this.changed) return false;
+    this.draw();
+    return true;
+  }
+
+  /** Writes down where the notebooks outside folders are, for the next picture. */
+  private draw(): void {
     let count = 0;
     for (const { sheets } of this.spreads)
       for (const each of sheets) {
         this.pose(each);
+        // Also where one has been left out, as its shadow goes with it.
+        this.stirred.expandByPoint(each.pose.position);
         if (!each.visible || count >= this.loose.capacity) continue;
         this.loose.place(count, each.pose, each.note);
         this.loose.dress(count, each.note);
         const cell = this.fronts.find(each.note.book.id);
         const light = SHADE + (1 - SHADE) * smooth(each.hand?.share ?? 0);
         this.loose.print(count, cell ?? NOTHING, cell ? each.ink : 0, light);
-        this.stirred.expandByPoint(each.pose.position);
         count++;
       }
     this.loose.count = count;
-    if (count) this.stirred.expandByScalar(26);
-    return true;
+    if (!this.stirred.isEmpty()) this.stirred.expandByScalar(26);
   }
 
   /** Moves a notebook toward the hand, or away from it. Returns false once there is nothing more to see of it. */

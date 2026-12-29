@@ -47,6 +47,8 @@ const DRAG = 6;
 const SWIPE = 56;
 /** How far fingers spread or close, or a wheel turns with the control key, for a level up or down. */
 const PINCH = Math.log(1.28);
+/** Pause after which a wheel begins a new gesture, ms. Longer than between the events of a trackpad running out. */
+const REST = 220;
 /** Time for a flick to lose 63% of its speed, s. */
 const GLIDE = 0.35;
 /** Frequencies of the springs that move the camera, 1/s: in general, and while something is dragged. */
@@ -86,7 +88,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private readonly pointers = new Map<number, Vector2>();
   private pressed: { at: Vector2; moved: boolean; last: number } | null = null;
   private spread = 0;
+  /** How far the present pinch or turn of the wheel has got, whether it has led anywhere, and when it was last felt. */
   private turned = 0;
+  private stepped = false;
+  private zoomed = 0;
   private readonly pointer = new Vector2();
   private pointing = false;
   private pointed = false;
@@ -506,12 +511,13 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     if (next) this.go({ level: 'folder', drawerId: at.drawerId, folderId: next.id });
   }
 
-  /** Nearer (above 0) or further, by the logarithm of a scale. */
+  /** Nearer (above 0) or further, by the logarithm of a scale. One gesture is one step, however far it goes. */
   private zoom(by: number): void {
+    if (this.stepped) return;
     this.turned += by;
     if (Math.abs(this.turned) < PINCH) return;
     const nearer = this.turned > 0;
-    this.turned = 0;
+    this.stepped = true;
     if (!nearer) return void this.back();
     const target = this.offered(this.aim());
     if (target && target.kind !== 'notebook') this.choose(target);
@@ -549,6 +555,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
         this.pressed.moved = true;
         this.spread = this.fingers();
         this.turned = 0;
+        this.stepped = false;
       }
     });
     on('pointermove', (event) => {
@@ -617,6 +624,11 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
         const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 400 : 1;
         if (event.ctrlKey || event.metaKey) {
           event.preventDefault();
+          if (event.timeStamp - this.zoomed > REST) {
+            this.turned = 0;
+            this.stepped = false;
+          }
+          this.zoomed = event.timeStamp;
           this.zoom(-event.deltaY * unit * (event.ctrlKey ? 0.008 : 0.002));
           return;
         }
