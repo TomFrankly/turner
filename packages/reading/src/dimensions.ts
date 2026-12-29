@@ -1,9 +1,13 @@
 import { CM_PER_POINT, type BookDimensions } from '@turner/core';
+import { coilOf, isNotebook } from '@turner/cover/notebook-size';
 import type { ReadingText } from './source.ts';
 import { resolveStyle, type StyleOverrides } from '@turner/typeset/style';
 
 /** Used for a text that does not say how long its book is, true only after layout. */
 export const TYPICAL_PAGE_COUNT = 320;
+
+/** Least distance from the holes for the coil to the text, cm. */
+const CLEAR_OF_HOLES = 0.55;
 
 type Physical = Pick<ReadingText, 'style' | 'pages' | 'binding'>;
 
@@ -59,6 +63,11 @@ export function closedThickness(dimensions: BookDimensions): number {
   return dimensions.leafCount * dimensions.leafThickness + 2 * dimensions.boardThickness;
 }
 
+function besideCoil(dimensions: BookDimensions): number {
+  const { inset, hole } = coilOf(dimensions);
+  return (inset + hole.width / 2 + CLEAR_OF_HOLES) / CM_PER_POINT;
+}
+
 /**
  * The style of a text on the pages of its binding. Where these are not the size the style was made for,
  * margins go with the page and type goes halfway: small books have smaller type, but not in proportion.
@@ -66,15 +75,17 @@ export function closedThickness(dimensions: BookDimensions): number {
 export function styleOf(text: Physical, choices?: StyleOverrides): StyleOverrides | undefined {
   const own = choices ? { ...text.style, ...choices } : text.style;
   if (!text.binding) return own;
-  const { pageWidth, pageHeight } = text.binding();
+  const dimensions = text.binding();
+  const { pageWidth, pageHeight } = dimensions;
   const style = resolveStyle(own);
   const wide = pageWidth / CM_PER_POINT / style.trim.width;
   const high = pageHeight / CM_PER_POINT / style.trim.height;
-  if (Math.abs(wide - 1) < 0.005 && Math.abs(high - 1) < 0.005) return own;
+  const notebook = isNotebook(dimensions);
+  if (!notebook && Math.abs(wide - 1) < 0.005 && Math.abs(high - 1) < 0.005) return own;
   const height = style.trim.height * high;
   const { inner, outer, top, bottom } = style.margins;
   const margins = {
-    inner: inner * wide,
+    inner: Math.max(inner * wide, notebook ? besideCoil(dimensions) : 0),
     outer: outer * wide,
     top: top * high,
     bottom: bottom * high,

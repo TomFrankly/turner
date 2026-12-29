@@ -17,6 +17,9 @@ export interface Movement {
   jumping: boolean;
 }
 
+/** What is to be heard of a filing cabinet: a drawer on its runners and against its stops, cards and papers. */
+export type FurnitureSound = 'pull' | 'stop' | 'push' | 'shut' | 'folder' | 'riffle';
+
 /** Edge speed of a leaf turned briskly by hand, cm/s. */
 const BRISK = 85;
 /** Paper that has been still for this long, s, begins somewhere else in the recording. */
@@ -37,6 +40,16 @@ const LEVEL = {
   land: 0.7,
   thump: 0.42,
 };
+
+/** Recording, loudness, rate and brightness, Hz. */
+const FURNITURE = {
+  pull: ['brush', 0.42, 0.45, 1100],
+  stop: ['board', 0.4, 0.5, 520],
+  push: ['brush', 0.36, 0.5, 1000],
+  shut: ['shut', 0.6, 0.5, 480],
+  folder: ['brush', 0.2, 1.05, 4200],
+  riffle: ['settle', 0.24, 0.85, 3000],
+} as const satisfies Record<FurnitureSound, readonly [string, number, number, number]>;
 
 /** Loudness of paper by its speed, from 0 to 1. A leaf eased over by hand is all but silent. */
 export const rustling = (speed: number) => Math.min(1, speed / BRISK) ** 1.6;
@@ -154,6 +167,12 @@ export class PaperSounds {
     if (kind === 'slide') this.#strike('brush', 0, LEVEL.slide, detune(0.68, 1), 3200);
     else if (kind === 'rest') this.#strike('board', 0, LEVEL.rest, detune(0.8, 1), 900);
     else this.#strike('board', 0, LEVEL.land, detune(0.88, 0.8), 2600);
+  }
+
+  /** Recordings of paper and board, slowed and muffled, make a drawer on its runners. */
+  furniture(kind: FurnitureSound, strength: number): void {
+    const [clip, level, rate, lowpass] = FURNITURE[kind];
+    this.#strike(clip, 0, level * (0.4 + 0.6 * strength), detune(rate, 1), lowpass);
   }
 
   /** No two leaves are turned quite alike. */

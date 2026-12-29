@@ -1,4 +1,5 @@
 import { BookObject, PaperSheet, prepareMaterials } from '@turner/book';
+import { notebookDimensions } from '@turner/cover/notebook-size';
 import { type Preparation, warmUp } from '@turner/scene/warm-up';
 import {
   type Camera,
@@ -22,6 +23,8 @@ export interface StudioOptions {
   shadowMap?: number | undefined;
   /** For the edges of a book in the air. */
   samples?: number | undefined;
+  /** What will be read: bound books, the default, or notebooks on a coil of the usual size. */
+  binding?: 'bound' | 'coil' | undefined;
 }
 
 /**
@@ -33,6 +36,7 @@ export class ReadingStudio {
   readonly samples: number | undefined;
   readonly #renderer: WebGLRenderer;
   readonly #shadowMap: number | undefined;
+  readonly #coil: boolean;
   #air: AirScene | undefined;
   #dummy: BookObject | undefined;
   #shadow: ContactShadow | undefined;
@@ -43,6 +47,7 @@ export class ReadingStudio {
   constructor(renderer: WebGLRenderer, options: StudioOptions = {}) {
     this.#renderer = renderer;
     this.#shadowMap = options.shadowMap;
+    this.#coil = options.binding === 'coil';
     this.samples = options.samples;
   }
 
@@ -75,7 +80,7 @@ export class ReadingStudio {
   *practise(): Preparation {
     while (!PaperSheet.warmUp(PRACTICE)) yield;
     for (let i = 0; i < 4; i++) {
-      const book = blankBook();
+      const book = blankBook(this.#coil);
       yield;
       yield* turnPage(book);
       book.dispose();
@@ -95,7 +100,7 @@ export class ReadingStudio {
   /** The same for a book that lies in some other scene, with the lights of that one. */
   *prepareIn(scene: Scene, anchor: Object3D, camera: Camera): Preparation {
     if (!this.#dummy) {
-      this.#dummy = blankBook();
+      this.#dummy = blankBook(this.#coil);
       yield;
       yield* turnPage(this.#dummy);
     }
@@ -126,7 +131,7 @@ export class ReadingStudio {
 }
 
 /** Open, so that a page can be turned. */
-function blankBook(): BookObject {
+function blankBook(coil: boolean): BookObject {
   const leafCount = 40;
   const panel = () => {
     const canvas = document.createElement('canvas');
@@ -134,7 +139,7 @@ function blankBook(): BookObject {
     canvas.getContext('2d')!.fillRect(0, 0, 4, 4);
     return canvas;
   };
-  return new BookObject({
+  const bound = {
     dimensions: {
       pageWidth: 14,
       pageHeight: 21,
@@ -143,7 +148,6 @@ function blankBook(): BookObject {
       boardThickness: 0.28,
       boardSquare: 0.3,
     },
-    rasterizer: { pageCount: 2 * leafCount, aspect: 1.5, rasterize: async () => panel() },
     cover: {
       front: panel(),
       spine: panel(),
@@ -151,6 +155,15 @@ function blankBook(): BookObject {
       clothColor: '#444444',
       endpaperColor: '#cccccc',
     },
+  };
+  const colors = { plastic: '#444444', inside: '#444444', coil: '#444444' };
+  const spiral = {
+    dimensions: notebookDimensions(leafCount),
+    cover: { front: panel(), ...colors },
+  };
+  return new BookObject({
+    ...(coil ? spiral : bound),
+    rasterizer: { pageCount: 2 * leafCount, aspect: 1.5, rasterize: async () => panel() },
     initialPage: 20,
     initiallyOpen: true,
     textures: { draftWidth: 4, fineWidth: 4 },

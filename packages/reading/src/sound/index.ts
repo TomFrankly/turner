@@ -3,12 +3,12 @@ import type { Mood } from '@turner/scene';
 import type { ReadingSession } from '../session.ts';
 import type { SoundMode } from './mode.ts';
 import type { Leap } from './jump.ts';
-import { PaperSounds, type Movement } from './paper.ts';
+import { type FurnitureSound, PaperSounds, type Movement } from './paper.ts';
 import { Clips, forget, load } from './recordings.ts';
 import { Room } from './room.ts';
 
 export { nextSoundMode, readSoundMode, type SoundMode } from './mode.ts';
-export type { Movement } from './paper.ts';
+export type { FurnitureSound, Movement } from './paper.ts';
 
 /** Time constants of the fades around silence, s. */
 const FADE_OUT = 0.04;
@@ -125,6 +125,11 @@ export class Sounds {
   /** The closed book slides along a shelf, comes to rest there, or lands on a desk. */
   handle(kind: 'slide' | 'rest' | 'land'): void {
     if (this.#awake) this.#live!.paper.handle(kind);
+  }
+
+  /** Something about a piece of furniture moves; `strength` from 0 to 1. */
+  furniture(kind: FurnitureSound, strength: number): void {
+    if (this.#awake) this.#live!.paper.furniture(kind, strength);
   }
 
   /** Call once a frame, after what moved in it has been heard. */

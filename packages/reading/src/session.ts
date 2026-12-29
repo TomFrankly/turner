@@ -2,11 +2,12 @@ import {
   BookInteraction,
   BookObject,
   type PagePlace,
-  type Binding,
+  type BookBinding,
   type BookJump,
   type BookMotion,
   type BookPhase,
   type JacketArt,
+  type NotebookArt,
   type PageContact,
   PaperSheet,
   type PageTexturesOptions,
@@ -64,13 +65,14 @@ const OVERLAP = 0.22;
 
 export interface ReadingOptions {
   text: ReadingText;
-  cover: JacketArt;
+  /** That of a notebook if the dimensions of the text's `binding` are those of one. */
+  cover: JacketArt | NotebookArt;
   /** Boards already made in that cover, for the dimensions that `bookDimensions` gives. */
-  binding?: Binding;
+  binding?: BookBinding;
   /** How the reader likes the type; by default, as the book has it. */
   type?: TypeChoices;
   /** Artwork for boards of another size, as when larger type makes a thicker book. */
-  coverFor?: (size: JacketSize) => Promise<JacketArt>;
+  coverFor?: (size: JacketSize) => Promise<JacketArt | NotebookArt>;
   host: ReadingHost;
   /** On a desk in the host's scene, or in the air before its camera. */
   stage: 'desk' | 'air';
@@ -154,7 +156,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   readonly #gestures: PageGestures;
   readonly #stillness = matchMedia('(prefers-reduced-motion: reduce)');
   #volume: Volume;
-  #cover: JacketArt;
+  #cover: JacketArt | NotebookArt;
   #interaction: BookInteraction;
   #type: TypeChoices;
   #summary: LayoutSummary | undefined;
@@ -673,7 +675,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     dimensions: BookDimensions,
     initialPage: number,
     initiallyOpen = false,
-    binding?: Binding,
+    binding?: BookBinding,
   ): Volume {
     const pageCount = dimensions.leafCount * 2;
     const { textures } = this.#options;
