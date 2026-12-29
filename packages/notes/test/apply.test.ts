@@ -405,7 +405,7 @@ describe('when the page has changed meanwhile', () => {
     page.set(p('Old words'), p('Next'));
     const edit = type('b1', 'Old words, mine');
     bodyOf(page.get('b1')!).rich_text = [run('Old words, theirs')];
-    expect(await change(edit)).toEqual({ changed: 1, copied: 1, kept: 0 });
+    expect(await change(edit)).toEqual({ changed: 1, copied: 1, kept: 0, uncommented: 0 });
     await apply([batch(2, [type('b1', 'Old words, mine and more', says('Old words, mine'))])]);
     expect(page.lines).toEqual(['Old words, theirs', 'Old words, mine and more', 'Next']);
   });
