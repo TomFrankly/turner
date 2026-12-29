@@ -4,8 +4,10 @@ import type { JacketSize } from '@turner/reading';
 import type { FurnitureSound } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import type { Pose, ShelfView, TakenBook } from '@turner/shelf';
+import type { NotebookDimensions } from '@turner/cover';
 import type { Object3D, PerspectiveCamera, Vector3 } from 'three';
 import type { Wording } from './wording.ts';
+import type { WritingDesk } from './writing-desk.ts';
 
 /** What stands above the thing under the pointer. `anchor` is a point just above it, in world space. */
 export interface Caption {
@@ -30,12 +32,28 @@ export interface FurnitureEvents {
   /** The reader has gone to another place in it. */
   place(): void;
   sound(kind: FurnitureSound, strength: number): void;
+  /**
+   * The reader has taken a blank notebook, to begin a note in this drawer. Sent within the click, as the next is, so that
+   * a field that gets the focus at once brings up the keyboard of a phone.
+   */
+  newNote?(drawerId: string, taken: Taken & { dimensions: NotebookDimensions }): void;
+  /** The reader wants to write on the card of a drawer, or with null on that of one that nobody uses yet. */
+  label?(drawerId: string | null): void;
+  /** A press on that card, or a drag over it, in what is written there. */
+  caret?(anchor: number, offset: number): void;
+}
+
+/** What the reader may add to it. */
+export interface Offers {
+  notes: boolean;
+  drawers: boolean;
+  names: boolean;
 }
 
 /** A book in the hand, or on its way there; see `TakenBook`. */
 export interface Taken extends Pick<
   TakenBook,
-  'size' | 'position' | 'quaternion' | 'settled' | 'release'
+  'book' | 'size' | 'position' | 'quaternion' | 'settled' | 'release'
 > {
   artwork(): Promise<JacketArt | NotebookArt>;
 }
@@ -81,6 +99,8 @@ export interface Furniture {
   readonly scene: FurnitureScene;
   readonly browser: FurnitureBrowser;
   readonly wording: Wording;
+  /** A desk to read at, in the same room. */
+  readonly desk?: WritingDesk;
   /** What is kept in it. */
   readonly binding: 'bound' | 'coil';
   /** Calls these from now on. */

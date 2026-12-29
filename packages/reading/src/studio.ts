@@ -63,7 +63,6 @@ export class ReadingStudio {
     });
     const compiled = this.#compositor.compile();
     yield;
-    yield* prepareMaterials();
     const { air } = this;
     yield* air.prepare(this.#renderer);
     yield;
@@ -100,6 +99,7 @@ export class ReadingStudio {
   /** The same for a book that lies in some other scene, with the lights of that one. */
   *prepareIn(scene: Scene, anchor: Object3D, camera: Camera): Preparation {
     if (!this.#dummy) {
+      yield* prepareMaterials();
       this.#dummy = blankBook(this.#coil);
       yield;
       yield* turnPage(this.#dummy);

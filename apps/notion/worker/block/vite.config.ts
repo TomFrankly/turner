@@ -21,7 +21,7 @@ export default defineConfig(async () => {
       bundledBooks(),
       jackets(),
       sampleNotes(),
-      withoutDesk(),
+      withoutStudy(),
       shelvesAnnounced(),
       withoutUnusedAssets(),
       onlyAcceptedFiles(),
@@ -38,15 +38,18 @@ export default defineConfig(async () => {
   };
 });
 
-/** Books open before the shelves here, so the study with its desk is not built: nobody would ever fetch it. */
-function withoutDesk(): Plugin {
-  const id = '\0no-desk';
+/**
+ * Books are read before the shelves here, and notes there or at the desk beside the cabinet. So the study, a room of its
+ * own, is not built: nobody would ever fetch it.
+ */
+function withoutStudy(): Plugin {
+  const id = '\0no-study';
   return {
-    name: 'turner:without-desk',
+    name: 'turner:without-study',
     enforce: 'pre',
     resolveId: (source) => (source === '@turner/scene/study' ? id : undefined),
     load: (source) =>
-      source === id ? `throw new Error('The desk is not part of this block')` : undefined,
+      source === id ? `throw new Error('The study is not part of this block')` : undefined,
   };
 }
 

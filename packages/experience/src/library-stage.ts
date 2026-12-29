@@ -103,7 +103,12 @@ export class LibraryStage {
   step(dt: number): void {
     this.#resting = !this.browser.update(dt);
     if (!this.#resting) this.#stale = true;
-    if (this.furniture.scene.update(dt, this)) this.#stale = true;
+    const { scene, desk } = this.furniture;
+    const changed = [scene.update(dt, this), desk?.step(dt)].includes(true);
+    if (!changed) return;
+    // Folders are put on it and taken from it.
+    desk?.redrawShadows();
+    this.#stale = true;
   }
 
   /** Whether the reader is looking at one place, though dust may be drifting there. */
@@ -142,10 +147,15 @@ export class LibraryStage {
     await Promise.race([compiled, new Promise((resolve) => setTimeout(resolve, COMPILING))]);
   }
 
-  /** Draws the shelves if they have changed, or in any case with `anew`. True if it did. */
-  render(dt: number, anew = false): boolean {
+  /**
+   * Draws the shelves if they have changed, or in any case with `anew`. True if it did.
+   *
+   * @param atDesk 1 for a reader who sits at the desk in the same room, 0 for one before the shelves
+   */
+  render(dt: number, anew = false, atDesk = 0): boolean {
     if (!this.#stale && !anew) return false;
     this.#stale = this.#relaxed = false;
+    this.furniture.desk?.light(this.scene, atDesk);
     this.#pipeline.vignette = this.furniture.scene.mood === 'evening' ? 0.5 : 0.3;
     this.#pipeline.render(dt);
     return true;
@@ -167,6 +177,7 @@ export class LibraryStage {
   dispose(): void {
     this.browser.dispose();
     this.furniture.scene.dispose();
+    this.furniture.desk?.dispose();
     this.#pipeline.dispose();
     this.renderer.dispose();
     // Browsers allow only so many, and are slow to notice that one has been given up.

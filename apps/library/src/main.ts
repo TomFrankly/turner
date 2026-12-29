@@ -20,7 +20,7 @@ const named = (name: string | null | undefined): Collection =>
   collections.find((each) => each.name === name) ?? collections[0]!;
 const linked = new URLSearchParams(location.hash.slice(1)).get('book') ?? undefined;
 let shown = holderOf(linked) ?? named(query.get('shelves'));
-const { filing } = shown;
+const { cabinet } = shown;
 
 /** With `debug` and `write` in the address, what is written goes nowhere: for trying it out and for timing it. */
 const nowhere: BookSaver | undefined =
@@ -31,25 +31,28 @@ const nowhere: BookSaver | undefined =
 const library = new LibraryExperience(host, {
   title: 'The Library',
   books: shown.books,
-  ...(filing && {
+  ...(cabinet && {
     furnishing: 'cabinet',
-    filing,
+    filing: cabinet.filing,
+    filer: cabinet,
     memoryPrefix: 'cabinet',
     type: { typeface: 'caveat', paper: 'ruled', spacing: 'open' },
   }),
   keys: window,
-  way: way ?? 'light',
+  ...(way ? { way } : !cabinet && { way: 'light' as const }),
   ...(quality && { quality }),
   ...(setting && { setting }),
   // The address says which book is open, but not which drawer; blocks in other pages have no address.
-  comeBack: query.has('come-back') || filing !== undefined,
+  comeBack: query.has('come-back') || cabinet !== undefined,
   artwork: manifestArtwork(),
   canRead: (book) => holderOf(book.id)?.canRead(book) ?? false,
   async loadText(book) {
+    const made = cabinet?.textOf(book.id);
+    if (made) return made;
     const url = await holderOf(book.id)!.textOf(book);
     return nowhere ? ((await (await fetch(url)).json()) as Book) : url;
   },
-  ...(nowhere && { saver: () => nowhere }),
+  ...((nowhere || cabinet) && { saver: ({ id }) => cabinet?.saverFor(id) ?? nowhere }),
   // Pictures are given relative to the text that they are in.
   async loadImage(book, src) {
     const text = await holderOf(book.id)!.textOf(book);
@@ -70,7 +73,7 @@ function go(place: Place | undefined, shelves: string | undefined): void {
   next = undefined;
   const wanted = holderOf(place?.book) ?? named(shelves);
   // Other furniture, for which everything is built anew.
-  if (!wanted.filing !== !shown.filing) return location.reload();
+  if (!wanted.cabinet !== !shown.cabinet) return location.reload();
   if (wanted !== shown) {
     if (library.book) {
       next = place;

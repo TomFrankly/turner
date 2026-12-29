@@ -24,6 +24,19 @@ and in these the notes as spiral notebooks. A note with several tags is in sever
 | Go back one step | Press `Esc`, click beside it, use the button above, or pinch |
 | Look along       | Drag, swipe or scroll                                        |
 | Find a note      | Type its title                                               |
+| Begin a note     | Take the blank notebook of a drawer or folder, or press `N`  |
+| Make a drawer    | Click a blank label                                          |
+| Rename a drawer  | Click its label once you are at the drawer                   |
+
+An open folder lies on the table with a list of its notes, or its notebooks are flicked through: “Folders” under “View”
+decides, and is remembered. So is “Read”. **At the desk**, a notebook is carried across the room to a writing desk, and is
+read and written in by the light of a banker's lamp; a click on the lamp switches it. **In midair**, it opens in
+the air. The desk stands in the same room as the cabinet. It is a small one, drawn without a photograph of its own, and so is
+the default everywhere.
+
+Titles are typed where they are read: on the cover of the blank notebook, and on the card in its brass frame. `Enter` keeps
+them, `Esc` leaves things as they were. The notebook then opens and can be written in. In the app, new notes and
+drawers last until the page is loaded again; a host that passes a `Filer` can keep them.
 
 `file` of `@turner/library` sorts notes into drawers and folders.
 
@@ -57,6 +70,11 @@ deriveSize(book: ShelfBook): BookSize;               // deterministic: the same 
 arrange(books: ShelfBook[], options?: ArrangeOptions): LibraryArrangement;
 jsonSource(url: string): LibrarySource;
 fromRows(rows: Iterable<Row>, mapping: ColumnMapping): ShelfBook[];   // SQLite, CSV or Notion rows
+interface Filer {                                    // what the source of a cabinet can do; the rest is not offered
+  createNote?(note: { title; tagIds; color? }): Promise<ShelfBook>;
+  createTag?(tag: { title; color? }): Promise<FilingTag>;
+  renameTag?(id: string, title: string): Promise<void>;
+}
 
 // @turner/shelf
 class ShelfScene {

@@ -16,6 +16,8 @@ export interface Views {
   readonly view: StudyView;
   setView(view: StudyView, options?: { immediate?: boolean; side?: PageSide }): void;
   setBookExtent(extent: BookExtent): void;
+  /** Whether the host's scene looks from here as it did in its last picture, all but the book. Asked once a frame. */
+  readonly still?: boolean;
   /** Stand down while the pointer has hold of the book. */
   readonly controls: { enabled: boolean };
   /** Take the camera over from, and hand it back to, whatever showed the shelf. */
@@ -79,7 +81,7 @@ export interface ReadingStage {
   step(dt: number, cue: StageCue): void;
   /** Whether the host's own picture can be seen behind the book. */
   readonly needsHost: boolean;
-  /** Whether `render` would draw the same again, for a book that has not changed. Never true of a host's scene. */
+  /** Whether `render` would draw the same again, for a book that has not changed. Of its own scene a host has to say so. */
   readonly still: boolean;
   /** Draws on top of the host's picture whatever the host does not draw itself. */
   render(): void;
@@ -95,7 +97,6 @@ export class DeskStage implements ReadingStage {
   readonly solid = true;
   readonly cradle = 0;
   readonly needsHost = true;
-  readonly still = false;
   readonly #shadow = new ContactShadow();
   /** Shown only for a book that has been put down; one that was always there never cast it. */
   #landed = 0;
@@ -105,6 +106,10 @@ export class DeskStage implements ReadingStage {
     this.camera = host.camera;
     this.anchor = host.anchor;
     this.views = host.views;
+  }
+
+  get still(): boolean {
+    return this.#landed === 0 && this.views?.still === true;
   }
 
   fromWorld(out: Matrix4): Matrix4 {

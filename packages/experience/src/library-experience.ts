@@ -1,10 +1,21 @@
+import type { FolderView } from '@turner/cabinet';
 import type { Book, BookSaver, ShelfBook } from '@turner/core';
-import { arrange, type ArrangeOptions, estimatePageCount, type Filing } from '@turner/library';
+import type { NotebookDimensions } from '@turner/cover';
+import {
+  arrange,
+  type ArrangeOptions,
+  estimatePageCount,
+  type Filer,
+  type Filing,
+  type FilingTag,
+  UNFILED_DRAWER,
+} from '@turner/library';
 import {
   type LayoutService,
   type Letters,
   memory,
   type ReadingSession,
+  type ReadingStudio,
   type ReadingText,
   ownHand,
   readTypeChoices,
@@ -28,8 +39,12 @@ import {
 import { Bookshelf } from './bookshelf.ts';
 import { Comeback } from './comeback.ts';
 import { DeskRoom } from './desk-room.ts';
-import type { Floor, Furniture } from './furniture.ts';
+import type { DrawerLabel } from './drawer-label.ts';
+import type { FilingCabinet } from './filing-cabinet.ts';
+import type { Floor, Furniture, Taken } from './furniture.ts';
 import { LibraryStage } from './library-stage.ts';
+import type { NewNote } from './new-note.ts';
+import { type Cabinetful, withNote, withTag } from './refile.ts';
 import { chooseQuality } from './quality.ts';
 import { Pace } from './pace.ts';
 import type { ReadingInterface } from './reading-interface.ts';
@@ -39,8 +54,9 @@ import { Frontispiece } from './ui/frontispiece.ts';
 import { Hints } from './ui/hints.ts';
 import { type Surroundings, SURROUNDINGS } from './surroundings.ts';
 import { ShelfInterface } from './ui/shelf-interface.ts';
-import { type Equipment, type StartAt, Visit } from './visit.ts';
-import { chooseWay, type Way, WAYS } from './way.ts';
+import { TitleField } from './ui/title-field.ts';
+import { type Equipment, type StartAt, Visit, type VisitOptions } from './visit.ts';
+import { chooseWay, FOLDER_VIEWS, type Way, WAYS } from './way.ts';
 import { CABINET_WORDING, SHELF_WORDING, type Wording } from './wording.ts';
 import { Writing } from './writing.ts';
 
@@ -66,6 +82,10 @@ const RESTLESS = 2500;
 const IDLE = 4;
 /** Time between its pictures then, s. */
 const NAP = 1 / 15;
+/** Shadows on the desk, pixels each way for an area of about 1.2 m: at most 2.4 MB on a phone. */
+const DESK_SHADOWS: Record<Quality, number> = { least: 512, low: 768, medium: 1536, high: 2048 };
+/** Time for the light of a room to change, s. */
+const DUSK = 3.5;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const projected = new Vector3();
 /** Travel in pixels that turns a click into a drag. */
@@ -114,6 +134,11 @@ export interface LibraryExperienceOptions {
    * page. Otherwise only dates can be mentioned.
    */
   mentionable?: boolean;
+  /**
+   * For a cabinet: puts new notes and drawers where the others come from. What it can do is offered to the reader. A note
+   * just made is opened with `loadText` and `saver`, and shown here from then on, also before `setBooks` brings it.
+   */
+  filer?: Filer;
   /** Shows the page that a book has elsewhere: offered while it is in the hand. */
   openPage?(book: ShelfBook): void;
   /** What to call that. Default "Open its page". */
@@ -129,6 +154,9 @@ export interface LibraryExperienceOptions {
    * shelves. `auto` decides by the device. With this option given the reader can choose the other way.
    * The desk is fetched only for the full way; where it cannot be had, books open before the shelves. Default
    * `light`, without a choice.
+   *
+   * For a cabinet there is always the choice, as its desk stands in the same room and costs little. Default and `auto`:
+   * `full`.
    */
   way?: Way | 'auto';
   /** Not for a cabinet. How the shelves are until the reader chooses otherwise. */
@@ -186,8 +214,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #equipment: Equipment | undefined;
   #layouts: LayoutService | undefined;
   #equipping: Promise<Equipment> | undefined;
-  /** The studio is ready, or there is no use in waiting for it. */
-  #rehearsed = false;
+  /** The ways of reading for which the studio is ready, or for which there is no use in waiting. */
+  #rehearsed = new Set<Way>();
   /** The last frame put a new picture on the canvas. */
   #drew = false;
   /** Since the reader last did anything, or the book, s. */
@@ -221,6 +249,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #shelves: ShelfInterface | undefined;
   #reading: ReadingInterface | undefined;
   #writing: Writing | undefined;
+  /** For titles written on a cover or a card. Only for a cabinet. */
+  #field: TitleField | undefined;
+  #newNote: NewNote | undefined;
+  #label: DrawerLabel | undefined;
+  #folderView: FolderView;
   #visit: Visit | undefined;
   /** To be taken when the book in hand has gone back. */
   #next: { id: string; startAt?: StartAt } | undefined;
@@ -264,6 +297,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#goal = this.#comeback?.place;
     this.#way = this.#recallWay();
     this.#setting = this.#recallSetting();
+    const folders = this.#recall('folders');
+    this.#folderView = FOLDER_VIEWS.find((view) => view === folders) ?? 'contents';
     this.#sounds = new Sounds(readSoundMode(memory.recall('sound')), this.#mood);
     const { openPage, pageLabel: label = 'Open its page' } = options;
     this.#note = new BookNote(
@@ -299,7 +334,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       /** Whether the desk is there to be read at. */
       desk: this.#desk?.study !== undefined,
       /** Whether the first book can be opened without a stutter. */
-      prepared: this.#rehearsed && this.#prepared,
+      prepared: this.#rehearsed.has(this.#studioWay) && this.#prepared,
       ...this.#stage.furniture.scene.statistics,
     };
   }
@@ -317,6 +352,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   setBooks(books: readonly ShelfBook[], filing = this.#filing): void {
     this.#books = books;
     this.#filing = filing;
+    this.#offer();
     this.#rearrange();
     const stage = this.#stage;
     const book = this.#bookAwaited;
@@ -330,7 +366,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#mood = mood;
     this.#idle = 0;
     // The light changes gradually only where the reader is; the other room stands still meanwhile.
-    this.#stage?.furniture.scene.setMood(mood, { immediate: this.#visit?.needsShelf === false });
+    const unseen = this.#visit?.needsShelf === false && !this.#visit.linger(DUSK);
+    this.#stage?.furniture.scene.setMood(mood, { immediate: unseen });
     this.#desk?.setMood(mood, { immediate: !this.#visit?.atDesk });
     this.#shelves?.setMood(mood);
     this.#sounds.setMood(mood);
@@ -384,6 +421,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#drew = false;
     if (steady && stage.adapt(telling)) this.#resized();
     visit?.prepare(dt);
+    this.#newNote?.step();
     stage.furniture.scene.hurried = visit !== undefined && !visit.leaving && !this.#unveil;
     if (atShelf || this.#unveil) stage.step(dt);
     if (visit && !visit.step(dt)) return;
@@ -418,6 +456,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#visit?.dispose();
     this.#visit = undefined;
     this.#sounds.suspend();
+    this.#label?.leave();
+    this.#newNote?.dispose();
+    this.#field?.dispose();
     this.#shelves?.dispose();
     this.#putAway();
     this.#layouts?.dispose();
@@ -504,8 +545,22 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       }),
       onSelect: (id: string) => void this.open(id),
     };
-    if (this.#cabinets)
-      return new this.#cabinets.FilingCabinet(floor, { ...common, filing: () => this.#filing });
+    if (this.#cabinets) {
+      const writingDesk = {
+        shadowMap: DESK_SHADOWS[this.#quality],
+        lit: this.#recall('lamp') !== false,
+        onSwitch: (on: boolean) => {
+          this.#keep('lamp', on);
+          this.#sounds.furniture('stop', 0.12);
+        },
+      };
+      return new this.#cabinets.FilingCabinet(floor, {
+        ...common,
+        writingDesk,
+        folderView: this.#folderView,
+        filing: () => this.#filing,
+      });
+    }
     return new Bookshelf(floor, {
       ...common,
       arrange: (books) => arrange(books, { ...options.arrangement, ...this.#choices }),
@@ -619,6 +674,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#unveil?.();
     this.#hints.withdraw();
     this.#note.hide();
+    this.#forgetNewNote();
     this.#forgetWriting();
     this.#reading?.dispose();
     this.#reading = undefined;
@@ -661,7 +717,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#equipment?.studio.dispose();
     this.#equipment = undefined;
     this.#equipping = undefined;
-    this.#rehearsed = false;
+    this.#rehearsed.clear();
+    this.#rehearsing.clear();
   }
 
   #furnish(): void {
@@ -678,7 +735,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         choose: (book) => this.open(book.id),
         back: () => this.#stepBack(),
         arrange: (option, by) => this.#arrange(option, by),
-        way: this.#options.way && (() => this.#changeWay()),
+        way: this.#options.way || this.#isCabinet ? () => this.#changeWay() : undefined,
+        folders: this.#isCabinet ? () => this.#changeFolderView() : undefined,
         setting: this.#options.chooseSetting ? () => this.#changeSetting() : undefined,
         light: () => this.#changeLight(),
         sound: () => {
@@ -694,9 +752,12 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     shelves.setChoices(this.#choices);
     shelves.setMood(this.#mood);
     shelves.setWay(this.#way);
+    shelves.setFolderView(this.#folderView);
     shelves.setSurroundings(this.#setting);
     shelves.setSound(this.#sounds.mode);
     this.#host.append(this.#hints.element, this.#note.element);
+    if (this.#options.filer && this.#isCabinet)
+      this.#host.append((this.#field = new TitleField()).element);
   }
 
   /** To the page. */
@@ -762,7 +823,11 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       },
       place: () => stage === this.#stage && this.#lookAround(true),
       sound: (kind, strength) => this.#sounds.furniture(kind, strength),
+      newNote: (drawerId, taken) => this.#beginNote(stage, drawerId, taken),
+      label: (drawerId) => this.#beginLabel(drawerId),
+      caret: (anchor, offset) => this.#field?.focus({ anchor, offset }),
     });
+    this.#offer();
     this.#lookAround();
     const observer = new ResizeObserver(() => {
       stage.resize();
@@ -804,6 +869,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #clicked(visit: Visit, x: number, y: number): void {
     const { session } = visit;
     if (!session || session.travelling || session.book.state.phase !== 'closed') return;
+    // A title half written is not lost by a slip.
+    if (this.#newNote?.isBlank && this.#newNote.hasWords) return;
     if (!session.hits(x, y)) this.putBack();
     else if (session.sealed) session.turnOver();
   }
@@ -825,7 +892,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     } else if (key === 'Escape') {
       if (this.#stage?.furniture.back()) event.preventDefault();
     } else if (/^[\p{L}\p{N}]$/u.test(key) && !(event.target instanceof HTMLInputElement)) {
-      this.#shelves?.finder.begin(key);
+      if (key !== 'n' || !this.#cabinet?.newNote()) this.#shelves?.finder.begin(key);
       event.preventDefault();
     }
   }
@@ -833,6 +900,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   /** Shows where in the furniture the reader is, and remembers it. */
   #lookAround(elsewhere = false): void {
     const { furniture } = this.#stage!;
+    const isLettering = this.#cabinet?.isLettering === true;
+    if (!isLettering) this.#label?.leave();
+    this.#host.toggleAttribute('data-lettering', isLettering);
     this.#shelves!.setWhereabouts(furniture.within);
     this.#shelves!.setEntries(
       furniture.entries((book) => this.#canRead(book)),
@@ -877,35 +947,54 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt, open = false): void {
+    const { furniture } = stage;
+    const { coverFor } = furniture;
+    const text = this.#textOf(book, furniture);
+    const saver = this.#canRead(book) ? this.#options.saver?.(book) : undefined;
+    if (saver) text.writable = true;
+    stage.furniture.approach?.(book.id);
+    const visit = this.#setOut(
+      stage,
+      {
+        book,
+        text,
+        ...(coverFor && { coverFor: (size) => coverFor.call(furniture, book, size) }),
+        ...(startAt && { startAt }),
+        open,
+      },
+      (session) => saver && void this.#offerWriting(visit, session, saver),
+    );
+    if (this.#comeback) this.#comeback.open = this.#canRead(book) ? book.id : undefined;
+    this.dispatchEvent({ type: 'take', book });
+  }
+
+  #setOut(
+    stage: LibraryStage,
+    options: Pick<
+      VisitOptions,
+      'book' | 'text' | 'coverFor' | 'startAt' | 'open' | 'taken' | 'lettering' | 'onCover'
+    >,
+    onSession: (session: ReadingSession) => void,
+  ): Visit {
     this.#returnFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // What has the focus is about to be put out of reach. Before anything on the page is changed, moving it costs no
     // new layout.
     this.#canvas.focus({ preventScroll: true });
-    stage.furniture.approach?.(book.id);
     const { openLink } = this.#options;
-    const { furniture } = stage;
-    const { coverFor } = furniture;
     this.#prepareReading(stage);
-    const text = this.#textOf(book, furniture);
-    const saver = this.#canRead(book) ? this.#options.saver?.(book) : undefined;
-    if (saver) text.writable = true;
     const visit = new Visit({
       stage,
       equipment: this.#equip(stage),
-      rehearsed: () => this.#rehearsed,
-      desk: this.#way === 'full' ? this.#desk : undefined,
-      book,
-      text,
+      rehearsed: () => this.#rehearsed.has(this.#studioWay),
+      desk: this.#way === 'full' ? (stage.furniture.desk ?? this.#desk) : undefined,
       type: this.#type,
-      ...(coverFor && { coverFor: (size) => coverFor.call(furniture, book, size) }),
-      ...(startAt && { startAt }),
-      open,
+      ...options,
       onLink: openLink ?? ((href) => window.open(href, '_blank', 'noopener')),
       hear: (kind, after) => this.#cues.push({ kind, after }),
       onSession: (session) => {
         this.#receive(visit, session);
-        if (saver) void this.#offerWriting(visit, session, saver);
+        onSession(session);
       },
       onFailure: (error) => {
         console.error(error);
@@ -916,7 +1005,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       },
     });
     this.#visit = visit;
-    if (this.#comeback) this.#comeback.open = this.#canRead(book) ? book.id : undefined;
     stage.browser.enabled = false;
     this.#hints.learned(this.#wording.first.skill);
     this.#shelves!.hidden = true;
@@ -929,7 +1017,164 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       else this.#waiting = setTimeout(tell, 500);
     };
     this.#waiting = setTimeout(tell, PATIENCE);
-    this.dispatchEvent({ type: 'take', book });
+    return visit;
+  }
+
+  get #cabinet(): FilingCabinet | undefined {
+    const furniture = this.#stage?.furniture;
+    return this.#cabinets && furniture instanceof this.#cabinets.FilingCabinet
+      ? furniture
+      : undefined;
+  }
+
+  /** Has the cabinet offer what its filer can do just now. */
+  #offer(): void {
+    const { createNote, createTag, renameTag } = this.#options.filer ?? {};
+    const offers = { notes: !!createNote, drawers: !!createTag, names: !!renameTag };
+    if (this.#cabinet) this.#cabinet.offers = offers;
+  }
+
+  /** Has the filer do something, and tells the reader why if it will not. */
+  async #ask<Result>(
+    deed: (filer: Filer) => Promise<Result> | undefined,
+    tell: (message: string) => void,
+  ): Promise<Result> {
+    try {
+      const result = await deed(this.#options.filer!);
+      if (result === undefined) throw new Error('That cannot be done here any more.');
+      return result;
+    } catch (error) {
+      console.warn(error);
+      this.#offer();
+      tell(messageOf(error));
+      throw error;
+    }
+  }
+
+  /** Until the source tells of it, which may take a while. */
+  #refile({ books, filing }: Cabinetful): void {
+    this.#books = books;
+    this.#filing = filing;
+    this.#rearrange();
+  }
+
+  /** The reader has taken a blank notebook: its title is written on its cover, then it opens. */
+  #beginNote(
+    stage: LibraryStage,
+    drawerId: string,
+    taken: Taken & { dimensions: NotebookDimensions },
+  ): void {
+    const cabinet = this.#cabinet;
+    const { filer, saver, loadImage } = this.#options;
+    if (!cabinet || !this.#field || !filer || this.#blind || this.#visit)
+      return void stage.browser.putBack();
+    const tagIds = drawerId === UNFILED_DRAWER ? [] : [drawerId];
+    let settle!: (book: ShelfBook) => void;
+    const made = new Promise<ShelfBook>((resolve) => (settle = resolve));
+    let words: Promise<Book | string> | undefined;
+    const text: ReadingText = {
+      // Those of the note, once there is one.
+      get id() {
+        return visit.book.id;
+      },
+      get title() {
+        return visit.book.title;
+      },
+      author: '',
+      book: () => (words ??= made.then((book) => this.#loadText(book))),
+      binding: (leafCount) => cabinet.dimensionsOf(taken.book, leafCount),
+      writable: saver !== undefined,
+      ...(loadImage && { loadImage: async (src: string) => loadImage(await made, src) }),
+    };
+    const visit: Visit = this.#setOut(
+      stage,
+      {
+        book: taken.book,
+        text,
+        taken,
+        lettering: true,
+        // Past the pages before the first that can be written on.
+        startAt: (folios) => folios.indexOf('1'),
+        onCover: (cover) => 'plastic' in cover && (note.cover = cover),
+      },
+      (session) => {
+        note.attend(session, visit.atDesk ? cabinet.desk : undefined);
+        // Someone types faster than the notebook gets there.
+        if (!visit.isLettering) write(session);
+      },
+    );
+    clearTimeout(this.#waiting);
+    const write = (session: ReadingSession) => {
+      const itsSaver = saver?.(visit.book);
+      if (itsSaver) void this.#offerWriting(visit, session, itsSaver, true);
+      else this.#field?.end();
+    };
+    const note = (this.#newNote = new this.#cabinets!.NewNote({
+      field: this.#field,
+      book: taken.book,
+      dimensions: taken.dimensions,
+      canvas: this.#canvas,
+      create: (title, color) => {
+        this.#note.say('');
+        return this.#ask(
+          (filer) => filer.createNote?.({ title, tagIds, ...(color && { color }) }),
+          (message) => {
+            if (this.#visit !== visit) return;
+            this.#hints.withdraw();
+            this.#note.say(message);
+          },
+        );
+      },
+      onMade: (book) => {
+        const isHere = this.#visit === visit && !visit.leaving;
+        if (isHere) {
+          visit.adopt(book);
+          cabinet.adopt(book);
+          this.#hints.learned('title');
+        }
+        this.#refile(withNote({ books: this.#books, filing: this.#filing }, book, tagIds));
+        if (!isHere) return;
+        if (this.#comeback) this.#comeback.open = book.id;
+        this.dispatchEvent({ type: 'take', book });
+        settle(book);
+        if (visit.session) write(visit.session);
+      },
+      onCancel: () => this.putBack(),
+    }));
+    this.#hints.offer('title', 'Type a title, then press Enter', 900);
+  }
+
+  /** The reader wants to write on the card of a drawer. */
+  #beginLabel(drawerId: string | null): void {
+    const cabinet = this.#cabinet;
+    if (!cabinet || !this.#field) return;
+    const tell = (message: string) => {
+      this.#hints.withdraw();
+      this.#hints.offer('failure', message, 0, 8000);
+    };
+    const change = (tag: FilingTag) =>
+      this.#refile(withTag({ books: this.#books, filing: this.#filing }, tag));
+    this.#label = new this.#cabinets!.DrawerLabel({
+      field: this.#field,
+      cabinet,
+      drawerId,
+      create: async (wanted) => {
+        const tag = await this.#ask((filer) => filer.createTag?.(wanted), tell);
+        change(tag);
+        this.#hints.learned('name');
+        return tag;
+      },
+      rename: async (id, title) => {
+        await this.#ask((filer) => filer.renameTag?.(id, title).then(() => true), tell);
+        change({ id, title });
+      },
+      onEnd: () => {
+        this.#label = undefined;
+        this.#hints.withdraw();
+        this.#canvas.focus({ preventScroll: true });
+      },
+    });
+    this.#hints.offer('name', 'Type a name, then press Enter', 900);
   }
 
   #receive(visit: Visit, session: ReadingSession): void {
@@ -962,7 +1207,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       session.addEventListener(news, () => this.#note.say(''));
     clearTimeout(this.#waiting);
     this.#waiting = setTimeout(() => {
-      if (!session.summary && !session.legible) this.#note.say('Setting the type…');
+      if (!visit.isLettering && !session.summary && !session.legible)
+        this.#note.say('Setting the type…');
     }, PATIENCE);
     session.ready.catch((error: unknown) => {
       if (this.#visit !== visit || visit.leaving) return;
@@ -978,7 +1224,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     });
   }
 
-  async #offerWriting(visit: Visit, session: ReadingSession, saver: BookSaver): Promise<void> {
+  /** @param atOnce begins it as soon as the book is open */
+  async #offerWriting(
+    visit: Visit,
+    session: ReadingSession,
+    saver: BookSaver,
+    atOnce = false,
+  ): Promise<void> {
     try {
       const words = session.text.book;
       const [editing, book] = await Promise.all([
@@ -1037,16 +1289,35 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       session.addEventListener('hold', ({ active }) => {
         if (active && this.#writing?.active) this.#hints.learned('turn while writing');
       });
-      advise();
+      if (atOnce) this.#beginWhenOpen(session);
+      else advise();
     } catch (error) {
       // The book can be read without it, and who reads it is told elsewhere if its text was not to be had.
       console.warn(error);
     }
   }
 
+  #beginWhenOpen(session: ReadingSession): void {
+    const begin = () => {
+      const { phase, settled } = session.book.state;
+      if (phase !== 'open' || !settled) return;
+      session.removeEventListener('rest', begin);
+      this.#writing?.begin();
+      // Not before the writer has the focus, and with it the keyboard of a phone.
+      this.#field?.end();
+    };
+    session.addEventListener('rest', begin);
+    begin();
+  }
+
   #forgetWriting(): void {
     this.#writing?.dispose();
     this.#writing = undefined;
+  }
+
+  #forgetNewNote(): void {
+    this.#newNote?.dispose();
+    this.#newNote = undefined;
   }
 
   /** Says why a book stays shut, and where else to look. */
@@ -1069,6 +1340,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (this.#comeback) this.#comeback.open = undefined;
     clearTimeout(this.#waiting);
     const written = this.#writing?.active ? this.#writing.end() : undefined;
+    this.#forgetNewNote();
     this.#forgetWriting();
     this.#reading?.withdraw();
     this.#hints.withdraw();
@@ -1090,7 +1362,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (next && this.open(next.id, next.startAt)) return;
     if (this.#returnFocus?.isConnected && document.activeElement === this.#canvas)
       this.#returnFocus.focus({ preventScroll: true });
-    this.dispatchEvent({ type: 'return', book: visit.book });
+    if (!visit.isLettering) this.dispatchEvent({ type: 'return', book: visit.book });
   }
 
   #hearShelves(dt: number): void {
@@ -1102,7 +1374,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #resized(): void {
     this.#idle = 0;
     this.#desk?.study?.resize();
-    this.session?.resize();
+    this.#visit?.resize();
   }
 
   #changeLight(): void {
@@ -1115,6 +1387,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#keep('way', this.#way);
     this.#shelves!.setWay(this.#way);
     this.#prepareReading(this.#stage!);
+  }
+
+  #changeFolderView(): void {
+    this.#folderView = this.#folderView === 'contents' ? 'flick' : 'contents';
+    this.#keep('folders', this.#folderView);
+    this.#shelves!.setFolderView(this.#folderView);
+    if (this.#cabinet) this.#cabinet.view = this.#folderView;
   }
 
   #changeSetting(): void {
@@ -1146,18 +1425,21 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #recallWay(): Way {
-    const { way } = this.#options;
+    const { way = this.#isCabinet ? 'full' : undefined } = this.#options;
     if (!way) return 'light';
     const recalled = this.#recall('way');
     const chosen = WAYS.find((value) => value === recalled);
+    if (this.#isCabinet) return chosen ?? (way === 'auto' ? 'full' : way);
     return chosen ?? (way === 'auto' ? chooseWay(this.#host) : way);
   }
 
   /** Has everything made ready that the first book would otherwise have to wait for, and the desk if it is wanted. */
   #prepareReading(stage: LibraryStage): void {
     // Whoever needs it hears of a failure, and it is tried again with the next book.
-    this.#equip(stage).catch(() => {});
-    if (this.#way !== 'full' || this.#desk) return;
+    this.#equip(stage)
+      .then(({ studio }) => this.#rehearse(stage, studio))
+      .catch(() => {});
+    if (this.#way !== 'full' || this.#desk || this.#isCabinet) return;
     const desk = (this.#desk = new DeskRoom({
       canvas: this.#canvas,
       renderer: stage.renderer,
@@ -1199,13 +1481,31 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#lastRest = performance.now();
     const failed = (error: unknown) => console.warn(error);
     this.#preparations.book.add(stage.prepareShadows()).catch(failed);
-    this.#preparations.book
-      .add(studio.prepare())
-      .catch(failed)
-      .finally(() => (this.#rehearsed = true));
+    this.#rehearse(stage, studio);
     this.#preparations.pages.add(studio.practise()).catch(failed);
     this.#preparations.pages.add(this.#prepareType(bench, stage)).catch(failed);
     return this.#equipment;
+  }
+
+  /** Where a book is drawn, as far as the studio has to know: in the air, for a study too, or in the scene of the stage. */
+  get #studioWay(): Way {
+    return this.#isCabinet ? this.#way : 'light';
+  }
+
+  #rehearsing = new Set<Way>();
+
+  /** Has all ready for books to be read the present way. */
+  #rehearse({ scene, camera, furniture }: LibraryStage, studio: ReadingStudio): void {
+    const way = this.#studioWay;
+    if (this.#rehearsing.has(way)) return;
+    this.#rehearsing.add(way);
+    const { desk } = furniture;
+    const work =
+      way === 'full' && desk ? studio.prepareIn(scene, desk.bookAnchor, camera) : studio.prepare();
+    this.#preparations.book
+      .add(work)
+      .catch((error: unknown) => console.warn(error))
+      .finally(() => this.#rehearsed.add(way));
   }
 
   *#prepareType({ prepareType }: Equipment['bench'], stage: LibraryStage): Preparation {

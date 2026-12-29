@@ -1,9 +1,10 @@
+import type { FolderView } from '@turner/cabinet';
 import type { ShelfBook } from '@turner/core';
 import type { SoundMode } from '@turner/reading/sound';
 import type { Mood } from '@turner/scene';
 import { shelfStep, type ShelfChoices, type ShelfOption } from '../arrangement.ts';
 import { type Surroundings, SURROUNDINGS, surroundings } from '../surroundings.ts';
-import { type Way, WAYS, ways } from '../way.ts';
+import { FOLDER_VIEWS, folderViews, type Way, WAYS, ways } from '../way.ts';
 import type { Wording } from '../wording.ts';
 import type { Caption, Entry } from '../furniture.ts';
 import { Catalogue } from './catalogue.ts';
@@ -23,6 +24,8 @@ export interface ShelfHandlers {
   arrange(option: ShelfOption, by: 1 | -1): void;
   /** Reads at the desk rather than by the shelves, or the reverse. Left out where there is no choice. */
   way?: (() => void) | undefined;
+  /** Lays an open folder out in the other way. Left out where there are no folders. */
+  folders?: (() => void) | undefined;
   /** Shows the room around the bookcases, or only them. Left out where there is no choice. */
   setting?: (() => void) | undefined;
   light(): void;
@@ -39,6 +42,7 @@ export class ShelfInterface {
   readonly #panel: Panel;
   readonly #rows: ScaleRow[];
   readonly #way: ScaleRow | undefined;
+  readonly #folders: ScaleRow | undefined;
   readonly #setting: ScaleRow | undefined;
   readonly #arrange: HTMLButtonElement;
   readonly #light = button('Light', 'Time of day');
@@ -70,11 +74,15 @@ export class ShelfInterface {
       this.#way = new ScaleRow(ways(wording.near), handlers.way);
       this.#panel.element.append(this.#way.element);
     }
+    if (handlers.folders) {
+      this.#folders = new ScaleRow(folderViews, handlers.folders);
+      this.#panel.element.append(this.#folders.element);
+    }
     if (handlers.setting) {
       this.#setting = new ScaleRow(surroundings(wording.alone), handlers.setting);
       this.#panel.element.append(this.#setting.element);
     }
-    this.#arrange.hidden = !options.length && !handlers.way && !handlers.setting;
+    this.#arrange.hidden = this.#panel.element.childElementCount < 2;
     this.#arrange.setAttribute('aria-controls', 'arrange');
     this.#arrange.addEventListener('click', () => this.showPanel(!this.#panel.open));
     this.#light.addEventListener('click', handlers.light);
@@ -127,6 +135,10 @@ export class ShelfInterface {
 
   setWay(way: Way): void {
     this.#way?.show(WAYS.indexOf(way));
+  }
+
+  setFolderView(view: FolderView): void {
+    this.#folders?.show(FOLDER_VIEWS.indexOf(view));
   }
 
   setSurroundings(setting: Surroundings): void {

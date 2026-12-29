@@ -1,14 +1,15 @@
 import type { ShelfBook } from '@turner/core';
-import { file, type Filing, jsonSource } from '@turner/library';
+import { jsonSource } from '@turner/library';
 import { loadManifest } from '@turner/reading';
+import { MadeHere } from './made-here.ts';
 
 /** Books that stand on the shelves or lie in the cabinet together, and where their words are. */
 export interface Collection {
   name: string;
   title: string;
   books: readonly ShelfBook[];
-  /** For notes in a filing cabinet: which is where. */
-  filing?: Filing;
+  /** For notes in a filing cabinet: which is where, and what the reader adds. */
+  cabinet?: MadeHere;
   canRead(book: ShelfBook): boolean;
   /** The URL of a book's text as JSON. Rejects with a message for the reader. */
   textOf(book: ShelfBook): Promise<string>;
@@ -47,14 +48,17 @@ async function cabinet(): Promise<Collection> {
     tagged: Record<string, string[]>;
   }>('cabinet');
   const { books, tags, tagged } = list;
+  const made = new MadeHere(
+    books.map((book) => ({ book, tagIds: tagged[book.id] ?? [] })),
+    tags.map(({ title, color, icon: emoji }) => ({ id: title, title, color, icon: { emoji } })),
+  );
   return {
     name: 'cabinet',
     title: 'Filing cabinet',
-    books,
-    filing: file(
-      books.map((book) => ({ book, tagIds: tagged[book.id] ?? [] })),
-      tags.map(({ title, color, icon: emoji }) => ({ id: title, title, color, icon: { emoji } })),
-    ),
+    get books() {
+      return made.books;
+    },
+    cabinet: made,
     canRead: () => true,
     textOf: async ({ id }) => new URL(`${id}.json`, base).href,
   };

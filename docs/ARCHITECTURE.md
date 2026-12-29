@@ -219,6 +219,19 @@ and `FilingCabinet` implement; the code of the cabinet is fetched only where the
 a pinch, goes one step: from the notebook to its folder, the drawer, the room. With `comeBack`, a page that is loaded again
 begins in the same drawer and folder, or with the notebook that was open.
 
+**The cabinet's desk** (`WritingDesk`) is part of the cabinet's scene, so the full way there needs none of what is described
+below for the study: `Carry` leads one camera from the folder to the desk, turning it as far as it takes to keep the
+carried notebook in view. Its lamp is the only spotlight with shadows
+beside that of the window. While the reader is at the cabinet or at a folder, that light is lent to the folder on the table
+(`BankersLamp.lend`), so that one more costs nothing. Its shadow map has 512 to 2048 pixels each way, by quality, and is
+drawn anew only when something under it moves. The light of the room is turned down on the way to the desk.
+
+**New notes and drawers** are offered if the host passes a `filer` that can make them; its methods are looked up each time
+the books are set and after each rejection, whose message is shown to the reader. A title is drawn on a cover (`NewNote`) or
+a card (`DrawerLabel`), and typed into a real `<input>` that nobody sees (`TitleField`), so that phone keyboards, input
+methods, pasting and screen readers work as ever. It gets the focus within the click. What was made is filed here at once
+(`refile.ts`) and replaced by what the host's next `setBooks` says.
+
 **Writing** is offered in a book for which there is a `saver`, if `loadText` gives the book itself, not a URL, and it has
 blocks marked `editable`. A `Writer` of `@turner/editing` then works on the open session, and `Writing` in this package
 begins and ends it. The book is put back only after the last words have been handed over. If the saver fails for good, the

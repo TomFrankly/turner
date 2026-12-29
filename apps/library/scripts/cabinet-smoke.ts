@@ -1,7 +1,7 @@
 /**
  * Opens the built app at the filing cabinet: goes into a drawer and a folder, takes out a notebook and turns a page,
- * finds the way back one step at a time, and loads the page anew over an open folder and over an open notebook. Run
- * `npm run build` first. Without a GPU this takes a few minutes.
+ * finds the way back one step at a time, loads the page anew over an open folder and over an open notebook, and adds a note
+ * and a drawer. Run `npm run build` first. Without a GPU this takes a few minutes.
  */
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,7 +57,8 @@ try {
         const session = window.__turner?.session;
         const covered = !document.querySelector('.frontispiece')?.hasAttribute('data-gone');
         const at = wanted === undefined || session?.page === wanted;
-        return !covered && session?.legible && session.book.state.settled && at;
+        const { phase, settled } = session?.book.state ?? {};
+        return !covered && session?.legible && phase === 'open' && settled && at;
       },
       number,
       patience,
@@ -119,6 +120,28 @@ try {
   await page.waitForFunction(() => window.__turner, null, patience);
   await page.getByRole('button', { name: 'Filing cabinet' }).click(patience);
   await inside('Cooking', '#–C');
+
+  // A new note: its title is written on its cover, and then it can be written in.
+  await page.keyboard.press('n');
+  await page.keyboard.type('Quince Paste');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-writing]', patience);
+  await shot('new-note');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.turner:not([data-writing])', patience);
+  await page.keyboard.press('Escape');
+  await putAway();
+  while ((await page.locator('.whereabouts span').count()) > 0) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+  }
+
+  // And a new drawer.
+  await choose('New drawer');
+  await page.keyboard.type('Preserves');
+  await shot('new-drawer');
+  await page.keyboard.press('Enter');
+  await inside('Preserves');
 
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
   console.log(`Read notes from the filing cabinet and found the way back. Pictures in ${pictures}`);

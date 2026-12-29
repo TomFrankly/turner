@@ -9,5 +9,6 @@ export {
   ReadingStudio,
 } from '@turner/reading';
 export { bindBook, discardJacket, prepareJacket } from '@turner/book';
+export { Carry } from './carry.ts';
 export { Passage } from './passage.ts';
 export { ReadingInterface } from './reading-interface.ts';

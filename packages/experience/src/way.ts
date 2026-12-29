@@ -1,3 +1,4 @@
+import type { FolderView } from '@turner/cabinet';
 import type { Scale } from './ui/scale-row.ts';
 
 /** `full`: the book is carried to a desk and read there. `light`: it opens before the shelves. */
@@ -16,6 +17,16 @@ export const ways = (near: string) =>
     ],
     round: true,
   }) satisfies Omit<Scale, 'steps'> & { steps: readonly { name: string; value: Way }[] };
+
+/** How an open folder is looked through. */
+export const FOLDER_VIEWS: readonly FolderView[] = ['contents', 'flick'];
+
+export const folderViews = {
+  key: 'folder',
+  label: 'Folders',
+  steps: [{ name: 'Contents page' }, { name: 'Flick through' }],
+  round: true,
+} satisfies Scale;
 
 /** The desk is some 3 MB more to fetch and a second room to draw; in a small frame little of it would be seen. */
 export function chooseWay(host: HTMLElement): Way {

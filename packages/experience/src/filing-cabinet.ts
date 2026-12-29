@@ -5,13 +5,23 @@ import {
   CabinetScene,
   type CabinetSceneOptions,
   type CabinetTarget,
+  type FolderView,
+  type LabelDraft,
 } from '@turner/cabinet';
 import type { BookDimensions, ShelfBook } from '@turner/core';
 import { designNotebook, notebookDimensions } from '@turner/cover';
 import { estimatePageCount, type Filing } from '@turner/library';
 import type { Vector3 } from 'three';
-import type { Entry, Floor, Furniture, FurnitureBrowser, FurnitureEvents } from './furniture.ts';
+import type {
+  Entry,
+  Floor,
+  Furniture,
+  FurnitureBrowser,
+  FurnitureEvents,
+  Offers,
+} from './furniture.ts';
 import { CABINET_WORDING } from './wording.ts';
+import { WritingDesk, type WritingDeskOptions } from './writing-desk.ts';
 
 /** A notebook is clear of the cabinets when all of it is this far in front of an open drawer, cm. */
 const CLEAR = 1;
@@ -22,12 +32,17 @@ export interface FilingCabinetOptions extends Omit<CabinetSceneOptions, 'filing'
   /** Asked anew each time the cabinet is filled. */
   filing(): Filing;
   onSelect(bookId: string): void;
+  writingDesk: Pick<WritingDeskOptions, 'shadowMap' | 'lit' | 'onSwitch'>;
 }
+
+export { DrawerLabel } from './drawer-label.ts';
+export { NewNote } from './new-note.ts';
 
 /** Filing cabinets, with every note in a folder of one or more drawers. */
 export class FilingCabinet implements Furniture {
   readonly scene: CabinetScene;
   readonly browser: FurnitureBrowser;
+  readonly desk: WritingDesk;
   readonly wording = CABINET_WORDING;
   readonly binding = 'coil';
   readonly #browser: CabinetBrowser;
@@ -35,14 +50,18 @@ export class FilingCabinet implements Furniture {
   #pause: ReturnType<typeof setTimeout> | undefined;
 
   constructor({ camera, element }: Floor, options: FilingCabinetOptions) {
-    const { filing, onSelect, ...rest } = options;
+    const { filing, onSelect, writingDesk, ...rest } = options;
     this.#options = options;
-    this.scene = new CabinetScene({ ...rest, filing: filing() });
+    // First, so that a click on its lamp is no click on the cabinet.
+    this.desk = new WritingDesk({ ...writingDesk, camera, element });
+    this.scene = new CabinetScene({ ...rest, filing: filing(), desk: this.desk });
+    this.desk.surroundings = this.scene;
+    void this.scene.ready.then(() => this.desk.match(this.scene.wood));
     this.#browser = new CabinetBrowser({ cabinet: this.scene, camera, element, onSelect });
     this.browser = this.#browser;
   }
 
-  watch({ caption, place, sound }: FurnitureEvents): void {
+  watch({ caption, place, sound, newNote, label, caret }: FurnitureEvents): void {
     this.scene.addEventListener('hover', ({ what, label, book, anchor }) => {
       if (!what) return caption(null);
       const detail = book?.title ? designNotebook(book).words.date : this.#detailOf(what);
@@ -51,6 +70,54 @@ export class FilingCabinet implements Furniture {
     });
     this.scene.addEventListener('motion', ({ kind, strength }) => sound(kind, strength));
     this.#browser.addEventListener('placechange', place);
+    this.#browser.addEventListener('newnote', ({ drawerId, taken }) => newNote?.(drawerId, taken));
+    this.#browser.addEventListener('label', ({ drawerId }) => label?.(drawerId));
+    this.#browser.addEventListener('caret', ({ anchor, offset }) => caret?.(anchor, offset));
+    this.#browser.addEventListener('dismiss', () => {
+      if (this.isLettering) this.back();
+    });
+  }
+
+  /** What the reader is offered besides looking at things. */
+  set offers({ notes, drawers, names }: Offers) {
+    this.scene.canMakeNotes = notes;
+    this.scene.canMakeDrawers = drawers;
+    this.scene.canRename = names;
+  }
+
+  set view(view: FolderView) {
+    this.scene.folderView = view;
+  }
+
+  /** Whether the reader is close to the card of a drawer, to write on it. */
+  get isLettering(): boolean {
+    return this.place.level === 'label';
+  }
+
+  get drawerCount(): number {
+    return this.scene.filing.drawers.length;
+  }
+
+  titleOf(drawerId: string | null): string {
+    return (drawerId !== null && this.#drawer(drawerId)?.title) || '';
+  }
+
+  setLabelDraft(draft: LabelDraft | null): void {
+    this.scene.setLabelDraft(draft);
+  }
+
+  goTo(drawerId: string): void {
+    this.#browser.go({ level: 'drawer', drawerId });
+  }
+
+  /** Takes the blank notebook of the drawer that the reader is at. False if there is none. */
+  newNote(): boolean {
+    return this.#browser.newNote();
+  }
+
+  /** What has been written in the notebook in the hand is this note, wherever that is filed. */
+  adopt(book: ShelfBook): void {
+    this.#browser.adopt(book);
   }
 
   entries(canRead: (book: ShelfBook) => boolean): Entry[] {
@@ -73,7 +140,8 @@ export class FilingCabinet implements Furniture {
 
   get within(): string[] {
     const { place } = this;
-    if (place.level === 'room' || place.drawerId === null) return [];
+    if (place.level === 'room') return [];
+    if (place.drawerId === null) return [NEW_DRAWER];
     const drawer = this.#drawer(place.drawerId);
     const folder =
       place.level === 'folder' && drawer?.folders.find(({ id }) => id === place.folderId);

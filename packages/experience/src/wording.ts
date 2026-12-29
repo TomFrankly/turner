@@ -30,7 +30,7 @@ export const CABINET_WORDING: Wording = {
   list: 'In view',
   options: { label: 'View', title: 'How the cabinet is shown' },
   alone: 'Cabinet only',
-  near: 'By the cabinet',
+  near: 'In midair',
   failure: 'The notebook could not be opened. Try it once more.',
 };
 
