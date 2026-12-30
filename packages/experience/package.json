@@ -13,6 +13,7 @@
     "./style.css": "./src/style.css"
   },
   "dependencies": {
+    "@parasolui/ui": "0.1.0",
     "@turner/book": "0.1.0",
     "@turner/cabinet": "0.1.0",
     "@turner/core": "0.1.0",

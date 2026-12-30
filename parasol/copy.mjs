@@ -1,4 +1,4 @@
-// Copies the files of the kit that `editor/index.js` needs, unchanged, and notes the kit's commit:
+// Copies the files of the kit that `editor/index.js` and `ui/index.js` need, unchanged, and notes the kit's commit:
 //   node parasol/copy.mjs <a checkout of Parasol UI>
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,9 @@ if (!existsSync(join(packages, 'editor/src'))) throw new Error(`No Parasol UI in
 const IMPORT =
   /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\sfrom\s+)?'([^']+)'|import\('([^']+)'\)/g;
 const importsOf = (file) =>
-  [...readFileSync(file, 'utf8').matchAll(IMPORT)].map(([, fixed, late]) => fixed ?? late);
+  file.endsWith('.json')
+    ? []
+    : [...readFileSync(file, 'utf8').matchAll(IMPORT)].map(([, fixed, late]) => fixed ?? late);
 const fileOf = (base) =>
   ['', '.ts', '/index.ts']
     .map((end) => base + end)
@@ -28,11 +30,13 @@ function need(file) {
     else if (upload) need(fileOf(join(packages, 'uploads/src', upload)));
   }
 }
-for (const name of importsOf(join(here, 'editor/index.js')))
-  if (name.startsWith('.')) need(fileOf(join(packages, 'editor', name)));
+for (const part of ['editor', 'ui'])
+  for (const name of importsOf(join(here, part, 'index.js')))
+    if (name.startsWith('.')) need(fileOf(join(packages, part, name)));
+needed.add(join(packages, 'ui/assets/emoji/LICENSE.txt'));
 
-for (const name of ['editor', 'uploads'])
-  rmSync(join(here, name, 'src'), { recursive: true, force: true });
+for (const copies of ['editor/src', 'uploads/src', 'ui/src', 'ui/assets'])
+  rmSync(join(here, copies), { recursive: true, force: true });
 for (const file of needed) cpSync(file, join(here, relative(packages, file)));
 cpSync(join(kit, 'LICENSE'), join(here, 'LICENSE'));
 const commit = execFileSync('git', ['-C', kit, 'rev-parse', 'HEAD'], { encoding: 'utf8' });

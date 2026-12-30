@@ -127,3 +127,7 @@ brings them up to date. They bring these packages into the page, all under the M
   `-tables`, `-transform` and `-view`
 - [`orderedmap`](https://github.com/marijnh/orderedmap), [`rope-sequence`](https://github.com/marijnh/rope-sequence) and
   [`w3c-keyname`](https://github.com/marijnh/w3c-keyname)
+
+The picker of emoji for the drawers of a cabinet follows the icon picker of the same kit, whose parts for Svelte are written
+anew without it in `packages/experience/src/ui/emoji-picker.ts`. Its search, keys and list are the kit's own. The list is
+from [Unicode's data](https://unicode.org/emoji/), under the Unicode License V3, which is in `parasol/THIRD-PARTY.txt` too.

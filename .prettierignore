@@ -5,3 +5,4 @@ package-lock.json
 books
 apps/notion/worker/src/generated
 parasol/*/src
+parasol/*/assets

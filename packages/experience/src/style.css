@@ -513,6 +513,158 @@
   visibility: hidden;
 }
 
+/* What can be done with a drawer, and the emoji for its icon. */
+
+.context-menu,
+.emoji-picker {
+  position: absolute;
+  z-index: 5;
+  background: rgb(14 9 6 / 95%);
+  border: 1px solid rgb(220 183 124 / 28%);
+  border-radius: 6px;
+  box-shadow: 0 0.5rem 1.6rem rgb(0 0 0 / 45%);
+  outline: none;
+}
+.context-menu {
+  display: grid;
+  min-width: 10rem;
+  padding: 0.3rem;
+}
+.context-menu button {
+  padding: 0.35rem 0.9rem 0.4rem;
+  text-align: start;
+  border-radius: 4px;
+  /* Seen where the system chooses the colours. */
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+.context-menu button:focus {
+  color: var(--night);
+  background: var(--gilt);
+}
+
+.emoji-picker {
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: 21rem;
+  height: 22rem;
+  overflow: hidden;
+}
+.emoji-picker[data-sheet] {
+  width: calc(100% - 16px);
+}
+.emoji-picker .search {
+  display: flex;
+  align-items: center;
+  margin: 0.5rem 0.5rem 0.25rem;
+  border: 1px solid rgb(241 228 204 / 25%);
+  border-radius: 4px;
+}
+.emoji-picker .search:focus-within {
+  border-color: var(--gilt);
+}
+.emoji-picker input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.6rem;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: max(1rem, 16px);
+}
+.emoji-picker input::placeholder {
+  color: var(--paper-dim);
+}
+.emoji-picker input::-webkit-search-cancel-button {
+  display: none;
+}
+.emoji-picker .clear {
+  align-self: stretch;
+  padding: 0 0.7rem;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.emoji-picker .clear[hidden] {
+  display: none;
+}
+.emoji-picker .results {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(220 183 124 / 45%) transparent;
+  outline: none;
+}
+.emoji-picker .results:focus-visible {
+  outline: 1px solid var(--gilt);
+  outline-offset: -1px;
+}
+.emoji-picker [role='listbox'] {
+  position: relative;
+  outline: none;
+}
+.emoji-picker :is(.heading, .tiles) {
+  position: absolute;
+  inset-inline: 8px;
+}
+.emoji-picker .heading {
+  display: flex;
+  align-items: flex-end;
+  height: 30px;
+  padding: 0 0.3rem 0.2rem;
+  color: var(--paper-dim);
+  font-size: 0.9rem;
+  font-style: italic;
+}
+.emoji-picker .tiles {
+  display: grid;
+  gap: 2px;
+}
+.emoji-picker [role='option'] {
+  display: grid;
+  place-items: center;
+  font:
+    24px/1 'Apple Color Emoji',
+    'Segoe UI Emoji',
+    'Noto Color Emoji',
+    sans-serif;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.emoji-picker [role='option'][aria-current] {
+  background: rgb(220 183 124 / 38%);
+}
+.emoji-picker [role='option'][aria-selected='true'] {
+  background: rgb(241 228 204 / 18%);
+}
+.emoji-picker [role='option'][aria-current][aria-selected='true'] {
+  background: rgb(220 183 124 / 50%);
+}
+.emoji-picker .search:focus-within + .results [data-keys] [aria-selected='true'] {
+  outline: 2px solid var(--gilt);
+  outline-offset: -2px;
+}
+.emoji-picker p {
+  margin: 0;
+  color: var(--paper-dim);
+  text-align: center;
+}
+.emoji-picker p:not(:empty) {
+  padding: 1.4rem 1rem;
+}
+
 /* Settings, over the lower right. */
 
 .panel {
