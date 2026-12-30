@@ -49,7 +49,7 @@ export class DeskWood extends MeshPhysicalMaterial {
   #loaded = false;
 
   constructor({ room, fine }: DeskWoodOptions) {
-    super({ color: new Color(0.118, 0.066, 0.039), roughness: 0.5, map: plain(RGBAFormat) });
+    super({ color: new Color(0.09, 0.056, 0.037), roughness: 0.5, map: plain(RGBAFormat) });
     if (fine) this.setValues({ clearcoat: 0.85, clearcoatRoughness: 0.2 });
     this.#fine = fine;
     // Given before the first picture, or there would be another program for it.
@@ -146,7 +146,7 @@ export class DeskWood extends MeshPhysicalMaterial {
         float open = figured * (relief - 0.588);
         float light = dot(figure, vec3(0.3, 0.55, 0.15));
         // Stain sinks into what is dark already, and into the pores.
-        diffuseColor.rgb *= mix(vec3(0.25), mix(vec3(light), figure, 0.75), 0.84) / 0.27 * mix(0.95, 1.05, smoothstep(0.08, 0.35, light));
+        diffuseColor.rgb *= mix(vec3(light), figure, 0.75) / 0.27 * mix(0.95, 1.05, smoothstep(0.08, 0.35, light));
         diffuseColor.rgb *= vTone * (0.86 + 0.28 * noise(vOn * vec2(0.013, 0.07) + 4.0));
         diffuseColor.rgb *= clamp(1.0 + 1.9 * open, 0.35, 1.3);
         // Worn and polished by hands and sleeves, here more and there less.
@@ -198,7 +198,7 @@ export class DeskWood extends MeshPhysicalMaterial {
         #endif
         vec3 up = normalize(mat3(toLamp) * transformDirectionByInverseViewMatrix(coat, viewMatrix));
         vec3 toEye = normalize(vEye - vLamp);
-        vec4 above = shadeFromBelow(vLamp, reflect(-toEye, up), 1.5 * gloss * gloss + 0.02);
+        vec4 above = shadeFromBelow(vLamp, reflect(-toEye, up), 3.0 * gloss * gloss + 0.05);
         float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(up, toEye), 0.0, 1.0), 5.0);
         // The foot keeps light away from the wood around it.
         vec2 foot = (vLamp.xz - vec2(0.0, -4.6)) / vec2(9.4, 7.56);
@@ -208,11 +208,11 @@ export class DeskWood extends MeshPhysicalMaterial {
         reflectedLight.directDiffuse *= 1.0 - 0.45 * shut;
         reflectedLight.indirectSpecular *= 1.0 - 0.6 * shut;
         // The light on the desk comes from a wide shade, and its mirror image is the one above, not a point's.
-        reflectedLight.directSpecular *= 0.35;
+        reflectedLight.directSpecular *= 0.05;
         #ifdef USE_CLEARCOAT
-          clearcoatSpecularDirect *= 0.12;
+          clearcoatSpecularDirect = vec3(0.0);
         #endif
-        reflectedLight.directSpecular += 1.5 * above.rgb * above.a * fresnel * (1.0 - 0.7 * shut);
+        reflectedLight.directSpecular += vec3(3.4, 2.35, 1.35) * above.rgb * above.a * fresnel * (1.0 - 0.7 * shut);
         // Light that has gone through the green glass, on the wood behind it.
         vec2 beside = (vLamp.xz - vec2(0.0, 3.2)) / vec2(20.0, 15.0);
         reflectedLight.directDiffuse += diffuseColor.rgb * burning * vec3(0.03, 0.12, 0.06) * exp(-dot(beside, beside));`,

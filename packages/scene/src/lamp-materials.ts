@@ -92,18 +92,24 @@ export function casedGlass(room: LampRoom): MeshStandardMaterial {
       float low = smoothstep(${(OPENING.y + 3.2).toFixed(2)}, ${(OPENING.y - 0.4).toFixed(2)}, vLamp.y);
       float thick = 1.0 + 1.6 * slant * slant + 0.35 * low + 0.12 * wave.x;
       // Per thickness of the green layer.
-      through = exp(-vec3(2.7, 0.85, 1.75) * thick);
-      diffuseColor.rgb = through * through * 1.15 * (1.0 - 0.6 * vWear.x) + vWear.x * vec3(0.01, 0.10, 0.05);`,
-    // Beside so much green even a grey room would look red.
-    mirror:
-      'mirrored = mix(mirrored, vec3(0.92, 1.0, 0.94) * dot(mirrored, vec3(0.3, 0.5, 0.2)), 0.7);',
+      through = exp(-vec3(3.7, 1.6, 2.35) * thick);
+      diffuseColor.rgb = through * 0.24 * (1.0 - 0.6 * vWear.x) + vWear.x * vec3(0.01, 0.10, 0.05);`,
+    mirror: /* glsl */ `
+      // The pale ceiling where it is lightest: a long, soft band along the crown.
+      float across = (atan(way.z, way.y) - 0.35) / 0.26;
+      float band = exp(-across * across) * smoothstep(1.0, 0.1, abs(way.x));
+      mirrored += (vec3(2.6, 2.5, 2.2) * daylight + vec3(0.9, 0.62, 0.36) * (1.0 - daylight)) * band;
+      // Beside so much green even a grey room would look red.
+      mirrored = mix(mirrored, vec3(0.92, 1.0, 0.94) * dot(mirrored, vec3(0.3, 0.5, 0.2)), 0.7);`,
     light: /* glsl */ `
       // The bulb is within: what the light for the desk does from above the shade is not to be seen on it.
       reflectedLight.directDiffuse *= 0.25;
-      reflectedLight.directSpecular *= 0.12;
+      reflectedLight.directSpecular = vec3(0.0);
       float near = fromBulb(vLamp);
       float mottled = 0.94 + 0.12 * noise(vLamp.xz * 1.1 + vLamp.y);
-      vec3 lit = burning * vec3(1.0, 0.86, 0.62) * near * mottled * 1.25 * through;
+      // Beside daylight the lamp counts for less. Where it shines strongest, more yellow gets through.
+      vec3 lit = burning * mix(1.0, 0.6, daylight) * mottled * through
+        * (0.25 * near + 1.05 * near * near * vec3(2.6, 1.3, 0.45));
       vec3 edge = (burning * (0.3 + 0.5 * near) + 0.07 * daylight) * vec3(0.12, 0.55, 0.17);
       reflectedLight.indirectDiffuse += mix(lit, edge, vWear.x);`,
   });

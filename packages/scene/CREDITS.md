@@ -14,7 +14,7 @@ All from [Poly Haven](https://polyhaven.com), released under
 | `props.glb`: `pocket_watch`                                     | [Pocket Watch](https://polyhaven.com/a/pocket_watch)                         | PierreB3D                                                 |
 
 The wood is a 150 x 75 cm crop of the 4K texture, turned so that the grain runs along the desk, and
-graded lighter and less red. The walnut is an 80 x 40 cm crop of the 8K texture, stained; the pores
+graded lighter and less red. The walnut is 80 x 40 cm, joined from three strips of the 8K texture and stained; the pores
 are a seamless square of 20 cm, made of its colour and normals. The objects are taken from the 1K glTF files, with textures converted to
 WebP (1024 or 512 px) and geometry compressed with `EXT_meshopt_compression`.
 

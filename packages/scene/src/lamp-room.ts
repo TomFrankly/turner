@@ -92,7 +92,7 @@ export const LAMP_ROOM = /* glsl */ `
     }
     // Lamps on the far wall, lit in the evening.
     float glow = 0.0;
-    float wide = 0.0016 + blur * blur;
+    float wide = 0.004 + blur * blur;
     glow += exp((dot(dir, normalize(vec3(0.75, 0.62, 0.55))) - 1.0) / wide);
     glow += exp((dot(dir, normalize(vec3(-0.25, 0.7, 0.8))) - 1.0) / wide);
     seen += vec3(5.0, 2.9, 1.35) * (0.08 + dusk) * glow * min(1.0, 0.004 / wide + 0.05);
