@@ -290,6 +290,15 @@ export function bookOf({ blocks, frame }: Document): Book {
   };
 }
 
+/** With the title that it had `before`, should that have been wiped out: a note goes by its title everywhere. */
+export function withTitle(document: Document, before: Document): Document {
+  const [title, ...others] = document.blocks;
+  const [former] = before.blocks;
+  if (title?.kind !== 'title' || former?.kind !== 'title') return document;
+  if (title.text.text.trim() || !former.text.text.trim()) return document;
+  return { ...document, blocks: [{ ...title, text: former.text }, ...others] };
+}
+
 const EMPTY: Section = { id: 'section-1', kind: 'chapter', blocks: [] };
 
 type CaptionedBlock = CodeBlock | ImageBlock;

@@ -61,7 +61,7 @@ export class MadeHere implements Filer {
           blocks: [{ type: 'paragraph', id: LINE, editable: true, inlines: [] }],
         },
       ],
-      writing: {},
+      writing: { title: [{ text: title }] },
     });
     this.#notes.push({ book, tagIds });
     return book;
@@ -91,7 +91,11 @@ export class MadeHere implements Filer {
           at: new Date().toISOString(),
           edits: [...edits],
         };
-        this.#texts.set(id, withEdits(this.#texts.get(id)!, [batch]));
+        const text = withEdits(this.#texts.get(id)!, [batch]);
+        this.#texts.set(id, text);
+        const note = this.#notes.find(({ book }) => book.id === id)!;
+        const { title } = text.meta;
+        if (note.book.title !== title) note.book = { ...note.book, title };
       },
       flush() {},
       state: { kind: 'saved' },

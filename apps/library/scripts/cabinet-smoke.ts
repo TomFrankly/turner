@@ -127,8 +127,17 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('[data-writing]', patience);
   await shot('new-note');
+  // Its title can be changed on its title page, and then it is called so everywhere.
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' and Cheese');
   await page.keyboard.press('Escape');
   await page.waitForSelector('.turner:not([data-writing])', patience);
+  await page.waitForFunction(
+    () => window.__turner!.book?.title === 'Quince Paste and Cheese',
+    null,
+    patience,
+  );
   await page.keyboard.press('Escape');
   await putAway();
   while ((await page.locator('.whereabouts span').count()) > 0) {

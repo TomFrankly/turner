@@ -15,6 +15,8 @@ export interface WritingOptions {
   onChange(active: boolean): void;
   /** Something has been written, or the caret moved. */
   onStroke(): void;
+  /** The book has another title from now on. */
+  onTitle(title: string): void;
   /** No more can be written here, for this reason. */
   onRefusal(message: string): void;
 }
@@ -27,10 +29,13 @@ export class Writing {
   #book: Book;
   #writer: Writer | undefined;
   #refused = false;
+  /** As others know it. */
+  #title: string;
 
   constructor(options: WritingOptions) {
     this.#options = options;
     this.#book = options.book;
+    this.#title = options.book.meta.title;
     this.bar = new WritingBar({
       style: (style) => this.#writer?.toggleStyle(style),
       kind: (kind) => this.#writer?.toggleKind(kind),
@@ -74,6 +79,7 @@ export class Writing {
     const closed = writer.close();
     this.#options.onChange(false);
     this.#book = writer.book;
+    this.#tellTitle();
     try {
       await closed;
     } catch (error) {
@@ -85,11 +91,23 @@ export class Writing {
 
   /** At once, for when the session is about to go. What was written is handed over all the same. */
   dispose(): void {
-    if (this.#writer) this.#options.onChange(false);
-    this.#writer?.dispose();
+    if (this.#writer) {
+      this.#options.onChange(false);
+      this.#book = this.#writer.book;
+      this.#tellTitle();
+      this.#writer.dispose();
+    }
     this.#writer = undefined;
     this.#unsubscribe();
     this.bar.element.remove();
+  }
+
+  /** One that has been wiped out is not taken over: the note keeps its last. */
+  #tellTitle(): void {
+    const { title } = this.#book.meta;
+    if (!title || title === this.#title) return;
+    this.#title = title;
+    this.#options.onTitle(title);
   }
 
   #tell(state: SaveState): void {

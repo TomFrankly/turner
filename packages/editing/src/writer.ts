@@ -22,7 +22,7 @@ import {
   rangeRects,
   type TextPosition,
 } from '@turner/typeset/carets';
-import { bookOf, type Document, documentOf, isPart, type PartKind } from './document.ts';
+import { bookOf, type Document, documentOf, isPart, type PartKind, withTitle } from './document.ts';
 import {
   breakLine,
   caret,
@@ -103,6 +103,7 @@ export class Writer extends EventTarget implements PageWriter {
   readonly #options: WriterOptions;
   readonly #parent: Node;
   readonly #label: string;
+  readonly #opened: Document;
   readonly #log: EditLog;
   /** Has the focus until the editor is there. */
   #first: FirstField | null;
@@ -158,6 +159,7 @@ export class Writer extends EventTarget implements PageWriter {
     const end = extreme(text, 1);
     if (!end) throw new Error('No block of this book can be changed.');
     this.#draft = { document: text, selection: caret(end.block, end.offset) };
+    this.#opened = text;
     this.#log = new EditLog(text);
     this.#parent = options.parent ?? document.body;
     this.#label = options.label ?? 'Notebook';
@@ -301,6 +303,10 @@ export class Writer extends EventTarget implements PageWriter {
   dispose(): void {
     if (this.#closed) return;
     this.#leaveFirst();
+    this.#editor?.flush();
+    this.#hurry();
+    const { document, selection } = this.#draft;
+    this.#draft = { document: withTitle(document, this.#opened), selection };
     this.#leaveNow(true);
     this.#closed = true;
     this.#abort.abort();

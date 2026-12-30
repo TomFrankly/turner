@@ -182,3 +182,21 @@ describe.each(['contents', 'flick'] as const)('another folder is chosen, %s', (v
     ends(scene, 'onea');
   });
 });
+
+it('takes the lamp along when the open folder is elsewhere in a picture of another shape', () => {
+  const [scene, fresh] = [cabinet('contents'), cabinet('contents')];
+  const tall = { width: 420, height: 760 };
+  fresh.fit(tall);
+  for (const each of [scene, fresh]) {
+    each.pull('one');
+    each.open('onea');
+    run(each, 4);
+    each['light'](STEP);
+  }
+  scene.fit(tall);
+  scene['light'](STEP);
+  const [{ light, pose }, wanted] = [scene.hanging, fresh.hanging];
+  expect(pose.position.distanceTo(wanted.pose.position)).toBeLessThan(0.01);
+  expect(light.from.distanceTo(wanted.light.from)).toBeLessThan(0.01);
+  expect(light.to.distanceTo(wanted.light.to)).toBeLessThan(0.01);
+});

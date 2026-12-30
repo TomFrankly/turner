@@ -228,7 +228,7 @@ export class BookTypesetter {
     const front = book.sections.slice(0, firstBody);
     const body = book.sections.slice(firstBody, end);
 
-    const bodyDrafts = yield* this.#body(body, composer, context, 0);
+    const bodyDrafts = yield* this.#body(body, composer, context, 0, meta.title.trim());
     const listed = book.sections.filter((s) => !isDisplay(s));
     const slim =
       memory?.slim ??
@@ -364,6 +364,8 @@ export class BookTypesetter {
     composer: DisplayComposer,
     context: FlowContext,
     offset: number,
+    /** Stands over the first section if that has no name of its own. */
+    title?: string,
   ): Steps<Draft[]> {
     const drafts: Draft[] = [];
     let part: string | undefined;
@@ -388,7 +390,12 @@ export class BookTypesetter {
         facing = undefined;
       }
 
-      const { blocks, opening } = yield* this.#sectionFlow(section, composer, context);
+      const { blocks, opening } = yield* this.#sectionFlow(
+        section,
+        composer,
+        context,
+        section === sections[0] ? title : undefined,
+      );
       if (blocks.length === 0) continue;
       const planned = yield* this.#plan(section, blocks, context, {
         lines: this.metrics.lines,
@@ -443,10 +450,14 @@ export class BookTypesetter {
     section: Section,
     composer: DisplayComposer,
     context: FlowContext,
+    bookTitle?: string,
   ): Steps<{ blocks: FlowBlock[]; opening: boolean }> {
     const flow = new FlowBuilder(context);
     const opening = section.kind !== 'part';
-    if (opening) flow.blocks.push(this.#chapterHead(section, composer));
+    if (opening) {
+      const { label, title = label ? undefined : bookTitle } = section;
+      flow.blocks.push(this.#chapterHead({ label, title }, composer));
+    }
     const { memory } = context;
     const initial = opening && (!memory?.opened || memory.initials.has(section.id));
     yield* flow.section(section.blocks, initial);
@@ -473,9 +484,11 @@ export class BookTypesetter {
   }
 
   /** The sink of a chapter opening: numeral, ornament and title, centred. */
-  #chapterHead(section: Section, c: DisplayComposer): FlowBlock {
+  #chapterHead(
+    { label, title }: { label: string | undefined; title: string | undefined },
+    c: DisplayComposer,
+  ): FlowBlock {
     const { measure, leading } = this.metrics;
-    const { label, title } = section;
     const { chapterSink, fontSize, paper } = this.style;
     const type = c.shaper.body({ size: Math.max(17, fontSize * 1.16) });
     const lines = title ? c.titleLines(title, type, measure * 0.88) : [];

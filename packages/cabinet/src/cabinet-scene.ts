@@ -290,6 +290,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private quiet = 0;
   private dimmed = false;
   private lampFrom: Vector3 | null = null;
+  /** The open folder is elsewhere for another picture, without a way between, so its lamp must be too. */
+  private refitted = false;
   private readonly lampTo = new Vector3();
   private written: WrittenCard | null = null;
   private draft: LabelDraft | null = null;
@@ -558,6 +560,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   fit(viewport: Viewport): boolean {
     const { cabinets, rows } = this.plan;
     this.viewport = viewport;
+    this.refitted = true;
     const plan = planCabinets(this.current.drawers.length, viewport, this.spareDrawers);
     if (plan.cabinets === cabinets && plan.rows === rows) {
       this.table.position.copy(tableAt(plan, viewport));
@@ -1049,12 +1052,12 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       settled,
       lifted,
       place: () => this.placeAmong(taken),
-      artwork: async () =>
-        composeNotebook(
-          note,
-          (await this.pictures.of(note.book)) ?? {},
-          this.quality.coverPixelsPerCm,
-        ),
+      artwork: async () => {
+        // It may be another note by now, or have another title.
+        const its = taken.book === note.book ? note : (this.notes.get(taken.book.id) ?? note);
+        const pictures = (await this.pictures.of(its.book)) ?? {};
+        return composeNotebook(its, pictures, this.quality.coverPixelsPerCm);
+      },
       release: () => {
         loose.visible = false;
         this.changed = true;
@@ -1117,12 +1120,14 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (!loose.hand) this.dispatchEvent({ type: 'putback', book: note.book });
   }
 
-  /** @internal See `CabinetBrowser.adopt`. */
+  /** @internal See `CabinetBrowser.adopt`. A note that is known already may have changed. */
   adopt(bookId: string, book: ShelfBook): void {
     const loose = this.inHand(bookId);
     if (!loose?.hand) return;
-    const known = this.notes.get(book.id);
-    loose.note = known ?? describe(book);
+    const former = this.notes.get(book.id);
+    const known = former && JSON.stringify(former.book) === JSON.stringify(book) && former;
+    if (former && !known) this.pictures.forget(book.id);
+    loose.note = known || describe(book);
     loose.size = sizeOf(loose.note);
     loose.hand.taken.book = book;
     if (!known) this.notes.set(book.id, loose.note);
@@ -1385,7 +1390,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         .applyQuaternion(plane.quaternion)
         .add(plane.position);
       if (this.lampFrom) {
-        const ease = hanging.share < 0.02 ? 1 : 1 - Math.exp(-dt * FOLLOW);
+        const ease = this.refitted || hanging.share < 0.02 ? 1 : 1 - Math.exp(-dt * FOLLOW);
         const far = this.lampTo.distanceTo(plane.position);
         if (far) changed = true;
         this.lampFrom.lerp(from, far < 0.05 ? 1 : ease);
@@ -1396,6 +1401,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       }
       copyPose(this.toWorld(plane), hanging.pose);
     } else if (!hanging.share) this.lampFrom = null;
+    this.refitted = false;
     if (this.lampFrom) {
       folderLight?.shine(this.lampFrom, this.lampTo, hanging.share);
       this.object.localToWorld(hanging.light.from.copy(this.lampFrom));

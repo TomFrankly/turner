@@ -44,7 +44,7 @@ import type { FilingCabinet } from './filing-cabinet.ts';
 import type { Floor, Furniture, Taken } from './furniture.ts';
 import { LibraryStage } from './library-stage.ts';
 import type { NewNote } from './new-note.ts';
-import { type Cabinetful, withNote, withTag } from './refile.ts';
+import { type Cabinetful, withBook, withNote, withTag } from './refile.ts';
 import { chooseQuality } from './quality.ts';
 import { Pace } from './pace.ts';
 import type { ReadingInterface } from './reading-interface.ts';
@@ -1072,6 +1072,19 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#rearrange();
   }
 
+  /** The book in hand has got another title from its reader. */
+  #retitle(visit: Visit, title: string): void {
+    const book = { ...visit.book, title };
+    const books = this.#books.map((each) => (each.id === book.id ? book : each));
+    const filing = this.#cabinet
+      ? withBook({ books: this.#books, filing: this.#filing }, book).filing
+      : this.#filing;
+    visit.adopt(book);
+    this.#cabinet?.adopt(book);
+    if (this.#cabinet) void visit.redress();
+    this.#refile({ books, filing });
+  }
+
   /** The reader has taken a blank notebook: its title is written on its cover, then it opens. */
   #beginNote(
     stage: LibraryStage,
@@ -1282,6 +1295,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
           if (!active) this.#canvas.focus({ preventScroll: true });
         },
         onStroke: () => (this.#idle = 0),
+        onTitle: (title) => this.#retitle(visit, title),
         onRefusal: (message) => {
           this.#note.writable = false;
           this.#note.say(message);

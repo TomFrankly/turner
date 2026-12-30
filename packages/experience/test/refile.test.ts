@@ -1,7 +1,7 @@
 import type { ShelfBook } from '@turner/core';
 import { file, UNFILED_DRAWER } from '@turner/library';
 import { expect, it } from 'vitest';
-import { type Cabinetful, withNote, withTag } from '../src/refile.ts';
+import { type Cabinetful, withBook, withNote, withTag } from '../src/refile.ts';
 
 const book = (title: string): ShelfBook => ({ id: title, title, author: '' });
 const [pie, rain, loose] = [book('Pie'), book('Rain'), book('Loose')];
@@ -46,4 +46,12 @@ it('adds an empty drawer, and renames one without losing what is in it or on it'
   expect(filing).toEqual(
     file(notes, [{ ...cooking, title: 'Zest' }, travel], { unfiled: 'Elsewhere' }),
   );
+});
+
+it('files a note with another title in the same drawers, among its new neighbours', () => {
+  const renamed = { ...rain, title: 'Quince' };
+  const now = notes.map((note) => (note.book === rain ? { ...note, book: renamed } : note));
+  const { books, filing } = withBook(cabinet, renamed);
+  expect(books).toEqual([pie, renamed, loose]);
+  expect(filing).toEqual(file(now, [cooking, travel], { unfiled: 'Elsewhere' }));
 });

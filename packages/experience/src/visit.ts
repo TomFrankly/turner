@@ -197,6 +197,21 @@ export class Visit {
     if (this.#carry) this.#carry.lettering = false;
   }
 
+  /** Has the cover painted anew after `adopt`. */
+  async redress(): Promise<void> {
+    const cover = this.#cover;
+    if (!cover || !('plastic' in cover)) return;
+    try {
+      const { front } = await this.#taken.artwork();
+      const canvas = cover.front as OffscreenCanvas;
+      canvas.getContext('2d')!.drawImage(front as OffscreenCanvas, 0, 0);
+      this.session?.redress();
+    } catch (error) {
+      // It is right again once the notebook is back in its place.
+      console.warn(error);
+    }
+  }
+
   /** The reader does not want to wait. False if the book is on no way that could be shorter. */
   hurry(): boolean {
     return this.#carry?.hurry() ?? false;

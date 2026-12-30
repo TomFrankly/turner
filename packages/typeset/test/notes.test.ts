@@ -2,10 +2,14 @@ import type { Block, Book, LaidOutBook } from '@turner/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createTypesetter, measureImages, type StyleOverrides } from '../src/index.ts';
 import { loadBundledFont } from '../src/node.ts';
+import { readingStyle } from '../src/reading.ts';
+import { BookTypesetter } from '../src/typesetter.ts';
 import { manyNotes, notes } from './notes.ts';
 
 const lay = async (book: Book, style: StyleOverrides = {}): Promise<LaidOutBook> =>
   (await createTypesetter({ loadFont: loadBundledFont, book, style })).layout(book);
+const createEditable = (book: Book): Promise<BookTypesetter> =>
+  BookTypesetter.create({ loadFont: loadBundledFont, book });
 const short = (count: number): Book => ({
   meta: { title: 'Minutes', author: '', language: 'en' },
   sections: Array.from({ length: count }, (_, i) => ({
@@ -164,6 +168,61 @@ it('does not list text that comes before the first heading, but calls it by the 
   const listed = contents.items.map((i) => ('text' in i ? i.text : '')).join('');
   expect(listed.replace(/\s/g, '').toLowerCase()).toBe('contentspart22part33part44');
   expect(laidOut.toc.map(({ label }) => label)).toEqual(['Minutes', 'Part 2', 'Part 3', 'Part 4']);
+});
+
+describe('a note without headings', () => {
+  const plain = (title: string, words = 400): Book => ({
+    meta: { title, author: '', language: 'en' },
+    sections: [
+      {
+        id: 's',
+        kind: 'chapter',
+        blocks: [{ type: 'paragraph', inlines: [{ text: 'Flour '.repeat(words) }] }],
+      },
+    ],
+  });
+  const wordsOf = ({ items }: LaidOutBook['pages'][number]): string =>
+    items
+      .map((i) => ('text' in i ? i.text : ''))
+      .join('')
+      .replace(/\s/g, '')
+      .toLowerCase();
+  const pageOne = ({ pages }: LaidOutBook) => pages.findIndex(({ folio }) => folio === '1');
+
+  it.each(['garamond', 'caveat'] as const)(
+    'has its title over the first page and the others: "%s"',
+    async (typeface) => {
+      const { pages, ...rest } = await lay(plain('Quince Paste'), readingStyle({ typeface }));
+      const first = pageOne({ pages, ...rest });
+      expect(wordsOf(pages[0]!)).toContain('quincepaste');
+      expect(wordsOf(pages[first]!)).toMatch(/^quincepasteflour/);
+      expect(wordsOf(pages[first + 1]!)).toContain('quincepaste');
+    },
+  );
+
+  it('has none if the note has none', async () => {
+    const laidOut = await lay(plain(' '));
+    expect(wordsOf(laidOut.pages[pageOne(laidOut)]!)).toMatch(/^flour/);
+  });
+
+  it('leaves the text where it is under a title of one line, and lists nothing', async () => {
+    const [none, one] = [await lay(plain('', 30)), await lay(plain('Pie', 30))];
+    const bottom = ({ pages }: LaidOutBook) =>
+      Math.max(...pages[pageOne({ pages } as LaidOutBook)]!.items.map((i) => ('y' in i ? i.y : 0)));
+    expect(bottom(one)).toBe(bottom(none));
+    expect(one.pages.some(({ kind }) => kind === 'contents')).toBe(false);
+  });
+
+  it('follows a change of the title while somebody writes', async () => {
+    const typesetter = await createEditable(plain('Pie'));
+    const live = typesetter.edit(plain('Pie'));
+    const { layout } = live.update(plain('Tart'), { writing: 'title' });
+    const first = pageOne(layout);
+    for (const page of [0, first, first + 1]) {
+      expect(wordsOf(layout.pages[page]!)).toContain('tart');
+      expect(wordsOf(layout.pages[page]!)).not.toContain('pie');
+    }
+  });
 });
 
 it('puts the description in place of a picture that cannot be loaded', async () => {

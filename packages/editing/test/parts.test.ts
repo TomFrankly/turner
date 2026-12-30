@@ -22,6 +22,7 @@ import {
   splitBlock,
   tab,
   toggleKind,
+  withTitle,
 } from '../src/index.ts';
 import { Desk } from './desk.ts';
 
@@ -411,4 +412,30 @@ describe('edits', () => {
           expect(block.text.text).not.toMatch(/\n\n/);
     }
   });
+});
+
+it('has its former title again if that has been wiped out letter by letter', () => {
+  const opened = documentOf(everything);
+  const log = new EditLog(opened);
+  let book = everything;
+  const named = (words: string): Document => {
+    const [title, ...others] = opened.blocks;
+    return {
+      ...opened,
+      blocks: [{ ...title, text: RichText.plain(words) } as typeof title & {}, ...others],
+    };
+  };
+  const save = (document: Document) => {
+    const edits = log.take(document, true);
+    if (edits.length)
+      book = withEdits(book, [{ client: 'a', seq: 1, at: '2026-01-01T00:00:00Z', edits }]);
+  };
+  save(named('G'));
+  save(named(''));
+  expect(book.meta.title).toBe('G');
+  const left = withTitle(named(' '), opened);
+  save(left);
+  expect(book.meta.title).toBe('Garden');
+  expect(bookOf(left).meta.title).toBe('Garden');
+  expect(bookOf(withTitle(named('Orchard'), opened)).meta.title).toBe('Orchard');
 });

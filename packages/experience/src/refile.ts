@@ -34,6 +34,13 @@ export function withNote(
   return { books: all.map((note) => note.book), filing: file(all, tags, options) };
 }
 
+/** With other details of a note that stays in its drawers. */
+export function withBook(cabinet: Cabinetful, book: ShelfBook): Cabinetful {
+  const { notes, tags, options } = takeOut(cabinet);
+  const all = notes.map((note) => (note.book.id === book.id ? { ...note, book } : note));
+  return { books: all.map((note) => note.book), filing: file(all, tags, options) };
+}
+
 /** With a drawer more, or with another title and colour on the one with this id. */
 export function withTag(cabinet: Cabinetful, tag: FilingTag): Cabinetful {
   const { notes, tags, options } = takeOut(cabinet);
