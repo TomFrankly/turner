@@ -1,6 +1,8 @@
 import type { ShelfBook } from '@turner/core';
 import {
+  type ClosedBookPose,
   copyPose,
+  type JourneyOptions,
   type Layout,
   type LayoutService,
   newPose,
@@ -115,6 +117,9 @@ export class Visit {
   #time = 0;
   #finish!: () => void;
   #held = false;
+  #lifted = false;
+  /** Whether a notebook that goes back is brought to its place, or only before the eye. */
+  #landing = false;
   #released = false;
   #leaving = false;
   #returned = false;
@@ -141,6 +146,7 @@ export class Visit {
       options.taken ?? stage.browser.take(book.id, { immediate: options.open === true });
     if (!options.open) options.hear('slide', 0.3);
     void this.#taken.settled.then(() => (this.#held = true));
+    void this.#taken.lifted?.then(() => (this.#lifted = true));
     Object.assign(this.#place.size, this.#taken.size);
     this.#taken.artwork().then(
       (cover) => {
@@ -189,6 +195,16 @@ export class Visit {
   adopt(book: ShelfBook): void {
     this.book = book;
     if (this.#carry) this.#carry.lettering = false;
+  }
+
+  /** The reader does not want to wait. False if the book is on no way that could be shorter. */
+  hurry(): boolean {
+    return this.#carry?.hurry() ?? false;
+  }
+
+  /** Whether the reader is on the way back from a desk in the same room, whatever the pointer may be on. */
+  get isReturning(): boolean {
+    return this.#leaving && this.#carry !== undefined;
   }
 
   /** Call before the shelf is moved. */
@@ -281,16 +297,27 @@ export class Visit {
 
   #carryBack(session: ReadingSession): void {
     const passage = this.#passage;
-    const { camera } = this.#options.stage;
     passage?.goBack();
     this.#carry?.rise();
-    const how = { hand: passage !== undefined, ...(this.#carry && { camera }) };
+    const how = { hand: passage !== undefined, ...(this.#carry && this.#planReturn(this.#carry)) };
     void session.leaveTo(this.#there, how).then((there) => {
       if (!there || passage) return;
-      this.#giveBack();
+      this.#giveBack(this.#carry && copyPose(this.#there, newPose()));
       this.#options.stage.furniture.scene.show(this.book.id, true);
       this.#end();
     });
+  }
+
+  /** The place may be there only once the book is shut, when the way back begins. */
+  #planReturn(carry: Carry): JourneyOptions {
+    return {
+      voyage: (away, stage, direction) => {
+        const voyage = carry.voyage(away, stage, direction);
+        this.#landing = this.#released && this.#taken.place?.() != null;
+        this.#follow();
+        return voyage;
+      },
+    };
   }
 
   /** Leaves everything as it is. */
@@ -361,8 +388,15 @@ export class Visit {
   }
 
   #stepInAir(session: ReadingSession): void {
-    // At a desk nothing dissolves: the one takes the place of the other.
-    const apart = this.#carry !== undefined || session.distance > this.#equipment!.bench.DISSOLVE;
+    if (this.#carry) {
+      // It goes on being held where the way began, for as long as that may be turned round.
+      if (!this.#leaving && !this.#released && !session.travelling) {
+        this.#released = true;
+        this.#taken.release();
+      }
+      return;
+    }
+    const apart = session.distance > this.#equipment!.bench.DISSOLVE;
     const { scene } = this.#options.stage.furniture;
     if (!this.#leaving) {
       if (apart && !this.#released) {
@@ -388,7 +422,7 @@ export class Visit {
     const { stage, coverFor, text, type, startAt, open, onLink } = this.#options;
     const study = where === 'desk' ? this.#room?.study : undefined;
     const table = this.#table;
-    const carry = table && new bench.Carry(stage, table, open);
+    const carry = table && new bench.Carry(stage, table, this.#front, open);
     if (carry) carry.lettering = this.isLettering;
     const { pageWidth, pagesKept, glimpsesKept } = stage.quality;
     const session = new bench.ReadingSession({
@@ -458,18 +492,22 @@ export class Visit {
       void session.arriveFrom(this.#there, { open: true, hand: true, after: passage.untilDesk });
     } else if (!open) {
       this.#follow();
-      const camera = carry && { camera: stage.camera };
-      void session.arriveFrom(this.#there, { open: true, ...camera });
+      if (carry) stage.furniture.scene.show(this.book.id, false);
+      void session.arriveFrom(this.#there, { open: true, ...(carry && { voyage: carry.voyage }) });
     }
   }
 
-  #giveBack(): void {
+  /** @param from where it has been brought, if not where the furniture has it */
+  #giveBack(from?: ClosedBookPose): void {
     if (this.#returned) return;
     this.#returned = true;
     const { stage, hear } = this.#options;
-    void stage.browser.putBack();
-    hear('slide', 0.5);
-    hear('rest', 1.12);
+    void stage.browser.putBack(from, { landed: this.#landing });
+    if (this.#landing) hear('rest', 0);
+    else {
+      hear('slide', 0.5);
+      hear('rest', 1.12);
+    }
     this.#follow();
   }
 
@@ -490,6 +528,8 @@ export class Visit {
     if (this.#returned) {
       const pose = this.#options.stage.furniture.scene.poseOf(this.book.id);
       if (pose) toReader(pose, this.#taken.size, this.#place);
+    } else if (this.#leaving && this.#carry && this.#released) {
+      this.#awaitReturn(this.#carry);
     } else {
       position.copy(this.#taken.position);
       quaternion.copy(this.#taken.quaternion);
@@ -498,9 +538,22 @@ export class Visit {
     this.#passage?.toDesk(this.#there);
   }
 
+  /** Finds where a notebook goes that comes from the desk: to its place, or before the eye. */
+  #awaitReturn(carry: Carry): void {
+    const { browser } = this.#options.stage;
+    const { size } = this.#taken;
+    const held = Object.assign(toReader(browser.presentation(size), size), { size });
+    const place = this.#landing ? this.#taken.place?.() : undefined;
+    const { position, quaternion } = place ?? held;
+    this.#place.position.copy(position);
+    this.#place.quaternion.copy(quaternion);
+    carry.hand = place ? held : undefined;
+  }
+
   /** Whether all of the book is clear of the furniture, where nothing can hide it. */
   #isClear(): boolean {
-    if (this.#held) return true;
+    if (this.#held || this.#lifted) return true;
+    if (this.#taken.lifted) return false;
     const { position, quaternion, size } = this.#place;
     const { out, distance } = this.#front;
     turn.copy(quaternion);

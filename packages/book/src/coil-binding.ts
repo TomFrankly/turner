@@ -60,6 +60,10 @@ export class CoilBinding extends Group {
     const printed = this.plastic(this.map);
     const outside = (this.outside = this.plastic());
     const inside = (this.inside = this.plastic());
+    // Pages lie close above it, and it must not glint through where it is seen edge-on. The outside lies just as close to
+    // them, but over them, and has to stay there.
+    inside.polygonOffset = true;
+    inside.polygonOffsetFactor = inside.polygonOffsetUnits = 1;
     const rim = (this.rim = this.plastic());
     // Drawn PVC: a soft, broad highlight on a body that light enters a little way.
     this.wire = this.keep(new MeshStandardMaterial({ roughness: 0.52, metalness: 0 }));
@@ -143,10 +147,6 @@ export class CoilBinding extends Group {
         // Matt sheet: a polished one pales all over when it is tilted under a wide light.
         roughness: 0.52,
         specularIntensity: 0.4,
-        // Pages lie close beneath, and must not glint through where a cover is seen edge-on.
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
       }),
     );
   }

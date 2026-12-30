@@ -117,6 +117,7 @@ class ReadingSession extends THREE.EventDispatcher {  // layout, phase, place, m
   arriveFrom(pose: ClosedBookPose, options?: { camera?: CameraPose; open?: boolean }): Promise<boolean>;
   leaveTo(pose: ClosedBookPose, options?: { camera?: CameraPose }): Promise<boolean>;
   // `hand: true` in either says that the pose is that of a hand before the camera, not a shelf.
+  // `voyage` in either plans the way itself, for a host that moves the eye along with the book.
   step(dt: number): boolean; readonly needsHost: boolean; render(): void;
   resize(): void; dispose(): void;
 }
@@ -220,11 +221,16 @@ a pinch, goes one step: from the notebook to its folder, the drawer, the room. W
 begins in the same drawer and folder, or with the notebook that was open.
 
 **The cabinet's desk** (`WritingDesk`) is part of the cabinet's scene, so the full way there needs none of what is described
-below for the study: `Carry` leads one camera from the folder to the desk, turning it as far as it takes to keep the
-carried notebook in view. Its lamp is the only spotlight with shadows
-beside that of the window. While the reader is at the cabinet or at a folder, that light is lent to the folder on the table
-(`BankersLamp.lend`), so that one more costs nothing. Its shadow map has 512 to 2048 pixels each way, by quality, and is
-drawn anew only when something under it moves. The light of the room is turned down on the way to the desk.
+below for the study. When a notebook is taken, the desk comes up behind the reader, just out of the picture and clear of the
+open drawer and the folder that hangs over it (`standBefore`), so the way is short and needs hardly a turn. `Carry` leads one
+camera there, and `Descent` moves it and the notebook by one clock: the notebook is held before the eye at first, so that it
+all but rests in the picture while the room goes by, and then sinks onto the desk. The way back is the same in reverse, down
+to the notebook's place in the folder, or as far as the hand where it has to be threaded in. A click, a tap, Enter or Space
+speeds it up and Escape turns it round, both without a jolt.
+
+The desk's lamp is the only spotlight with shadows beside that of the window. It is lent (`BankersLamp.lend`) to the folder
+in the air and to the notebook on its way, so that one more costs nothing. Its shadow map has 512 to 2048 pixels each way, by
+quality, and is drawn anew only when something under it moves.
 The sun and the evening lamp of the cabinets are out for a reader who looks at the desk. An open notebook is to the right of
 the middle by as much as there is room, for the lamp to be in the picture (`frameAtDesk`).
 

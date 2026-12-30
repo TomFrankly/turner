@@ -28,9 +28,10 @@ and in these the notes as spiral notebooks. A note with several tags is in sever
 | Make a drawer    | Click a blank label                                          |
 | Rename a drawer  | Click its label once you are at the drawer                   |
 
-An open folder lies on the table with a list of its notes, or its notebooks are flicked through: “Folders” under “View”
-decides, and is remembered. So is “Read”. **At the desk**, a notebook is carried across the room to a writing desk, and is
-read and written in by the light of a banker's lamp; a click on the lamp switches it. **In midair**, it opens in
+An open folder hangs in the air over its drawer with a list of its notes, or its notebooks are flicked through: “Folders” under “View”
+decides, and is remembered. So is “Read”. **At the desk**, a notebook is carried down to a writing desk, and is
+read and written in by the light of a banker's lamp; a click on the lamp switches it. A click, `Enter` or `Space` on the way
+shortens it, and `Esc` turns back. **In midair**, it opens in
 the air. The desk stands in the same room as the cabinet. It is a small one, drawn without a photograph of its own, and so is
 the default everywhere.
 

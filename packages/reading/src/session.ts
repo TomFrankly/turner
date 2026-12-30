@@ -40,7 +40,7 @@ import {
   styleOf,
   type JacketSize,
 } from './dimensions.ts';
-import { Flight } from './flight.ts';
+import { Flight, type Voyage } from './flight.ts';
 import { Folios, sectionAt, type LayoutSummary } from './layout/folios.ts';
 import type { EditResult } from './layout/protocol.ts';
 import { LayoutService, type Layout } from './layout/service.ts';
@@ -149,7 +149,16 @@ export interface JourneyOptions {
   after?: number;
   /** The place away is the reader's hand before the camera, and not a shelf to be drawn from. */
   hand?: boolean;
+  /**
+   * Plans the way between the two poses, for a host that moves the eye along with the book. Given one that is under way
+   * in the other direction, it may turn that round.
+   */
+  voyage?: (away: ClosedBookPose, stage: ClosedBookPose, direction: 'arrive' | 'leave') => Voyage;
 }
+
+/** How long a camera should be on its way that goes with a book. The book is set down only after that. */
+const secondsOf = (flight: Voyage) =>
+  flight instanceof Flight ? flight.seconds : flight.remaining;
 
 /** What takes the clicks on the pages, and is told what becomes of them, while the text is being written. */
 export interface PageWriter {
@@ -177,7 +186,7 @@ interface Volume {
 }
 
 interface Journey {
-  flight: Flight;
+  flight: Voyage;
   /** The caller's own, in the host's world, which may move. */
   away: ClosedBookPose;
   finished(completed: boolean): void;
@@ -747,7 +756,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   ): Promise<boolean> {
     if (options.open) this.openWhenReady();
     const arrival = this.#travel(pose, 'arrive', options);
-    this.stage.arrive(this.#journey!.flight.seconds, options.camera);
+    this.stage.arrive(secondsOf(this.#journey!.flight), options.camera);
     this.step(0);
     return arrival;
   }
@@ -759,7 +768,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
    */
   async leaveTo(
     pose: ClosedBookPose,
-    options: { camera?: CameraPose } & Pick<JourneyOptions, 'hand'> = {},
+    options: { camera?: CameraPose } & Omit<JourneyOptions, 'after'> = {},
   ): Promise<boolean> {
     this.#onArrival = undefined;
     this.#eager = false;
@@ -773,7 +782,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       if (!shut || this.#disposed) return false;
     }
     const departure = this.#travel(pose, 'leave', options);
-    this.stage.leave(this.#journey!.flight.seconds, options.camera);
+    this.stage.leave(secondsOf(this.#journey!.flight), options.camera);
     return departure;
   }
 
@@ -1312,7 +1321,7 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
   #travel(
     pose: ClosedBookPose,
     direction: 'arrive' | 'leave',
-    { after = 0, hand = false }: JourneyOptions,
+    { after = 0, hand = false, voyage }: JourneyOptions,
   ): Promise<boolean> {
     const setOut = this.distance > 0;
     const presence = direction === 'leave' ? (this.#journey?.flight.presence ?? 1) : 1;
@@ -1324,13 +1333,16 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     else this.#restPose();
     this.#turned.snap(0);
     const eye = stage.anchor.worldToLocal(stage.camera.getWorldPosition(new Vector3()));
-    const flight = new Flight(this.#away, copyPose(this.#rest, newPose()), {
-      direction,
-      lands: stage.solid,
-      ...(!hand && { eye }),
-      after,
-      presence,
-    });
+    const rest = copyPose(this.#rest, newPose());
+    const flight =
+      voyage?.(this.#away, rest, direction) ??
+      new Flight(this.#away, rest, {
+        direction,
+        lands: stage.solid,
+        ...(!hand && { eye }),
+        after,
+        presence,
+      });
     // Called back before it had gone anywhere, it is there already.
     if (direction === 'leave' && !setOut) flight.finish();
     return new Promise((finished) => {

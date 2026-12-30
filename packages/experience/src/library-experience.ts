@@ -850,8 +850,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       'click',
       ({ clientX: x, clientY: y }) => {
         const visit = this.#visit;
-        if (!visit || visit.leaving || press?.visit !== visit) return;
-        if (Math.hypot(x - press.x, y - press.y) < DRAG) this.#clicked(visit, x, y);
+        if (!visit || press?.visit !== visit) return;
+        if (Math.hypot(x - press.x, y - press.y) >= DRAG || visit.hurry()) return;
+        if (!visit.leaving) this.#clicked(visit, x, y);
       },
       options,
     );
@@ -879,6 +880,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     const { key } = event;
     const visit = this.#visit;
+    const isPress = (key === 'Enter' || key === ' ') && !event.repeat;
+    if (isPress && !(event.target instanceof HTMLButtonElement) && visit?.hurry())
+      return event.preventDefault();
     if (visit && !visit.leaving) {
       // An open book has keys of its own; see `ReadingInterface`.
       if (this.#reading) return;
@@ -1346,15 +1350,16 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#hints.withdraw();
     this.#note.hide();
     this.#shelves!.hidden = false;
-    // Another book can be asked for already.
-    this.#stage!.browser.enabled = true;
     visit.leave(written);
+    // Another book can be asked for already.
+    this.#stage!.browser.enabled = !visit.isReturning;
   }
 
   #onReturn(visit: Visit): void {
     this.#visit = undefined;
     this.#reading?.dispose();
     this.#reading = undefined;
+    this.#stage!.browser.enabled = true;
     this.#stage!.invalidate();
     if (this.#overdue) this.#rearrange();
     const next = this.#next;

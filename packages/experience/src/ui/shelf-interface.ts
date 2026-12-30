@@ -127,6 +127,8 @@ export class ShelfInterface {
 
   setWhereabouts(within: readonly string[]): void {
     this.#whereabouts.show(within);
+    // Paper reaches down to the bar then, and is not to be shaded.
+    this.#bar.toggleAttribute('data-bare', within.length > 1);
   }
 
   setChoices(choices: ShelfChoices): void {

@@ -56,6 +56,10 @@ export interface Taken extends Pick<
   'book' | 'size' | 'position' | 'quaternion' | 'settled' | 'release'
 > {
   artwork(): Promise<JacketArt | NotebookArt>;
+  /** Resolves when it is clear of everything around it, on its way to the hand. By default that is found out by `frontOf`. */
+  lifted?: Promise<void>;
+  /** Where it belongs now, in the axes of `position`, if it can be brought all the way there; also after `release`. */
+  place?(): Pose | null;
 }
 
 /** The part of a `ShelfScene` that has nothing to do with shelves. */
@@ -90,7 +94,11 @@ export interface FurnitureBrowser {
   /** Where a book of that size is held up to the reader. */
   presentation(size: Taken['size']): Pose;
   take(bookId: string, options?: { immediate?: boolean }): Taken;
-  putBack(): Promise<void>;
+  /**
+   * @param from where it is now, in the axes of `Taken.position`; by default where it was held
+   * @param options.landed it has been brought to its place already
+   */
+  putBack(from?: Pose, options?: { landed?: boolean }): Promise<void>;
   dispose(): void;
 }
 

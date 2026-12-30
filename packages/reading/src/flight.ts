@@ -11,6 +11,26 @@ const REBOUND_ANGLE = 0.14;
 /** Speed at which a book is put down, relative to the mean speed of its flight. */
 const PUT_DOWN = 0.5;
 
+/**
+ * A closed book on its way between a place elsewhere and the stage. Both ends are in the space of the stage, and changes
+ * in either are followed.
+ */
+export interface Voyage {
+  readonly away: ClosedBookPose;
+  readonly leaving: boolean;
+  readonly done: boolean;
+  /** Seconds until the book has come to rest. */
+  readonly remaining: number;
+  /** How far the stage is given over to the book, from 0 to 1. */
+  readonly presence: number;
+  /** 0 at the place away, 1 on the stage. */
+  readonly distance: number;
+  /** Moves on. True when, in this step, the book has come down on the desk. */
+  step(dt: number): boolean;
+  finish(): void;
+  sample(out: ClosedBookPose): ClosedBookPose;
+}
+
 export interface FlightOptions {
   /** Away from the stage, or toward it. Default `arrive`. */
   direction?: 'arrive' | 'leave';
@@ -28,7 +48,7 @@ export interface FlightOptions {
  * The way of a closed book between a place elsewhere and the stage: drawn out toward the reader, over in
  * an arc, and set down from above. At either end the pose is exactly the one given.
  */
-export class Flight {
+export class Flight implements Voyage {
   /** Changes in either are followed, as when the camera that places them moves. */
   readonly away: ClosedBookPose;
   readonly stage: ClosedBookPose;

@@ -600,10 +600,34 @@
   justify-content: space-between;
   padding: 3.5rem max(2rem, env(safe-area-inset-right)) calc(1.1rem + env(safe-area-inset-bottom))
     max(2rem, env(safe-area-inset-left));
-  background: linear-gradient(to top, rgb(14 9 6 / 82%), rgb(14 9 6 / 50%) 45%, transparent);
+  isolation: isolate;
   pointer-events: none;
   /* Not before the book has shut and made room. */
   transition: opacity var(--quick) ease 700ms;
+}
+.shelf-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to top, rgb(14 9 6 / 82%), rgb(14 9 6 / 50%) 45%, transparent);
+  transition: opacity 500ms ease;
+}
+/* Before an open folder, only the words themselves have something behind them. */
+.shelf-bar[data-bare]::before {
+  opacity: 0;
+}
+.shelf-bar > * {
+  border-radius: 2rem;
+  box-shadow: 0 0 0 0.05rem transparent;
+  transition:
+    background 500ms ease,
+    box-shadow 500ms ease;
+}
+.shelf-bar[data-bare] > * {
+  background: rgb(14 9 6 / 62%);
+  /* Room around the words, without moving them. */
+  box-shadow: 0 0 0 0.45rem rgb(14 9 6 / 62%);
 }
 .shelf-bar > * {
   pointer-events: auto;

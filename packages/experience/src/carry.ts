@@ -1,4 +1,4 @@
-import type { Views } from '@turner/reading';
+import { type ClosedBookPose, copyPose, newPose, transformPose, type Views } from '@turner/reading';
 import {
   type BookExtent,
   type CameraPose,
@@ -11,7 +11,8 @@ import {
   StudyControls,
   type StudyView,
 } from '@turner/scene/rig';
-import { Euler, MathUtils, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { MathUtils, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Descent } from './descent.ts';
 import type { LibraryStage } from './library-stage.ts';
 import { LAMP_BOX, type WritingDesk } from './writing-desk.ts';
 
@@ -19,11 +20,6 @@ import { LAMP_BOX, type WritingDesk } from './writing-desk.ts';
 const AFTER = 0.8;
 /** Movements smaller than this, cm and radians, are a small part of a pixel. */
 const UNSEEN = 5e-5;
-/** On its way the notebook is kept within this share of the picture, from the middle. */
-const IN_SIGHT = 0.3;
-/** Share of the way at either end on which the eye leaves the notebook, or finds it. */
-const ENDS = 0.22;
-
 /** The most by which an open notebook is out of the middle of the picture, cm. */
 const ASIDE = 6.5;
 
@@ -47,14 +43,32 @@ export class Carry {
   readonly #still = matchMedia('(prefers-reduced-motion: reduce)');
   readonly #drawn = new Matrix4();
   #drawnFov = 0;
+  /** The eye on its way between the two, in the same space. */
+  readonly #now: CameraPose = { position: new Vector3(), quaternion: new Quaternion(), fov: 34 };
+  #descent: Descent | undefined;
+  /** The desk's share of that eye, 0 to 1. */
+  #near: number;
+  /** Where the desk stands, in world space. */
+  readonly #place = new Vector3();
   /** Until the cabinet need not move any more, s. */
   #moving = Infinity;
   #changed = true;
 
-  /** @param seated the reader has been at the desk all along */
-  constructor(stage: LibraryStage, desk: WritingDesk, seated = false) {
+  /**
+   * @param front the plane that open drawers do not reach beyond
+   * @param seated the reader has been at the desk all along
+   */
+  constructor(
+    stage: LibraryStage,
+    desk: WritingDesk,
+    front: { out: Vector3; distance: number },
+    seated = false,
+  ) {
     this.#stage = stage;
     this.#desk = desk;
+    this.#near = Number(seated);
+    desk.standBefore(front, stage.camera);
+    desk.getWorldPosition(this.#place);
     this.#home = { position: new Vector3(), quaternion: new Quaternion(), fov: stage.camera.fov };
     this.#eye.aspect = stage.camera.aspect;
     const rig = (this.#rig = new CameraRig(this.#eye, (view, aspect, book, side) =>
@@ -68,7 +82,6 @@ export class Carry {
     this.#lookHome();
     rig.setView('desk', true);
     if (seated) this.#moving = 0;
-    else rig.arriveFrom(this.#home, Infinity);
     const isStill = () => this.still;
     this.views = {
       get still() {
@@ -86,15 +99,45 @@ export class Carry {
         rig.reframe();
       },
       controls: this.#controls,
-      arriveFrom: (_, seconds) => {
-        rig.arriveFrom(this.#home, seconds);
-        this.#moving = seconds + AFTER;
-      },
-      leaveTo: (_, seconds) => {
-        rig.leaveTo(this.#home, seconds);
-        this.#moving = Infinity;
-      },
     };
+  }
+
+  /** The way of a notebook down to the desk or back up, for `ReadingSession`. */
+  readonly voyage = (
+    away: ClosedBookPose,
+    stage: ClosedBookPose,
+    direction: 'arrive' | 'leave',
+  ): Descent => {
+    this.#moving = Infinity;
+    const under = this.#descent;
+    if (direction === 'leave' && under && !under.done) {
+      under.turnBack();
+      return under;
+    }
+    const eyes = { home: this.#home, desk: this.#eye, now: this.#now };
+    const descent = (this.#descent = new Descent({ away, stage }, eyes));
+    if (direction === 'leave') {
+      descent.finish();
+      descent.turnBack();
+    }
+    return descent;
+  };
+
+  /**
+   * How a notebook on its way back is held before the eye at the cabinet, in world space, if it is brought from there to
+   * its place.
+   */
+  set hand(pose: ClosedBookPose | undefined) {
+    if (!this.#descent) return;
+    scratch.copy(this.#desk.bookAnchor.matrixWorld).invert();
+    this.#descent.hand = pose && transformPose(copyPose(pose, newPose()), scratch);
+  }
+
+  /** Has the notebook get to where it is going sooner. False if it is on no way. */
+  hurry(): boolean {
+    if (!this.#descent || this.#descent.done) return false;
+    this.#descent.hurry();
+    return true;
   }
 
   /** Has the reader bend over the shut notebook, to write on its cover. */
@@ -133,43 +176,29 @@ export class Carry {
     else if (this.#desk.step(dt)) this.#changed = true;
     this.#moving -= dt;
     const rig = this.#rig;
+    const descent = this.#descent;
+    if (descent && !descent.done) {
+      if (this.#still.matches) descent.finish();
+      else descent.advance(dt);
+      if (descent.done && !descent.leaving) this.#moving = AFTER;
+    }
     rig.still = this.#still.matches;
     rig.intent = !this.#controls.enabled;
     rig.hushed = rig.view !== 'desk';
     rig.update(dt);
-    this.#place();
+    this.#lookOn();
   }
 
-  /** Turns the eye to the notebook on its way, if it is about to lose sight of it. Call it with where that is now. */
+  /** Has the lamp's light go with the notebook. Call it with where that is now. */
   follow(notebook: Vector3): void {
-    const { away } = this.#rig;
-    if (away <= 0 || away >= 1) return;
-    const { camera } = this.#stage;
-    const { smoothstep, degToRad, clamp } = MathUtils;
-    const share = smoothstep(away, 0, ENDS) * smoothstep(1 - away, 0, ENDS);
-    seen.copy(notebook);
-    camera.worldToLocal(seen);
-    const distance = Math.max(1, -seen.z);
-    const up = Math.tan(degToRad(camera.fov / 2)) * IN_SIGHT;
-    const beyond = (slope: number, limit: number) =>
-      Math.atan(slope) - Math.atan(clamp(slope, -limit, limit));
-    turn.setFromEuler(
-      angles.set(
-        share * beyond(seen.y / distance, up),
-        -share * beyond(seen.x / distance, up * camera.aspect),
-        0,
-        'YXZ',
-      ),
-    );
-    camera.quaternion.multiply(turn);
-    camera.updateMatrixWorld();
+    this.#desk.carried = this.#near < 1 ? notebook : undefined;
   }
 
   /** @param moved whether the notebook has */
   draw(dt: number, moved: boolean): void {
     if (moved || this.#changed || this.needsShelf) this.#desk.redrawShadows();
     this.#changed = false;
-    this.#stage.render(dt, true, 1 - this.#rig.away);
+    this.#stage.render(dt, true, this.#near);
     this.#drawn.copy(this.#stage.camera.matrixWorld);
     this.#drawnFov = this.#stage.camera.fov;
   }
@@ -181,12 +210,16 @@ export class Carry {
     this.#eye.updateProjectionMatrix();
     this.#rig.reframe(true);
     this.#rig.update(0);
-    this.#place();
+    // The cabinets may have been arranged anew.
+    this.#desk.standAt(this.#place);
+    this.#lookOn();
     this.#changed = true;
   }
 
   dispose(): void {
     this.#controls.dispose();
+    this.#desk.standAside();
+    this.#desk.carried = undefined;
     const { camera } = this.#stage;
     camera.fov = this.#home.fov;
     camera.updateProjectionMatrix();
@@ -200,12 +233,28 @@ export class Carry {
     scratch.decompose(this.#home.position, this.#home.quaternion, scale);
   }
 
-  #place(): void {
+  /** Finds the eye between the cabinet's and the reader's own, and gives it to the camera. */
+  #lookOn(): void {
     const { camera } = this.#stage;
-    scratch.multiplyMatrices(this.#desk.bookAnchor.matrixWorld, this.#eye.matrixWorld);
+    const eye = this.#eye;
+    const home = this.#home;
+    const now = this.#now;
+    now.position.copy(eye.position);
+    now.quaternion.copy(eye.quaternion);
+    now.fov = eye.fov;
+    if (this.#descent) {
+      const { along, up } = this.#descent.toward;
+      now.position.lerpVectors(home.position, eye.position, along);
+      now.position.y = MathUtils.lerp(home.position.y, eye.position.y, up);
+      now.quaternion.slerpQuaternions(home.quaternion, eye.quaternion, along);
+      now.fov = MathUtils.lerp(home.fov, eye.fov, along);
+      this.#near = along;
+    }
+    scratch.compose(now.position, now.quaternion, unit);
+    scratch.premultiply(this.#desk.bookAnchor.matrixWorld);
     scratch.decompose(camera.position, camera.quaternion, scale);
-    if (camera.fov !== this.#eye.fov) {
-      camera.fov = this.#eye.fov;
+    if (camera.fov !== now.fov) {
+      camera.fov = now.fov;
       camera.updateProjectionMatrix();
     }
     camera.updateMatrixWorld();
@@ -272,8 +321,6 @@ function frameCover(aspect: number, { pageWidth: w, pageHeight: h }: BookExtent)
   );
 }
 
-const seen = new Vector3();
-const angles = new Euler();
-const turn = new Quaternion();
+const unit = new Vector3(1, 1, 1);
 const scratch = new Matrix4();
 const scale = new Vector3();

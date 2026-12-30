@@ -18,10 +18,10 @@ import {
 } from 'three';
 
 /** Of its top, cm. */
-const TOP = { width: 420, depth: 120, thickness: 4, boards: 4 };
+export const TOP = { width: 420, depth: 120, thickness: 4, boards: 4 };
 const HEIGHT = 74;
-/** Where a notebook is read: far enough from the middle for a folder to lie open there. */
-const PLACE = new Vector3(-128, 0, 6);
+/** Where a notebook is read. */
+export const PLACE = new Vector3(-128, 0, 6);
 /** From the spine of the notebook. */
 const LAMP = { x: -19.2, z: 0, turn: 1.5, scale: 0.53 };
 /** Even on both pages, whose left upper corner is below it. Shadows are those of what is lower than the glass. */
@@ -33,19 +33,27 @@ const LIGHT = {
 };
 /** What there is of the lamp from side to side, from behind to the front and up, from the spine of the notebook, cm. */
 export const LAMP_BOX = new Box3(new Vector3(-25.6, 0, -7.1), new Vector3(-13.6, 20, 7.3));
-/** For an open folder, from behind on the right; the lamp is out of its reach. */
-const OVERHEAD = new Vector3(46, 105, -52);
-const FOLDER_LIGHT: Beam = {
-  from: new Vector3(),
-  to: new Vector3(),
+/** The one light serves an open folder too, wherever that hangs, and goes along with a notebook that is carried. */
+const FOLDER_LIGHT = {
   color: new Color('#ffe2b8'),
-  intensity: 42_000,
   angle: 0.62,
   penumbra: 0.8,
   decay: 2,
   near: 30,
   far: 220,
+  intensity: 48_000,
 };
+const PAGE_LIGHT = {
+  color: new Color(1, 0.86, 0.67),
+  angle: 0.74,
+  penumbra: 0.95,
+  decay: 1.5,
+  near: LIGHT.near,
+  far: LIGHT.far,
+  intensity: 1650,
+};
+/** The desk stands this far behind open drawers, what is seen of them, and an open folder, cm. */
+const ROOM = { drawers: 12, picture: 3, folder: 4 };
 /** How light the room is with the sun in it: `environmentIntensity`. */
 const DAY = 0.7;
 const PEN = { x: 21, z: 1, turn: 0.13 };
@@ -56,8 +64,41 @@ const FINE = 1024;
 /** The lamp is out of reach from further away than this, cm. */
 const REACH = 190;
 
+/**
+ * Where the back edge of a desk is that stands as close as it can behind open drawers without being seen: how far along
+ * `out`.
+ *
+ * @param front the plane that open drawers do not reach beyond
+ * @param top height of the desk
+ */
+export function edgeBehind(
+  front: { out: Vector3; distance: number },
+  camera: PerspectiveCamera,
+  top: number,
+): number {
+  const edge = front.distance + ROOM.drawers;
+  const eye = camera.getWorldPosition(new Vector3());
+  // Along the lower edge of the picture.
+  const ray = new Vector3(0, -1, 0.5).unproject(camera).sub(eye);
+  if (eye.y <= top || ray.y >= 0) return edge;
+  eye.addScaledVector(ray, (top - eye.y) / ray.y);
+  return Math.max(edge, eye.dot(front.out) + ROOM.picture);
+}
+
+interface Hanging {
+  share: number;
+  /** Its middle: x to the right, y up the page, z out of it. */
+  pose: { position: Vector3; quaternion: Quaternion };
+  size: { width: number; height: number };
+  light: { from: Vector3; to: Vector3 };
+}
+
 /** The room that the desk stands in. */
 export interface DeskSurroundings {
+  /** A folder that hangs open in the air, how much of it there is, and where a lamp for it should be. */
+  readonly hanging?: Hanging;
+  /** Set from here: 1 if the room should be as light as it is without a folder. */
+  awake?: number;
   /** Holds its lights: the sun through the windows, and a lamp in the evening. */
   readonly object: Object3D;
   readonly environment: Texture | null;
@@ -76,7 +117,7 @@ export interface WritingDeskOptions {
 
 /**
  * A long desk in the room of the cabinets, with a banker's lamp, a pen and a place to read and write at. Its top is at
- * y = 0, its front toward +z, and in the middle there is room for an open folder.
+ * y = 0, its front toward +z.
  */
 export class WritingDesk extends Group {
   readonly lamp: BankersLamp;
@@ -84,6 +125,15 @@ export class WritingDesk extends Group {
   /** The spine of the open notebook goes here. */
   readonly bookAnchor = new Group();
   surroundings: DeskSurroundings | undefined;
+  /** Where in the world a notebook is that is on its way to or from the desk. */
+  carried: Vector3 | undefined;
+  readonly #beam: Beam = {
+    ...FOLDER_LIGHT,
+    color: new Color(),
+    intensity: 0,
+    from: new Vector3(),
+    to: new Vector3(),
+  };
   readonly #wood: DeskWood;
   readonly #options: WritingDeskOptions;
   readonly #abort = new AbortController();
@@ -126,6 +176,50 @@ export class WritingDesk extends Group {
   }
 
   /**
+   * Comes up behind a reader who stands at an open drawer, out of the picture, for the way to it to be short.
+   *
+   * @param front the plane that open drawers do not reach beyond
+   */
+  standBefore(
+    { out, distance }: { out: Vector3; distance: number },
+    camera: PerspectiveCamera,
+  ): void {
+    const table = this.parent!;
+    table.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    const eye = camera.getWorldPosition(new Vector3());
+    const top = table.getWorldPosition(new Vector3()).y;
+    let edge = edgeBehind({ out, distance }, camera, top);
+    const { hanging } = this.surroundings ?? {};
+    if (hanging && hanging.share > 0) {
+      const { pose, size } = hanging;
+      const near = new Vector3(0, -size.height / 2, 0).applyQuaternion(pose.quaternion);
+      edge = Math.max(edge, near.add(pose.position).dot(out) + ROOM.folder);
+    }
+    const across = new Vector3().crossVectors(UP, out);
+    const at = new Vector3(0, top, 0)
+      .addScaledVector(out, edge + TOP.depth / 2)
+      .addScaledVector(across, eye.dot(across) - PLACE.x);
+    this.standAt(at);
+  }
+
+  /** @param at the middle of its top, in world space */
+  standAt(at: Vector3): void {
+    this.parent!.updateWorldMatrix(true, false);
+    this.parent!.worldToLocal(this.position.copy(at));
+    this.updateMatrixWorld(true);
+    this.redrawShadows();
+  }
+
+  /** Goes back to where it is out of the way. */
+  standAside(): void {
+    if (this.surroundings) this.surroundings.awake = 0;
+    this.position.set(0, 0, 0);
+    this.updateMatrixWorld(true);
+    this.redrawShadows();
+  }
+
+  /**
    * Has the scene that it stands in light what lies on it as the room does, and the lamp, by way of the paper.
    *
    * @param near 1 for a reader who sits at it, whose eyes are used to the lamp; 0 for one before the cabinets
@@ -133,23 +227,13 @@ export class WritingDesk extends Group {
   light(scene: Scene, near: number): void {
     const { surroundings, lamp } = this;
     if (!surroundings) return;
+    surroundings.awake = near;
     this.#shadeFromRoom();
     lamp.room.daylight = Math.min(1, surroundings.environmentIntensity / DAY);
     scene.environment = surroundings.environment;
-    this.localToWorld(FOLDER_LIGHT.from.copy(OVERHEAD));
-    this.getWorldPosition(FOLDER_LIGHT.to);
-    // In the evening the room adds next to nothing.
-    FOLDER_LIGHT.intensity = MathUtils.lerp(
-      54_000,
-      42_000,
-      Math.min(1, surroundings.environmentIntensity / 0.7),
-    );
-    lamp.lend(FOLDER_LIGHT, 1 - MathUtils.smoothstep(near, 0.2, 0.8));
+    this.#aim(near);
     const sitting = surroundings.environmentIntensity * 0.5 + 0.12 * lamp.level;
-    // What is carried from the one to the other passes through the light of neither.
-    const between = 1 + 1.8 * near * (1 - near);
-    scene.environmentIntensity =
-      MathUtils.lerp(surroundings.environmentIntensity, sitting, near) * between;
+    scene.environmentIntensity = MathUtils.lerp(surroundings.environmentIntensity, sitting, near);
   }
 
   /** Call when what `light` was for is drawn. */
@@ -189,6 +273,46 @@ export class WritingDesk extends Group {
     this.pen.dispose();
     this.traverse((object) => object instanceof Mesh && object.geometry.dispose());
     this.#wood.dispose();
+  }
+
+  /** Lights the folder, the page, or on the way between them the notebook, always as brightly as either end does. */
+  #aim(near: number): void {
+    const { lamp, carried } = this;
+    const { smoothstep, lerp } = MathUtils;
+    const { hanging } = this.surroundings!;
+    const shown = hanging?.share ?? 0;
+    const beam = this.#beam;
+    const before = [beam.from.clone(), beam.to.clone()] as const;
+    const page = {
+      from: this.bookAnchor.localToWorld(LIGHT.from.clone()),
+      to: this.bookAnchor.localToWorld(LIGHT.to.clone()),
+    };
+    const folder = hanging && shown > 0 ? hanging.light : page;
+
+    if (carried) {
+      beam.to.lerpVectors(folder.to, carried, smoothstep(near, 0, 0.35));
+      // No nearer to the notebook while that is over the desk than when it lies there.
+      page.from.y += carried.y - page.to.y;
+      page.to.y = carried.y;
+      beam.to.lerp(page.to, smoothstep(near, 0.6, 1));
+    } else beam.to.lerpVectors(folder.to, page.to, near);
+    const over = folder.from.clone().sub(folder.to);
+    const overPage = page.from.sub(page.to);
+    const onFolder = (shown * FOLDER_LIGHT.intensity) / over.length() ** FOLDER_LIGHT.decay;
+    const onPage = (lamp.level * PAGE_LIGHT.intensity) / overPage.length() ** PAGE_LIGHT.decay;
+    over.lerp(overPage, near);
+    beam.from.addVectors(beam.to, over);
+
+    beam.color.lerpColors(FOLDER_LIGHT.color, PAGE_LIGHT.color, near);
+    for (const key of ['angle', 'penumbra', 'decay', 'near', 'far'] as const)
+      beam[key] = lerp(FOLDER_LIGHT[key], PAGE_LIGHT[key], near);
+    beam.intensity = lerp(onFolder, onPage, near) * over.length() ** beam.decay;
+    lamp.lend(beam, 1);
+    if (
+      beam.intensity > 0 &&
+      before[0].distanceTo(beam.from) + before[1].distanceTo(beam.to) > 1e-3
+    )
+      this.redrawShadows();
   }
 
   /**
