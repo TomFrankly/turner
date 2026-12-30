@@ -24,8 +24,16 @@ import { merge, turned, worn } from './turning.ts';
 const SHADE = { half: 12.9, radius: 6.9, flat: 0.84, y: 29.5, z: 3.2, tilt: 0.16, square: 0.42 };
 /** How far the glass goes on below its widest part, radians. */
 const SKIRT = 0.16;
-/** Seconds for a tap on the chain. */
-const TUG = 0.32;
+/**
+ * From the hand on the chain until the switch clacks and the light changes, s. By then the chain is back up. It is what is
+ * heard: `CHAIN` in the sounds of `@turner/reading` begins to let go after 0.2 s, and the clack is 0.12 s into that.
+ */
+export const CLACK = 0.32;
+/** The hand draws the chain down, and lets it go, each from one time to another, s. */
+const DRAWN = [0.03, 0.15] as const;
+const BACK = [0.2, CLACK] as const;
+/** How fast the bulb follows, 1/s. */
+const BULB = 30;
 
 const INTENSITY = 1650;
 const DECAY = 1.5;
@@ -76,7 +84,9 @@ export class BankersLamp extends Group {
   /** Around the chain, which is too thin to be pointed at. */
   readonly #reach: Mesh;
   readonly #lit = new Spring(1);
-  #tug = 0;
+  #on = true;
+  /** Since the hand took hold of the chain, s. */
+  #pulled = CLACK;
 
   constructor(options: BankersLampOptions) {
     super();
@@ -122,8 +132,9 @@ export class BankersLamp extends Group {
     this.#shine();
   }
 
+  /** Whether it is to burn, also while the chain is still being pulled. */
   get on(): boolean {
-    return this.#lit.goal > 0;
+    return this.#on;
   }
 
   /** How brightly it burns just now, 0 to 1. */
@@ -133,10 +144,13 @@ export class BankersLamp extends Group {
 
   /** @param options.immediate without the time that it takes to go on or off */
   switch(on: boolean, options: { immediate?: boolean } = {}): void {
-    if (on !== this.on && !options.immediate) this.#tug = TUG;
-    this.#lit.goal = on ? 1 : 0;
-    if (options.immediate) this.#lit.snap();
-    this.#shine();
+    if (options.immediate) {
+      this.#pulled = CLACK;
+      this.#hang();
+      this.#lit.snap(on ? 1 : 0);
+      this.#shine();
+    } else if (on !== this.#on) this.#pulled = 0;
+    this.#on = on;
   }
 
   /**
@@ -172,11 +186,16 @@ export class BankersLamp extends Group {
   /** True while there is something new to see. */
   step(dt: number): boolean {
     const lit = this.#lit;
-    if (lit.value === lit.goal && this.#tug === 0) return false;
-    lit.step(dt, 16);
+    if (lit.value === lit.goal && this.#pulled >= CLACK) return false;
+    const before = Math.max(0, CLACK - this.#pulled);
+    this.#pulled = Math.min(CLACK, this.#pulled + dt);
+    this.#hang();
+    lit.step(Math.min(dt, before), BULB);
+    if (dt >= before) {
+      lit.goal = this.#on ? 1 : 0;
+      lit.step(dt - before, BULB);
+    }
     if (Math.abs(lit.value - lit.goal) < 0.002) lit.snap();
-    this.#tug = Math.max(0, this.#tug - dt);
-    this.#chain.position.y = SHADE.y - 1 - 1.1 * Math.sin((this.#tug / TUG) * Math.PI);
     this.#shine();
     return true;
   }
@@ -220,6 +239,12 @@ export class BankersLamp extends Group {
     light.color.setRGB(1, 0.86, 0.67);
     [light.angle, light.penumbra, light.decay] = [0.74, 0.95, DECAY];
     [camera.near, camera.far] = [near, far];
+  }
+
+  #hang(): void {
+    const { smoothstep } = MathUtils;
+    const drawn = smoothstep(this.#pulled, ...DRAWN) - smoothstep(this.#pulled, ...BACK);
+    this.#chain.position.y = SHADE.y - 1 - 1.1 * drawn;
   }
 
   #shine(): void {

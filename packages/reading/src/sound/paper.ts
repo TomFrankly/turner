@@ -53,7 +53,7 @@ const FURNITURE = {
 
 /**
  * The chain of a lamp to the left: when the hand draws it and when it is let go, s after the click. The switch
- * clacks some 0.12 s into the second, just as the chain is back up; see `TUG` in `BankersLamp`.
+ * clacks some 0.12 s into the second, just as the chain is back up; see `CLACK` in `BankersLamp`.
  */
 const CHAIN = { draw: 0.03, release: 0.2, level: 0.24, brightness: 7000, side: -0.7 };
 
