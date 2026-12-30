@@ -47,12 +47,13 @@ export class WrittenCard {
     this.stale = true;
   }
 
-  /** Returns true if it looks different. */
+  /** @param hasPlace where there is no icon, there is a place for one @returns true if it looks different */
   update(
     dt: number,
     renderer: WebGLRenderer,
     drawer: Pick<DrawerPlan, 'icon' | 'color' | 'count'> | undefined,
     picture?: CoverImage,
+    hasPlace = false,
   ): boolean {
     const { draft } = this;
     if (!draft) return false;
@@ -62,16 +63,18 @@ export class WrittenCard {
     if (before === after && !this.stale) return false;
     this.stale = false;
     const color = draft.color ?? drawer?.color;
+    const icon = draft.icon ?? drawer?.icon;
     const card = {
       title: draft.text,
       ...(drawer && { count: drawer.count }),
-      ...(drawer?.icon && { icon: drawer.icon }),
+      ...(icon && { icon }),
       ...(color && { color }),
     };
     this.sheet.paint(renderer, 0, (ctx, area) => {
       this.layout = paintCard(ctx, area, card, picture, {
         selection: draft.selection,
         caret: after % 2 === 0,
+        hasPlace,
       });
     });
     this.sheet.flush(renderer);

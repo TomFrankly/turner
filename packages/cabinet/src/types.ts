@@ -1,5 +1,5 @@
 import type { Pose } from '@turner/shelf';
-import type { BookSize, ShelfBook } from '@turner/core';
+import type { BookIcon, BookSize, ShelfBook } from '@turner/core';
 import type { NotebookDimensions } from '@turner/cover';
 import type { Filing } from '@turner/library';
 import type { Quality } from '@turner/scene';
@@ -34,6 +34,10 @@ export interface CabinetSceneOptions {
   canMakeDrawers?: boolean;
   /** Offers the card of the open drawer, to be written anew. */
   canRename?: boolean;
+  /** Offers the icon of a card that is being written on, or a place for one. */
+  canSetIcons?: boolean;
+  /** Drawers of tags have a menu: see `menu` of `CabinetBrowserEventMap`. */
+  hasMenus?: boolean;
   /**
    * To read at: its top at y = 0, front toward +z. It is put into `CabinetScene.table`. Whoever has one also lights open
    * folders, as `CabinetScene.hanging` says; otherwise there is a lamp for them. Disposing of it is up to the caller.
@@ -86,6 +90,16 @@ export interface LabelDraft {
   selection: readonly [from: number, to: number];
   /** CSS colour of the stripe. By default that of the drawer. */
   color?: string;
+  /** By default that of the drawer. */
+  icon?: BookIcon;
+}
+
+/** A part of the picture, in CSS pixels of the window. */
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 /** A notebook in the hand, or on its way there. The counterpart of `TakenBook` in `@turner/shelf`. */
@@ -123,8 +137,16 @@ export interface CabinetEventMap {
   hover: { what: CabinetTarget | null; label: string; book: ShelfBook | null; anchor: Vector3 };
   take: { book: ShelfBook };
   putback: { book: ShelfBook };
-  /** Something heavy moves: for sounds. `strength` is 0 to 1. */
-  motion: { kind: 'pull' | 'stop' | 'push' | 'shut' | 'folder' | 'riffle'; strength: number };
+  /**
+   * Something moves: for sounds. `strength` is 0 to 1. `duration` in seconds: of `folder-home` from when a folder
+   * goes in between its neighbours until it stands, and of `shuffle` from when a notebook is drawn out of the pile, as
+   * somebody points at it in the list, until it lies on top.
+   */
+  motion: {
+    kind: 'pull' | 'stop' | 'push' | 'shut' | 'folder' | 'folder-home' | 'riffle' | 'shuffle';
+    strength: number;
+    duration?: number;
+  };
 }
 
 export interface CabinetBrowserEventMap {
@@ -142,6 +164,13 @@ export interface CabinetBrowserEventMap {
    * focused at once brings up the keyboard of a phone.
    */
   label: { drawerId: string | null };
+  /**
+   * The reader asks what can be done with a drawer: with the other mouse button, a long press, or the keyboard. `x` and
+   * `y` are CSS pixels of the window.
+   */
+  menu: { drawerId: string; x: number; y: number; by: 'mouse' | 'touch' | 'keys' };
+  /** A click on the icon of the card that is being written on, or on the place for one. */
+  icon: { drawerId: string | null };
   /** While a draft is on the card: a click into it, or a drag over it. `anchor` is where the drag began. */
   caret: { anchor: number; offset: number };
 }

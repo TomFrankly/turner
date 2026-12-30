@@ -5,6 +5,7 @@ export { BLANK_NOTE } from './notes.ts';
 export type { Hanging } from './folder-light.ts';
 export type { NotebookArt } from './notes.ts';
 export type {
+  Box,
   CabinetBrowserEventMap,
   CabinetEventMap,
   CabinetItem,

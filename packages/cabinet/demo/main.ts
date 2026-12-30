@@ -30,6 +30,10 @@ function contents() {
   return { filing: file(notes, tags), books: notes.map(({ book }) => book) };
 }
 
+/** One after the other at each click on the icon of a card. */
+const ICONS = ['🌻', '🧭', '🎻', '🫖'];
+/** Chosen for the card that is being written on. */
+let icon: string | undefined;
 let stage = open();
 
 function open(): CabinetStage {
@@ -44,6 +48,8 @@ function open(): CabinetStage {
     canMakeNotes: make.checked,
     canMakeDrawers: make.checked,
     canRename: make.checked,
+    canSetIcons: make.checked,
+    hasMenus: make.checked,
   });
   Object.assign(window, { stage: made });
   made.cabinet.addEventListener('hover', ({ what, label }) => {
@@ -66,6 +72,18 @@ function open(): CabinetStage {
     label.value = made.cabinet.filing.drawers.find(({ id }) => id === drawerId)?.title ?? '';
     label.focus({ preventScroll: true });
     label.select();
+    icon = undefined;
+    draw(drawerId);
+  });
+  // There is only one thing to do here.
+  made.browser.addEventListener('menu', ({ drawerId }) => made.browser.write(drawerId));
+  made.browser.addEventListener('icon', ({ drawerId }) => {
+    const emoji = ICONS[(ICONS.indexOf(icon ?? '') + 1) % ICONS.length]!;
+    icon = emoji;
+    if (drawerId !== null) {
+      tags = tags.map((tag) => (tag.id === drawerId ? { ...tag, icon: { emoji } } : tag));
+      refill();
+    }
     draw(drawerId);
   });
   made.browser.addEventListener('caret', ({ anchor, offset }) => {
@@ -100,7 +118,12 @@ function refill(): void {
 function draw(drawerId: string | null): void {
   const { value, selectionStart, selectionEnd } = label;
   const selection: [number, number] = [selectionStart ?? 0, selectionEnd ?? 0];
-  stage.cabinet.setLabelDraft({ drawerId, text: value, selection });
+  stage.cabinet.setLabelDraft({
+    drawerId,
+    text: value,
+    selection,
+    ...(icon && { icon: { emoji: icon } }),
+  });
 }
 
 document.addEventListener('selectionchange', () => {
@@ -122,7 +145,7 @@ label.addEventListener('keydown', (event) => {
   const id = drawerId ?? `tag-new-${tags.length}`;
   tags =
     drawerId === null
-      ? [...tags, { id, title }]
+      ? [...tags, { id, title, ...(icon && { icon: { emoji: icon } }) }]
       : tags.map((tag) => (tag.id === id ? { ...tag, title } : tag));
   refill();
   cabinet.setLabelDraft(null);
@@ -149,6 +172,7 @@ form.addEventListener('change', ({ target }) => {
   else if (name === 'make') {
     const { cabinet } = stage;
     cabinet.canMakeNotes = cabinet.canMakeDrawers = cabinet.canRename = make.checked;
+    cabinet.canSetIcons = cabinet.hasMenus = make.checked;
   } else {
     ({ notes, tags } = invented());
     refill();

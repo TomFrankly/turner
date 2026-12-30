@@ -13,9 +13,11 @@ import {
 } from 'three';
 import type { BookSize, ShelfBook } from '@turner/core';
 import { type CabinetScene, sameTarget } from './cabinet-scene.ts';
+import { CARD } from './joinery.ts';
 import { CABINET, TRAY, type Viewport } from './layout.ts';
 import { BLANK_NOTE } from './notes.ts';
 import type {
+  Box,
   CabinetBrowserEventMap,
   CabinetItem,
   CabinetPlace,
@@ -46,6 +48,10 @@ export interface CabinetBrowserOptions {
 /** Travel in pixels that turns a click into a drag, and a drag across into a swipe. */
 const DRAG = 6;
 const SWIPE = 56;
+/** How long a finger rests on a drawer until its menu comes, ms: a little before a browser would act on it. */
+const LONG_PRESS = 450;
+/** After the menu has been asked for in another way a browser may still ask for its own, ms. */
+const ECHO = 1000;
 /** How far fingers spread or close, or a wheel turns with the control key, for a level up or down. */
 const PINCH = Math.log(1.28);
 /** Pause after which a wheel begins a new gesture, ms. Longer than between the events of a trackpad running out. */
@@ -94,7 +100,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private readonly sway = { x: new Spring(0), y: new Spring(0) };
 
   private readonly pointers = new Map<number, Vector2>();
-  private pressed: { at: Vector2; moved: boolean; last: number } | null = null;
+  private pressed: { at: Vector2; moved: boolean; last: number; isTouch?: boolean } | null = null;
   private spread = 0;
   /** How far the present pinch or turn of the wheel has got, whether it has led anywhere, and when it was last felt. */
   private turned = 0;
@@ -112,6 +118,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private filing: unknown;
   /** Where in the text of a card a drag over it began. */
   private anchor: number | null = null;
+  /** Of a finger that may be resting on a drawer. */
+  private resting: ReturnType<typeof setTimeout> | undefined;
+  /** When a menu was last asked for by a finger or the keyboard, ms. */
+  private asked = -Infinity;
 
   constructor(options: CabinetBrowserOptions) {
     super();
@@ -122,7 +132,12 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     this.filing = this.cabinet.filing;
     this.camera.fov = FIELD_OF_VIEW;
     if (!this.element.hasAttribute('tabindex')) this.element.tabIndex = 0;
-    this.element.style.touchAction = 'none';
+    const { style } = this.element;
+    style.touchAction = 'none';
+    // A long press is not to select anything, or to bring up what a browser offers for pictures.
+    style.userSelect = 'none';
+    style.setProperty('-webkit-user-select', 'none');
+    style.setProperty('-webkit-touch-callout', 'none');
     this.listen();
     this.resize();
     this.home(true);
@@ -317,6 +332,61 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return this.offsetUnder();
   }
 
+  /** The drawer at a point in the window, in CSS pixels, if it may have a menu. */
+  drawerUnder(clientX: number, clientY: number): string | null {
+    const box = this.element.getBoundingClientRect();
+    const at = new Vector2(
+      ((clientX - box.left) / this.viewport.width) * 2 - 1,
+      1 - ((clientY - box.top) / this.viewport.height) * 2,
+    );
+    this.raycaster.setFromCamera(at, this.camera);
+    const target = this.cabinet.pick(this.raycaster);
+    if (target?.kind !== 'drawer' && target?.kind !== 'label') return null;
+    const { drawerId } = target;
+    return drawerId !== null && this.cabinet.hasMenu(drawerId) ? drawerId : null;
+  }
+
+  /**
+   * Asks for the menu of a drawer as the keyboard does: by default of the one that has the focus, or else is open.
+   * False if there is none.
+   */
+  openMenu(drawerId?: string): boolean {
+    const { focused, at, cabinet } = this;
+    const its = focused?.kind === 'drawer' || focused?.kind === 'label' ? focused.drawerId : null;
+    const id = drawerId ?? its ?? (at.level === 'room' ? null : at.drawerId);
+    if (id === null || !this.isFree || !cabinet.hasMenu(id)) return false;
+    const card = this.cardOnScreen(id)?.card;
+    if (!card) return false;
+    // The card of an open drawer can be below the picture.
+    const box = this.element.getBoundingClientRect();
+    const x = MathUtils.clamp(card.left + 0.2 * card.width, box.left, box.right);
+    const y = MathUtils.clamp(card.top + 0.8 * card.height, box.top, box.bottom);
+    this.askMenu(id, x, y, 'keys');
+    return true;
+  }
+
+  /**
+   * Where the card of a drawer is in the window, and its icon or the place for one, in the present picture. Null stands
+   * for the drawer that is being given its first name.
+   */
+  cardOnScreen(drawerId: string | null): { card: Box; icon: Box } | null {
+    const { at, cabinet } = this;
+    const slot = at.level === 'label' ? at.slot : undefined;
+    const middle = cabinet.cardOf({ drawerId, ...(slot !== undefined && { slot }) });
+    if (!middle) return null;
+    const { width, height } = CARD;
+    const icon = cabinet.iconOf(drawerId);
+    return {
+      card: this.boxOf(middle, {
+        left: -width / 2,
+        right: width / 2,
+        top: height / 2,
+        bottom: -height / 2,
+      }),
+      icon: this.boxOf(middle, icon),
+    };
+  }
+
   /** Goes to the folder that a note is in, by default in the drawer that is open if it is there. */
   show(bookId: string, options: { drawerId?: string; immediate?: boolean } = {}): void {
     const place = this.cabinet.placeOf(bookId, options.drawerId);
@@ -416,6 +486,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   }
 
   dispose(): void {
+    clearTimeout(this.resting);
     this.abort.abort();
   }
 
@@ -540,13 +611,53 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return this.cabinet.offsetUnder(this.raycaster, beyond);
   }
 
+  private onIcon(): boolean {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    return this.cabinet.onIcon(this.raycaster);
+  }
+
+  /** @param sides from the middle of a card, cm */
+  private boxOf(
+    middle: Vector3,
+    sides: { left: number; right: number; top: number; bottom: number },
+  ): Box {
+    const { left: x, top: y } = this.element.getBoundingClientRect();
+    const { width, height } = this.viewport;
+    const corners = [sides.left, sides.right].flatMap((across) =>
+      [sides.top, sides.bottom].map((up) => {
+        const at = this.cabinet.object.localToWorld(
+          new Vector3(middle.x + across, middle.y + up, middle.z),
+        );
+        at.project(this.camera);
+        return [x + ((at.x + 1) / 2) * width, y + ((1 - at.y) / 2) * height] as const;
+      }),
+    );
+    const [xs, ys] = [corners.map(([at]) => at), corners.map(([, at]) => at)];
+    const [left, top] = [Math.min(...xs), Math.min(...ys)];
+    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+  }
+
+  /** Whether the reader neither holds nor writes anything. */
+  private get isFree(): boolean {
+    return !this.held && this.at.level !== 'label';
+  }
+
+  private askMenu(drawerId: string, x: number, y: number, by: 'mouse' | 'touch' | 'keys'): void {
+    this.drift = 0;
+    // What is still pressed neither chooses nor moves anything any more.
+    this.pressed = null;
+    if (by !== 'mouse') this.asked = performance.now();
+    this.dispatchEvent({ type: 'menu', drawerId, x, y, by });
+  }
+
   private trace(): void {
     if (!this.pointing) {
       if (!this.focused) this.cabinet.hover(null);
       return;
     }
     if (this.at.level === 'label') {
-      this.element.style.cursor = this.offsetUnder() === null ? '' : 'text';
+      const beside = this.offsetUnder() === null ? '' : 'text';
+      this.element.style.cursor = this.onIcon() ? 'pointer' : beside;
       return;
     }
     const target = this.offered(this.aim());
@@ -569,7 +680,8 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
 
   private click(): void {
     if (this.at.level === 'label') {
-      if (this.offsetUnder() === null) this.dispatchEvent({ type: 'dismiss' });
+      if (this.onIcon()) this.dispatchEvent({ type: 'icon', drawerId: this.at.drawerId });
+      else if (this.offsetUnder() === null) this.dispatchEvent({ type: 'dismiss' });
       return;
     }
     const target = this.aim();
@@ -680,10 +792,12 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       this.drift = 0;
       if (this.pointers.size === 1) {
         this.pressed = { at, moved: false, last: event.timeStamp };
-        this.anchor = this.at.level === 'label' ? this.offsetUnder() : null;
+        this.anchor = this.at.level === 'label' && !this.onIcon() ? this.offsetUnder() : null;
+        if (event.pointerType !== 'mouse') this.rest(event);
         if (this.anchor !== null)
           this.dispatchEvent({ type: 'caret', anchor: this.anchor, offset: this.anchor });
       } else if (this.pressed) {
+        clearTimeout(this.resting);
         this.pressed.moved = true;
         this.spread = this.fingers();
         this.turned = 0;
@@ -711,6 +825,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       if (!this.pressed.moved) {
         if (at.distanceTo(this.pressed.at) < DRAG) return;
         this.pressed.moved = true;
+        clearTimeout(this.resting);
         this.pressed.last = event.timeStamp;
         if (this.held) return;
         this.cabinet.hover(null);
@@ -735,6 +850,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       this.drift += (by / seconds - this.drift) * Math.min(1, seconds / 0.05);
     });
     const release = (event: PointerEvent, canceled: boolean) => {
+      clearTimeout(this.resting);
       const at = this.pointers.get(event.pointerId);
       if (!this.pointers.delete(event.pointerId) || this.pointers.size || !this.pressed) return;
       const { moved, last, at: from } = this.pressed;
@@ -787,7 +903,30 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       },
       { passive: false },
     );
+    on('contextmenu', (event) => {
+      // Of a press that has been answered already.
+      const isEcho = performance.now() - this.asked < ECHO;
+      const drawerId = this.isFree ? this.drawerUnder(event.clientX, event.clientY) : null;
+      if (!isEcho && drawerId === null) return;
+      event.preventDefault();
+      // A finger that has not rested for long enough yet still may.
+      if (isEcho || drawerId === null || this.pressed?.isTouch) return;
+      this.pointers.clear();
+      this.askMenu(drawerId, event.clientX, event.clientY, 'mouse');
+    });
     on('keydown', (event) => this.key(event));
+  }
+
+  /** Has the menu of a drawer come if the finger stays on it. */
+  private rest({ clientX, clientY }: PointerEvent): void {
+    this.pressed!.isTouch = true;
+    clearTimeout(this.resting);
+    const drawerId = this.isFree ? this.drawerUnder(clientX, clientY) : null;
+    if (drawerId === null) return;
+    this.resting = setTimeout(() => {
+      if (this.enabled && this.isFree && this.pressed)
+        this.askMenu(drawerId, clientX, clientY, 'touch');
+    }, LONG_PRESS);
   }
 
   private key(event: KeyboardEvent): void {
@@ -800,6 +939,10 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
       return;
     }
     if (this.held) return;
+    if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) {
+      if (this.openMenu()) event.preventDefault();
+      return;
+    }
     if (key.toLowerCase() === 'n') {
       if (this.newNote()) event.preventDefault();
       return;

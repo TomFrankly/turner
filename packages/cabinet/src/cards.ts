@@ -94,29 +94,56 @@ export interface CardLayout {
   offsetAt(x: number, y: number): number;
 }
 
+/** Where the icon of a card is, in hundredths of the card's height. @param striped whether it has a colour */
+export const iconOn = (striped: boolean) => ({ left: striped ? 20 : 14, top: 21, size: 58 });
+
+/** Faint, so that it is not taken for the icon itself. */
+function paintNoIcon(ctx: Context2D, x: number, y: number, radius: number): void {
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.strokeStyle = ctx.fillStyle = '#7d6a55';
+  ctx.lineWidth = radius * 0.09;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([radius * 0.2, radius * 0.22]);
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.52, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(x + side * radius * 0.34, y - radius * 0.24, radius * 0.09, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /**
  * The card on a drawer: the tag's icon and title, a stripe in its colour, and how many notes there are.
  *
- * @param writing if the title is being written: offsets in it, and whether the caret is to be seen
+ * @param writing if the title is being written: offsets in it, whether the caret is to be seen, and whether a card
+ * without an icon has a place for one
  */
 export function paintCard(
   ctx: Context2D,
   { width, height }: Rect,
   drawer: Pick<DrawerPlan, 'title' | 'icon' | 'color'> & { count?: number },
   picture?: CoverImage,
-  writing?: { selection: readonly [number, number]; caret: boolean },
+  writing?: { selection: readonly [number, number]; caret: boolean; hasPlace?: boolean },
 ): CardLayout {
   ctx.fillStyle = '#e9dfc6';
   ctx.fillRect(0, 0, width, height);
   const unit = height / 100;
-  let left = 14 * unit;
   if (drawer.color) {
     ctx.fillStyle = drawer.color;
     ctx.fillRect(0, 0, 9 * unit, height);
-    left += 6 * unit;
   }
   const { icon } = drawer;
-  const across = 58 * unit;
+  const place = iconOn(drawer.color !== undefined);
+  let left = place.left * unit;
+  const across = place.size * unit;
   if (icon && 'emoji' in icon) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -130,6 +157,9 @@ export function paintCard(
     const [w, h] = [bitmap.width * scale, bitmap.height * scale];
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(bitmap, left + (across - w) / 2, (height - h) / 2, w, h);
+    left += across + 9 * unit;
+  } else if (writing?.hasPlace) {
+    paintNoIcon(ctx, left + across / 2, height / 2, across * 0.4);
     left += across + 9 * unit;
   }
   const count = drawer.count === undefined ? '' : String(drawer.count);

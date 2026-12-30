@@ -10,7 +10,7 @@ export const SHOWN = 6;
 /** Air between two that lie on each other, cm. */
 const AIR = 0.06;
 /** Seconds from the pile to its top. */
-const MOVE = 0.46;
+export const MOVE = 0.46;
 /** How long the reader has to point at a line, so that nothing moves for lines that are only passed over, s. */
 const LINGER = 0.07;
 /**

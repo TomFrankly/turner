@@ -5,11 +5,11 @@ import { apart, type Solid, solidOf } from '../src/clearance.ts';
 import { flickFrame, flickRange, flickSpot } from '../src/flick.ts';
 import {
   arrange,
+  cover,
   departures,
   FLIGHT,
   flightPose,
   type Party,
-  SEEN,
   thumb,
   tick,
   type Traveller,
@@ -62,16 +62,50 @@ describe('one that is flicked to', () => {
   );
 });
 
+describe('those that have no place in their folder', () => {
+  it.each([
+    { width: 900, height: 520 },
+    { width: 390, height: 844 },
+  ])('are hidden by the one before them when they come and go, %o', (viewport) => {
+    const frame = flickFrame(SLOT, 20, OUT);
+    const eye = standpoint(flickView(frame, viewport), pose());
+    const toEye = eye.quaternion.clone().invert();
+    /** What a notebook covers of the picture, at a distance of 1. */
+    const outline = ({ position, quaternion }: Pose) => {
+      const corners = [-1, 1].flatMap((x) =>
+        [-1, 1].map((y) => {
+          const at = new Vector3((x * LARGEST.width) / 2, (y * LARGEST.height) / 2, 0);
+          at.applyQuaternion(quaternion).add(position).sub(eye.position).applyQuaternion(toEye);
+          return [at.x / -at.z, at.y / -at.z] as const;
+        }),
+      );
+      const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+      return [-Math.min(...xs), Math.max(...xs), -Math.min(...ys), Math.max(...ys)];
+    };
+    /** A millimetre or two where they stand. */
+    const SLIVER = 0.2 / eye.position.distanceTo(frame.position);
+    const place = (k: number) =>
+      spotPose(flickSpot(k, 0, 0, spot()), frame, LARGEST.height, pose());
+    for (let k = 1; k < flickRange(24, 0)[1]; k++) {
+      const before = outline(place(k - 1));
+      const its = outline(cover(place(k), place(k - 1), eye.position, pose()));
+      for (const [side, reach] of its.entries())
+        expect(reach, `side ${side} of ${k}`).toBeLessThan(before[side]! + SLIVER);
+    }
+  });
+});
+
 describe('switching folders', () => {
   /** The notebooks of a folder, in it and out of it, wherever the thumb parts the drawer. */
   function party(counts: number[], folder: number) {
     const stand = standFolders(counts);
     const frame = flickFrame(SLOT, stand.feet[folder]!, OUT);
     const count = flickRange(counts[folder]!, 0)[1];
+    const eye = standpoint(flickView(frame, { width: 900, height: 520 }), pose()).position;
     let travellers: Traveller[] = [];
     const its: Party & { folder: number } = {
       folder,
-      departures: { starts: [], end: 0, rate: 1, ways: [] },
+      departures: { starts: [], seen: 0, end: 0, rate: 1, ways: [] },
       clock: 0,
       way: 0,
       wish: -1,
@@ -84,7 +118,9 @@ describe('switching folders', () => {
         const home = homeAt(leaning, 0.37, pose());
         home.position.add(new Vector3(0, faceFoot(1), CABINET.depth + TRAVEL));
         const there = spotPose(flickSpot(j, 0, 0, spot()), frame, LARGEST.height, pose());
-        return { home: j < PLACES ? home : null, there, size: LARGEST };
+        if (j < PLACES) return { home, there, size: LARGEST };
+        const last = spotPose(flickSpot(j - 1, 0, 0, spot()), frame, LARGEST.height, pose());
+        return { home: cover(there, last, eye, pose()), there, size: LARGEST, follows: true };
       });
       const { clock, departures: before } = its;
       const between = clock > 0 && clock < before.end;
@@ -92,11 +128,23 @@ describe('switching folders', () => {
       if (clock && !between) its.clock = its.departures.end;
     };
     const solids = () =>
-      travellers.flatMap(({ home, there }, j) => {
+      travellers.flatMap(({ home, there, follows }, j) => {
         const start = its.departures.starts[j]!;
         const t = Math.min(1, Math.max(0, (its.clock - start) / FLIGHT));
-        return j < PLACES || t > SEEN
-          ? [solidOf(flightPose(home, there, frame, t, pose()), LARGEST)]
+        return j < PLACES || t > its.departures.seen
+          ? [
+              solidOf(
+                flightPose(
+                  home,
+                  there,
+                  frame,
+                  t,
+                  pose(),
+                  follows ? its.departures.seen : undefined,
+                ),
+                LARGEST,
+              ),
+            ]
           : [];
       });
     return { its, part, solids };

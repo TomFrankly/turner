@@ -1,4 +1,5 @@
 import type { ShelfBook } from '@turner/core';
+import { UNFILED_DRAWER } from '@turner/library';
 import { Matrix4, Quaternion, Texture, TextureLoader, Vector3 } from 'three';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CabinetScene } from '../src/cabinet-scene.ts';
@@ -250,4 +251,129 @@ it('takes the lamp along when the open folder is elsewhere in a picture of anoth
   expect(pose.position.distanceTo(wanted.pose.position)).toBeLessThan(0.01);
   expect(light.from.distanceTo(wanted.light.from)).toBeLessThan(0.01);
   expect(light.to.distanceTo(wanted.light.to)).toBeLessThan(0.01);
+});
+
+describe('what can be heard', () => {
+  const listen = (view: FolderView) => {
+    const scene = cabinet(view);
+    scene.pull('one');
+    scene.open('oneb');
+    run(scene, 5);
+    const heard: { kind: string; at: number; duration: number; strength: number }[] = [];
+    let at = 0;
+    scene.addEventListener('motion', ({ kind, strength, duration = 0 }) =>
+      heard.push({ kind, at, duration, strength }),
+    );
+    const go = (seconds: number) => {
+      for (let t = 0; t < seconds; t += STEP) {
+        at += STEP;
+        run(scene, STEP);
+      }
+    };
+    const of = (kind: string) => heard.filter((each) => each.kind === kind);
+    return { scene, go, of, clock: () => at };
+  };
+
+  it.each(['contents', 'flick'] as const)('once as a folder goes home, %s', (view) => {
+    const { scene, go, of, clock } = listen(view);
+    scene.open(null);
+    let home = 0;
+    for (let i = 0; i < 300; i++) {
+      go(STEP);
+      if (!home && !scene['spreads'].length) home = clock();
+    }
+    const [sound, ...others] = of('folder-home');
+    expect(others).toEqual([]);
+    expect(sound!.duration).toBeGreaterThan(0.2);
+    // It says when it is over.
+    expect(Math.abs(sound!.at + sound!.duration - home)).toBeLessThan(0.05);
+  });
+
+  it('nothing if it is called back before it is there', () => {
+    const { scene, go, of } = listen('contents');
+    scene.open(null);
+    go(0.4);
+    scene.open('oneb');
+    go(4);
+    expect(of('folder-home')).toEqual([]);
+  });
+
+  it('once for every notebook that comes to the top as somebody points at the list', () => {
+    const { scene, go, of } = listen('contents');
+    const point = (k: number, slide = true) =>
+      scene.hover(
+        { kind: 'notebook', drawerId: 'one', folderId: 'oneb', bookId: `oneb-${k}` },
+        slide,
+      );
+    // What lies on top already, and what is only passed over.
+    point(0);
+    go(1);
+    expect(of('shuffle')).toEqual([]);
+    for (const k of [3, 4, 5]) {
+      point(k);
+      go(0.03);
+    }
+    point(6);
+    go(1.5);
+    point(2, false);
+    go(1);
+    point(1);
+    go(1.5);
+    expect(of('shuffle')).toHaveLength(2);
+  });
+
+  it('nothing in the pile when a notebook is taken', () => {
+    const { scene, go, of } = listen('contents');
+    scene.take('oneb-4', { to: hand() });
+    go(3);
+    expect(of('shuffle')).toEqual([]);
+  });
+});
+
+describe('the filing says something else', () => {
+  const change = (what: object) => {
+    const scene = cabinet('contents');
+    scene.pull('one');
+    run(scene, 3);
+    const { drawers } = scene.filing;
+    const books = drawers.flatMap(({ folders }) =>
+      folders.flatMap(({ bookIds }) => bookIds.map((id) => scene.book(id)!)),
+    );
+    const before = { faces: scene['faces'], contents: scene.contents };
+    scene['unlabelled'] = [];
+    const next = drawers.map((each) => (each.id === 'two' ? { ...each, ...what } : each));
+    scene.setFiling({ drawers: next }, books);
+    return { scene, before };
+  };
+
+  it.each([{ icon: { emoji: '🫖' } }, { title: 'Tea' }, { color: '#884422' }])(
+    'of a card, %o, and only that is lettered anew',
+    (what) => {
+      const { scene, before } = change(what);
+      expect(scene['faces']).toBe(before.faces);
+      expect(scene.contents).toBe(before.contents);
+      expect(scene['unlabelled']).toEqual([1]);
+      expect(scene.filing.drawers[1]).toMatchObject(what);
+      expect(scene.openDrawer).toBe('one');
+    },
+  );
+
+  it('of notes, and the cabinets are filled anew', () => {
+    const { scene, before } = change({ folders: [folder('twoa')] });
+    expect(scene['faces']).not.toBe(before.faces);
+    expect(scene.openDrawer).toBe('one');
+  });
+});
+
+it('has menus for drawers of tags alone, and only if asked to', () => {
+  const books: ShelfBook[] = [{ id: 'a', title: 'a', author: '', wordCount: 0 }];
+  const filing = { drawers: [drawer('one'), drawer(UNFILED_DRAWER)] };
+  const scene = new CabinetScene({ books, filing });
+  expect(scene.hasMenu('one')).toBe(false);
+  scene.hasMenus = true;
+  expect(['one', UNFILED_DRAWER, 'nowhere'].map((id) => scene.hasMenu(id))).toEqual([
+    true,
+    false,
+    false,
+  ]);
 });
