@@ -180,9 +180,13 @@
 [data-chrome] .controls {
   opacity: 1;
 }
-[data-chrome] .controls > *,
-.controls:focus-within > * {
+/* Between the words, a page below can be taken. */
+[data-chrome] .controls :is(.scrubber, button),
+.controls:focus-within :is(.scrubber, button) {
   pointer-events: auto;
+}
+.controls[data-yields] .scrubber {
+  pointer-events: none;
 }
 .controls .row {
   display: grid;

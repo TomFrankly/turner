@@ -65,6 +65,43 @@ export class Controls {
     this.setTypeOpen(false);
   }
 
+  /**
+   * Has the room around the line of the scrubber leave corners of pages below it to the canvas.
+   *
+   * @param isAtCorner whether a place in the window is at one
+   */
+  yieldTo(
+    canvas: HTMLElement,
+    isAtCorner: (x: number, y: number) => boolean,
+    signal: AbortSignal,
+  ): void {
+    const line = this.#scrubber.element;
+    const yields = ({ clientX: x, clientY: y }: PointerEvent) =>
+      !this.#scrubber.isOnLine(y) && isAtCorner(x, y);
+    const options = { capture: true, signal };
+    window.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.buttons !== 0 || event.pointerType === 'touch') return;
+        const { left, right, top, bottom } = line.getBoundingClientRect();
+        const { clientX: x, clientY: y } = event;
+        const over = x >= left && x <= right && y >= top && y <= bottom;
+        this.element.toggleAttribute('data-yields', over && yields(event));
+      },
+      options,
+    );
+    // A finger comes without having been seen before.
+    line.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!yields(event)) return;
+        event.stopImmediatePropagation();
+        canvas.dispatchEvent(new PointerEvent('pointerdown', event));
+      },
+      options,
+    );
+  }
+
   setLayout(summary: LayoutSummary, folios: Folios): void {
     this.#scrubber.setLayout(summary, folios);
   }

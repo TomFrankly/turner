@@ -71,8 +71,10 @@ export class BankersLamp extends Group {
   readonly #glass = casedGlass(this.room);
   readonly #opal = opal(this.room);
   readonly #chain: Mesh;
-  /** Larger than the lamp, for fingers. */
-  readonly #reach: Mesh[];
+  /** What is seen of it. */
+  readonly #parts: Mesh[];
+  /** Around the chain, which is too thin to be pointed at. */
+  readonly #reach: Mesh;
   readonly #lit = new Spring(1);
   #tug = 0;
 
@@ -87,7 +89,7 @@ export class BankersLamp extends Group {
       this.add(mesh);
       return mesh;
     };
-    add(merge(foot(), arm(), joint()), this.#brass);
+    const stand = add(merge(foot(), arm(), joint()), this.#brass);
 
     // None of these casts a shadow: they are below the light.
     const outside = add(merge(glazed(shade(0), 0), glazed(rim(), 1)), this.#glass, false);
@@ -100,13 +102,10 @@ export class BankersLamp extends Group {
     this.#chain = add(chain(), this.#brass, false);
     this.#chain.position.set(8.2, SHADE.y - 1, SHADE.z + 2.2);
 
-    const box = (width: number, height: number, y: number) => {
-      const mesh = new Mesh(new CylinderGeometry(width / 2, width / 2, height, 8));
-      mesh.position.y = y;
-      mesh.updateMatrix();
-      return mesh;
-    };
-    this.#reach = [box(2 * SHADE.half + 3, 14, SHADE.y + 2), box(14, SHADE.y, SHADE.y / 2)];
+    this.#parts = [stand, outside, inside, mount, this.#chain];
+    this.#reach = new Mesh(new CylinderGeometry(1.7, 1.7, 9.5, 8));
+    this.#reach.position.copy(this.#chain.position).y -= 4.4;
+    this.#reach.updateMatrix();
 
     const light = new SpotLight();
     light.castShadow = true;
@@ -155,14 +154,19 @@ export class BankersLamp extends Group {
     this.#shine();
   }
 
-  /** Whether the pointer is on it. */
-  isHit(raycaster: Raycaster): boolean {
-    this.updateWorldMatrix(true, false);
-    for (const part of this.#reach) {
-      part.matrixWorld.multiplyMatrices(this.matrixWorld, part.matrix);
-      if (raycaster.intersectObject(part, false).length > 0) return true;
-    }
-    return false;
+  /**
+   * Whether the pointer is on it.
+   *
+   * @param before how far away something else is there; only what is seen of the lamp in front of that counts
+   */
+  isHit(raycaster: Raycaster, before?: number): boolean {
+    this.updateWorldMatrix(true, true);
+    const [hit] = raycaster.intersectObjects(this.#parts, false);
+    if (hit) return before === undefined || hit.distance < before;
+    if (before !== undefined) return false;
+    const reach = this.#reach;
+    reach.matrixWorld.multiplyMatrices(this.matrixWorld, reach.matrix);
+    return raycaster.intersectObject(reach, false).length > 0;
   }
 
   /** True while there is something new to see. */
@@ -185,10 +189,8 @@ export class BankersLamp extends Group {
   dispose(): void {
     this.light.dispose();
     this.traverse((object) => object instanceof Mesh && object.geometry.dispose());
-    for (const { geometry, material } of this.#reach) {
-      geometry.dispose();
-      (material as MeshStandardMaterial).dispose();
-    }
+    this.#reach.geometry.dispose();
+    (this.#reach.material as MeshStandardMaterial).dispose();
     for (const material of [this.#brass, this.#glass, this.#opal]) material.dispose();
   }
 

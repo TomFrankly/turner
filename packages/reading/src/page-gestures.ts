@@ -1,6 +1,6 @@
 export interface PageGestureHandlers {
-  /** Whether a press at this height, px, is one for these gestures. */
-  claims(y: number): boolean;
+  /** Whether a press here, px, is one for these gestures. */
+  claims(x: number, y: number): boolean;
   /** Whether going this way from the page in view turns a leaf, rather than looks at the facing page. */
   turnsLeaf(direction: 1 | -1): boolean;
   advance(direction: 1 | -1): void;
@@ -54,7 +54,7 @@ export class PageGestures {
     // A second finger makes it a pinch, which belongs to the camera.
     if (this.#press) return this.#handOn();
     if (event.target !== this.canvas || !event.isPrimary || event.button !== 0) return;
-    if (!this.handlers.claims(event.clientY)) return;
+    if (!this.handlers.claims(event.clientX, event.clientY)) return;
     this.#press = event;
     event.stopImmediatePropagation();
   };

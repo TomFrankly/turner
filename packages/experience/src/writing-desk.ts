@@ -1,3 +1,4 @@
+import type { ReadingSession } from '@turner/reading';
 import { BankersLamp, type Beam, DeskWood, FountainPen } from '@turner/scene/desk-things';
 import { Joiner } from '@turner/shelf/parts';
 import {
@@ -133,6 +134,8 @@ export class WritingDesk extends Group {
   surroundings: DeskSurroundings | undefined;
   /** Where in the world a notebook is that is on its way to or from the desk. */
   carried: Vector3 | undefined;
+  /** What the reader has in hand here, which may be in front of the lamp. */
+  book: Pick<ReadingSession, 'distanceAt' | 'pointerLeft'> | undefined;
   readonly #beam: Beam = {
     ...FOLDER_LIGHT,
     color: new Color(),
@@ -431,7 +434,9 @@ export class WritingDesk extends Group {
         if (!pointed && !this.#pointed) return;
         this.#pointed = pointed;
         element.style.cursor = pointed ? 'pointer' : '';
-        if (pointed) event.stopImmediatePropagation();
+        if (!pointed) return;
+        this.book?.pointerLeft();
+        event.stopImmediatePropagation();
       },
       options,
     );
@@ -444,7 +449,7 @@ export class WritingDesk extends Group {
     const { left, top, width, height } = element.getBoundingClientRect();
     pointer.set(((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2);
     this.#raycaster.setFromCamera(pointer, camera);
-    return this.lamp.isHit(this.#raycaster);
+    return this.lamp.isHit(this.#raycaster, this.book?.distanceAt(clientX, clientY) ?? undefined);
   }
 }
 

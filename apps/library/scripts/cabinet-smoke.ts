@@ -85,6 +85,23 @@ try {
   );
   await shot('open');
 
+  // Back again by hand, from the corner beside the lamp, which is not to take the press.
+  await reading();
+  const corner = await page.evaluate(() => {
+    const session = window.__turner!.session!;
+    return session.placeInWindow({ page: session.book.state.leftPage!, x: 0, y: 0 })!;
+  });
+  await page.mouse.move(corner.x - 2, corner.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 60, corner.y - 5, { steps: 3 });
+  await page.mouse.move(corner.x + 280, corner.y, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(
+    (spread) => window.__turner!.session!.book.state.spread === spread,
+    before,
+    patience,
+  );
+
   // One step at a time: the notebook, the folder, the drawer.
   await page.keyboard.press('Escape');
   await putAway();

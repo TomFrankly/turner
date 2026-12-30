@@ -13,6 +13,8 @@ export interface ScrubberHandlers {
 
 /** From the edge of the frame to the label, in pixels. */
 const MARGIN = 6;
+/** The line and its thumb reach this far up and down, in pixels. */
+const THICK = 8;
 
 /**
  * The line that stands for the whole book. A label over it says what a click would lead to. The range
@@ -77,6 +79,11 @@ export class Scrubber {
     });
     range.addEventListener('focus', () => this.#rest());
     range.addEventListener('blur', () => this.#rest());
+  }
+
+  /** Whether a height in the window is that of the line itself, and not of the room for a hand around it. */
+  isOnLine(clientY: number): boolean {
+    return Math.abs(clientY - this.#marks.getBoundingClientRect().bottom) <= THICK;
   }
 
   setLayout(summary: LayoutSummary, folios: Folios): void {

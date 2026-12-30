@@ -307,7 +307,10 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       onKey: () => this.#writer && this.#interaction.refresh(),
     });
     this.#gestures = new PageGestures(host.element, {
-      claims: (y) => this.singlePage && this.book.state.phase === 'open' && this.#isOverBook(y),
+      claims: (x, y) =>
+        this.singlePage &&
+        this.book.state.phase === 'open' &&
+        (this.#isOverBook(y) || this.isAtCorner(x, y)),
       turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
       advance: (direction) => this.advance(direction),
       tap: (x, y) => {
@@ -443,6 +446,21 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     return raycaster.ray
       .applyMatrix4(this.#matrix.copy(book.matrixWorld).invert())
       .intersectsBox(book.closedBounds);
+  }
+
+  /** What is at a place in the window as far as the book goes; see `BookInteraction`. */
+  distanceAt(clientX: number, clientY: number): number | null {
+    return this.#interaction.distanceAt(clientX, clientY);
+  }
+
+  /** Whether a press at a place in the window is for the corner of a page; see `BookInteraction`. */
+  isAtCorner(clientX: number, clientY: number): boolean {
+    return this.#isInReach && this.#interaction.isAtCorner(clientX, clientY);
+  }
+
+  /** The pointer is on something in front of the book now. */
+  pointerLeft(): void {
+    this.#interaction.leave();
   }
 
   #aimAt(clientX: number, clientY: number): void {

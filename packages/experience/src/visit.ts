@@ -489,6 +489,7 @@ export class Visit {
     this.#bound = undefined;
     this.#carry = carry;
     this.session = session;
+    if (carry) this.#table!.book = session;
     const passage =
       study &&
       new this.#equipment!.bench.Passage(
@@ -529,6 +530,7 @@ export class Visit {
   #end(): void {
     if (this.#equipment) this.#equipment.layouts.urgent = false;
     this.session?.dispose();
+    if (this.#table) this.#table.book = undefined;
     this.#dropCover();
     this.session = undefined;
     this.#passage?.dispose();

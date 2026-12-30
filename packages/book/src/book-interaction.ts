@@ -37,6 +37,10 @@ export interface BookInteractionOptions {
 
 /** Pages can be taken anywhere beyond this fraction of their width; nearer the spine is left alone. */
 const GRAB_FROM = 0.3;
+/** A press this near to an outer corner of an open page takes the page, whatever else it is on, cm. */
+const BESIDE = 1.2;
+/** A page taken from beside its corner is held this far in from that: a share of its width and height. */
+const PINCH = 0.015;
 /** A press shorter and stiller than this is a click. */
 const CLICK_TIME = 350;
 const CLICK_DISTANCE = 6;
@@ -130,6 +134,30 @@ export class BookInteraction {
     this.letGo();
   }
 
+  /**
+   * How far from the eye the book is at a place in the window; `Infinity` for one beside a page that is still for the
+   * page, and null where the pointer has nothing to do with the book.
+   */
+  distanceAt(clientX: number, clientY: number): number | null {
+    this.aim({ clientX, clientY });
+    const { binding, leftBlock, rightBlock } = this.book;
+    const parts = [binding, ...[leftBlock, rightBlock].filter((block) => block.tangible)];
+    const distances = parts.flatMap((part) => this.first(part)?.distance ?? []);
+    if (distances.length > 0) return Math.min(...distances);
+    return this.cornerBeside() ? Infinity : null;
+  }
+
+  /** Whether a place in the window is on or beside an outer corner of an open page, where it is taken. */
+  isAtCorner(clientX: number, clientY: number): boolean {
+    this.aim({ clientX, clientY });
+    return this.cornerBeside() !== null;
+  }
+
+  /** The pointer is on something in front of the book now. */
+  leave(): void {
+    this.onPointerLeave();
+  }
+
   /** Looks again at what is under a pointer that has not moved, after that has changed its meaning. */
   refresh(): void {
     if (this.hovering && this.enabled && !this.grab) this.hover(this.hovering);
@@ -142,7 +170,7 @@ export class BookInteraction {
     this.pressY = event.clientY;
     const link = this.linkAt(event.clientX, event.clientY);
     this.pressed = link && { pointerId: event.pointerId, link };
-    const hit = this.pick();
+    const hit = this.handle();
     if (!hit) return;
     this.grab = hit.kind === 'page' ? this.takePage(hit) : this.takeCover(hit);
     if (!this.grab) return;
@@ -305,7 +333,7 @@ export class BookInteraction {
   private hover({ clientX, clientY }: { clientX: number; clientY: number }): void {
     this.hovering = { clientX, clientY };
     const link = this.linkAt(clientX, clientY);
-    const hit = this.pick();
+    const hit = this.handle();
     this.setCursor(link ? (this.options.links?.cursor?.(link) ?? 'pointer') : hit ? 'grab' : '');
     const corner =
       hit?.kind === 'page' &&
@@ -339,7 +367,8 @@ export class BookInteraction {
   }
 
   private setCursor(cursor: string): void {
-    if (cursor === this.cursor) return;
+    // Others set it too, on their way over the same element.
+    if (cursor === this.cursor && (!cursor || cursor === this.element.style.cursor)) return;
     this.cursor = cursor;
     this.element.style.cursor = cursor;
   }
@@ -373,6 +402,41 @@ export class BookInteraction {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     this.toLocal.copy(this.book.local.matrixWorld).invert();
     this.ray.copy(this.raycaster.ray).applyMatrix4(this.toLocal);
+  }
+
+  /** What a press takes hold of: a page also from beside its corners. */
+  private handle(): Hit | null {
+    const hit = this.pick();
+    return hit?.kind === 'page' ? hit : (this.cornerBeside() ?? hit);
+  }
+
+  /** The outer corner of an open page that the pointer is next to. */
+  private cornerBeside(): (Hit & { kind: 'page' }) | null {
+    const { book, ray } = this;
+    if (book.state.phase !== 'open') return null;
+    // Also while a leaf is in the air, over the pages that lie there.
+    const { restingLeft, restingRight } = book.model.ledger;
+    let nearest: (Hit & { kind: 'page' }) | null = null;
+    let least = BESIDE;
+    for (const [side, page, block] of [
+      ['left', restingLeft * 2 - 1, book.leftBlock],
+      ['right', restingRight * 2, book.rightBlock],
+    ] as const) {
+      if (!block.tangible) continue;
+      for (const foot of [0, 1]) {
+        const point = book.placeOnPage(page, side === 'left' ? 0 : 1, foot, new Vector3());
+        if (!point) continue;
+        book.local.worldToLocal(point);
+        const along = (point.y - ray.origin.y) / ray.direction.y;
+        if (!(along > 0)) continue;
+        const { x, z } = ray.at(along, this.target);
+        const far = Math.hypot(x - point.x, z - point.z);
+        if (far >= least) continue;
+        least = far;
+        nearest = { kind: 'page', side, u: 1 - PINCH, v: foot ? 1 - PINCH : PINCH, point };
+      }
+    }
+    return nearest;
   }
 
   /** What the pointer is over; pages only from `grabFrom` of their width outward. */

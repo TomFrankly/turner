@@ -108,6 +108,7 @@ export class ReadingInterface {
         this.#holdControls();
       },
     });
+    this.#controls.yieldTo(canvas, (x, y) => session.isAtCorner(x, y), signal);
     this.#controls.setSound(sounds.mode);
     this.#typePanel.setChoices(this.#type);
     this.#presence = new Presence(root, canvas, () => session.active, signal);

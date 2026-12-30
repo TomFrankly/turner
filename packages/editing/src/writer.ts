@@ -78,6 +78,8 @@ const CARET = 1.1;
 const NEAR = 4;
 /** A strip along the fore-edge still turns the page when clicked: its share of the page. */
 const FORE_EDGE = 0.07;
+/** And so do its corners, which are empty: shares of its width and height. */
+const CORNER = { width: 0.14, height: 0.08 };
 /** Least room between the line being written and what covers the window below it, px. */
 const CLEARANCE = 56;
 /** A window that has lost more than this of its height has a keyboard on it, px. */
@@ -329,8 +331,9 @@ export class Writer extends EventTarget implements PageWriter {
 
   // For the session.
 
-  takes({ x, page }: PagePlace): boolean {
-    return page % 2 === 0 ? x < 1 - FORE_EDGE : x > FORE_EDGE;
+  takes({ x, y, page }: PagePlace): boolean {
+    const isCorner = Math.min(y, 1 - y) < CORNER.height;
+    return (page % 2 === 0 ? 1 - x : x) > (isCorner ? CORNER.width : FORE_EDGE);
   }
 
   press(at: PagePlace, { extend, touch, held, time }: TextPress): void {
