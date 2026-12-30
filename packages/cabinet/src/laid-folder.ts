@@ -84,6 +84,7 @@ export class LaidFolder extends Group {
       sizes.map(({ thickness }) => thickness),
       first,
     );
+    this.pile.list = list;
     this.binder = new Binder(options, color, tab, traits);
     this.page = this.write();
     this.add(this.binder);
@@ -106,7 +107,7 @@ export class LaidFolder extends Group {
   /** Lays the list beside the pile or below it. */
   arrange(list: 'beside' | 'below'): void {
     if (list === this.list) return;
-    this.list = list;
+    this.list = this.pile.list = list;
     const { material } = this.page;
     this.page.dispose();
     this.page = this.write();
@@ -161,6 +162,11 @@ export class LaidFolder extends Group {
       .set(0, height / 2 + 0.6, this.pile.height + thickness)
       .applyQuaternion(quaternion)
       .add(position);
+  }
+
+  /** Where one lies in the pile of the open folder, though it may just be moved about there. */
+  homeOf(k: number, height: number, out: Pose): Pose {
+    return spotPose(this.pile.home(k, spot), this.frame, height, out);
   }
 
   /** @param inDrawer where it would be in the drawer now */

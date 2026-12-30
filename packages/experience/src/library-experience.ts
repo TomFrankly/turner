@@ -909,7 +909,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#host.toggleAttribute('data-lettering', isLettering);
     this.#shelves!.setWhereabouts(furniture.within);
     this.#shelves!.setEntries(
-      furniture.entries((book) => this.#canRead(book)),
+      furniture
+        .entries((book) => this.#canRead(book))
+        .map(({ choose, ...entry }) => ({ ...entry, choose: () => this.#onceBack(choose) })),
       elsewhere,
     );
     if (this.#goal === undefined) this.#place = furniture.place;
@@ -945,9 +947,17 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   }
 
   #stepBack(): void {
-    this.#stage?.furniture.back();
-    // The button may have gone with the last step.
-    if (!this.#stage?.furniture.within.length) this.#canvas.focus({ preventScroll: true });
+    this.#onceBack(() => {
+      this.#stage?.furniture.back();
+      // The button may have gone with the last step.
+      if (!this.#stage?.furniture.within.length) this.#canvas.focus({ preventScroll: true });
+    });
+  }
+
+  /** Has the furniture stay as it is until a notebook that comes from its desk has found its place there. */
+  #onceBack(deed: () => void): void {
+    if (this.#visit?.isReturning) void this.#visit.over.then(deed);
+    else deed();
   }
 
   #take(stage: LibraryStage, book: ShelfBook, startAt?: StartAt, open = false): void {

@@ -2,7 +2,8 @@ import { Spring } from '@turner/scene';
 import { LARGEST } from './notes.ts';
 import { during, type Spot } from './spots.ts';
 
-// The pile of notebooks in an open folder. One that is looked for is drawn out sideways and laid on top.
+// The pile of notebooks in an open folder. One that is looked for is drawn out and laid on
+// top. Those above it give way to the other side, so that neither has to go far, or out of the picture.
 
 /** More than this many only make the pile higher. */
 export const SHOWN = 6;
@@ -12,8 +13,14 @@ const AIR = 0.06;
 const MOVE = 0.46;
 /** How long the reader has to point at a line, so that nothing moves for lines that are only passed over, s. */
 const LINGER = 0.07;
-/** How far one is drawn out: past its neighbours, however they lie. */
-const ASIDE = LARGEST.width + 3.2;
+/**
+ * How far one is drawn out, and how far those above it give way: together past each other, however they lie. Beside a
+ * list it goes to the right, and above one toward it, where a narrow picture has room.
+ */
+const APART = {
+  beside: { out: { x: 10, y: 0 }, away: { x: 10 - LARGEST.width - 3.2, y: 0 } },
+  below: { out: { x: 0, y: 5 - LARGEST.height - 2.8 }, away: { x: 0, y: 5 } },
+} as const;
 /** Shares of the way: out, up and back over the pile. */
 const OUT = [0, 0.46] as const;
 const UP = [0.4, 0.68] as const;
@@ -30,6 +37,8 @@ interface Mover {
   t: number;
   /** Height that it was drawn out at. */
   from: number;
+  /** Those that lay above it. */
+  above: ReadonlySet<number>;
 }
 
 /** Counts notebooks from 0, and measures from the middle of the foot of the pile. */
@@ -37,6 +46,8 @@ export class Pile {
   /** From the top. */
   private readonly order: number[];
   private readonly heights: Spring[];
+  /** Where the list is. */
+  list: keyof typeof APART = 'beside';
   private mover: Mover | null = null;
   /** What lay at the foot, if one that was not shown is drawn out in its place. */
   private replaced: number | null = null;
@@ -140,19 +151,30 @@ export class Pile {
   }
 
   spot(i: number, out: Spot): Spot {
+    this.home(i, out);
     const { mover } = this;
+    if (!mover) return out;
+    const { t, from, above } = mover;
+    const isMover = mover.i === i;
+    if (!isMover && !above.has(i)) return out;
+    const back = during(t, BACK);
+    const way = APART[this.list][isMover ? 'out' : 'away'];
+    const share = during(t, OUT) - back;
+    out.x += way.x * share;
+    out.y += way.y * share;
+    if (!isMover) return out;
+    const top = this.heights[i]!.goal;
+    out.z = from + (top + OVER - from) * during(t, UP) - OVER * back + this.thickness[i]! / 2;
+    return out;
+  }
+
+  /** Where one lies in the pile, wherever it is on its way there. */
+  home(i: number, out: Spot): Spot {
     out.x = wobble(i, 0.618) * 1;
     out.y = wobble(i, 0.41) * 0.7;
     out.z = this.heights[i]!.value + this.thickness[i]! / 2;
     out.roll = wobble(i, 0.27) * 0.07;
     out.lean = 0;
-    if (mover?.i !== i) return out;
-    const { t, from } = mover;
-    const top = this.heights[i]!.goal;
-    const up = during(t, UP);
-    const back = during(t, BACK);
-    out.x += ASIDE * (during(t, OUT) - back);
-    out.z = from + (top + OVER - from) * up - OVER * back + this.thickness[i]! / 2;
     return out;
   }
 
@@ -164,7 +186,12 @@ export class Pile {
     const rank = this.order.indexOf(i);
     // From below what is shown it takes the place of the lowest.
     this.replaced = rank >= SHOWN ? this.order[SHOWN - 1]! : null;
-    this.mover = { i, t: 0, from: this.replaced === null ? this.heights[i]!.value : 0 };
+    this.mover = {
+      i,
+      t: 0,
+      from: this.replaced === null ? this.heights[i]!.value : 0,
+      above: new Set(this.order.slice(0, Math.min(rank, SHOWN))),
+    };
     this.order.splice(rank, 1);
     this.order.unshift(i);
     // Where it will be. The others stay until it is out.

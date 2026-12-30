@@ -93,6 +93,8 @@ import {
   type Spot,
   spotPose,
   TAKE,
+  UNDER,
+  underPose,
 } from './spots.ts';
 import type {
   CabinetEventMap,
@@ -105,6 +107,7 @@ import type {
 } from './types.ts';
 import {
   distanceOf,
+  farEdge,
   flickView,
   hangingAt,
   hangingView,
@@ -146,6 +149,8 @@ const HASTE = 1.5;
 const LOOSE = 0.2;
 /** How far one is drawn up before it goes to the hand: from the others in a crate, or out of a folder, cm. */
 const DRAWN = { crate: 6, folder: 27 };
+/** How much lower than the last in a crate one goes that is to vanish behind it, cm. */
+const SUNK = 3;
 /** The hand waits until one that is on its way back is this near to its place. */
 const NEAR = { pile: 0.45, crate: 0.001 };
 /** The next folder leaves the drawer once another is this near to its place in it, as share of the way. */
@@ -190,6 +195,8 @@ interface Spread extends Party {
   sheets: Loose[];
   /** Does not wait for what is in the hand, as another folder or drawer is looked at. */
   leaves: boolean;
+  /** What is open over it, that a notebook has to get past which goes back into it. */
+  over: Spread | null;
   /** Shut at once, with a notebook still in the hand. */
   gone: boolean;
 }
@@ -711,7 +718,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
             rest,
           );
           distance = Math.min(distance, strike(ray, rest, each.size));
-        }
+        } else if (laid?.isOpen && !hand && laid.pile.moving !== null)
+          distance = strike(ray, laid.homeOf(each.k, each.size.height, rest), each.size);
         offer(distance, targetOf(note, where));
       }
       if (laid?.isOpen) offer(laid.strike(ray), { kind: 'folder', ...where });
@@ -940,6 +948,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       wait: Infinity,
       departures: { starts: [], end: 0, rate: 1, ways: [] },
       leaves: false,
+      over: null,
       gone: false,
     };
     spread.sheets = notes.map((note, k) => ({
@@ -1911,7 +1920,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       );
       moving = pile.step(dt, 1, held);
     }
-    const goes = open || awaited(spread).length > 0;
+    const isPassed = this.spreads.some(({ over }) => over === spread);
+    const goes = open || isPassed || awaited(spread).length > 0;
     // It has to be let out of the drawer, and is put in order before it is shut.
     if (goes ? pull.runner.x <= ROOM * TRAVEL : laid.isOpen && moving) return true;
     if (!goes) laid.page.mark(null);
@@ -1979,7 +1989,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const its = this.spreads.filter(
       (spread) => spread.pull === pull && !spread.gone && !spread.laid && !spread.direct,
     );
-    if (!its.length) return;
+    // One that goes home past another folder finds both as they were.
+    if (!its.length || its.some(({ over }) => over)) return;
     const settled = (spread: Spread) => spread.wish === wishOf(spread) && spread.wait < Infinity;
     if (its.every(settled)) {
       const [one, another] = its;
@@ -2063,8 +2074,10 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       if (hand.share > 0 || !hand.out || this.canLeave(loose)) {
         const haste = others ? HASTE : 1;
         const kind = spread.laid ? 'pile' : 'crate';
-        const by = hand.out ? dt / TAKE[kind] : -(dt * haste) / RETURN[kind];
-        const floats = spread.laid && !this.reducedMotion ? spread.laid.float : null;
+        const back = spread.over?.laid ? UNDER : RETURN[kind];
+        const by = hand.out ? dt / TAKE[kind] : -(dt * haste) / back;
+        const floats =
+          spread.laid && !spread.over && !this.reducedMotion ? spread.laid.float : null;
         if (hand.out && !hand.share) floats?.land(-0.5);
         hand.way = hand.out ? 1 : -1;
         hand.share = Math.min(1, Math.max(0, hand.share + by));
@@ -2073,6 +2086,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       }
       if (hand.out && hand.share === 1) hand.arrive();
     }
+    if (hand.share === (hand.out ? 1 : 0)) loose.spread.over = null;
     if (!hand.out && hand.share === 0) {
       loose.hand = null;
       hand.arrive();
@@ -2085,8 +2099,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (spread.gone || spread.direct) return true;
     const rivals = this.spreads.filter((each) => each !== spread && each.open && !each.gone);
     if (isStowed(spread)) {
-      // Another folder hangs before it.
-      if (rivals.some(({ pull }) => pull === spread.pull)) spread.gone = true;
+      const rival = rivals.find(({ pull, direct }) => pull === spread.pull && !direct);
+      if (rival && !this.isSettled(rival)) return false;
+      spread.over = rival ?? null;
       return true;
     }
     if (!rivals.length) spread.leaves = false;
@@ -2160,8 +2175,19 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private pose(loose: Loose): void {
     const { spread, size, hand, pose: out } = loose;
     const { frame, up } = this.restOf(loose);
+    const { over } = spread;
+    if (hand?.share && over?.laid) {
+      const plane = hangingAt(this.plan.slots[over.pull.index]!, this.viewport);
+      underPose(plane, farEdge(this.viewport), size.height, hand.at, hand.share, out);
+    } else if (hand?.share && over) {
+      // Behind the last of those that stand there, and lower, where it cannot be seen.
+      const last = Math.min(over.sheets.length, over.focus.value + BEHIND + 1);
+      flickSpot(last, over.focus.value, 0, spot).y -= SUNK;
+      spotPose(spot, over.frame, size.height, rest);
+      handPose(rest, over.frame, DRAWN.crate + SUNK, hand.at, hand.share, out);
+    }
     // Into the shut folder it comes from above.
-    if (hand?.share && isStowed(spread))
+    else if (hand?.share && isStowed(spread))
       handPose(rest, UPRIGHT, DRAWN.folder, hand.at, hand.share, out);
     else if (hand?.share && spread.laid) liftPose(rest, frame, hand.at, hand.share, out);
     else if (hand?.share) handPose(rest, frame, up, hand.at, hand.share, out);

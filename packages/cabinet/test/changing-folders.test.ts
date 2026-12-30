@@ -69,13 +69,13 @@ function cabinet(folderView: FolderView): CabinetScene {
   return new CabinetScene({ books, filing: { drawers }, folderView });
 }
 
-/** What is drawn outside of drawers. */
+/** What is drawn outside of drawers. Nobody sees where one is in a folder that is shut in its drawer. */
 function look(scene: CabinetScene): Map<string, Vector3> {
   const seen = new Map<string, Vector3>();
   for (const { sheets, laid, folderId } of scene['spreads']) {
     if (laid) seen.set(`folder ${folderId}`, laid.frame.position.clone());
     for (const each of sheets)
-      if (each.visible && scene['isOut'](each))
+      if (each.visible && scene['isOut'](each) && (each.hand || laid?.share !== 0))
         seen.set(each.note.book.id, each.pose.position.clone());
   }
   return seen;
@@ -124,6 +124,10 @@ describe.each(['contents', 'flick'] as const)('another folder is chosen, %s', (v
     run(scene, 6);
     expect(scene['isSettled'](scene['spreads'].find(({ open }) => open)!)).toBe(true);
     void scene.putBack('onea-2');
+    run(scene, 0.4);
+    // It can be seen going home.
+    expect(scene.poseOf('onea-2')!.position.distanceTo(to.position)).toBeGreaterThan(3);
+    expect(look(scene).has('onea-2')).toBe(true);
     run(scene, 4);
     ends(scene, 'onec');
   });
@@ -149,6 +153,20 @@ describe.each(['contents', 'flick'] as const)('another folder is chosen, %s', (v
     void scene.putBack('onea-2');
     run(scene, 7);
     ends(scene, 'twob');
+  });
+
+  it.each(['onea', null])('and then %s, while the notebook goes home past it', (next) => {
+    const { scene, to } = start();
+    scene.take('onea-2', { to });
+    run(scene, 1.5);
+    scene.open('onec');
+    run(scene, 6);
+    void scene.putBack('onea-2');
+    run(scene, 0.5);
+    scene.open(next);
+    run(scene, 8);
+    if (next) ends(scene, next);
+    else expect(scene['spreads']).toEqual([]);
   });
 
   it('and the first again, before the notebook is back', () => {

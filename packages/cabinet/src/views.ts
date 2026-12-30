@@ -137,6 +137,10 @@ export function hangingAt(slot: Slot, viewport: Viewport): Pose {
   return { position, quaternion: new Quaternion().setFromAxisAngle(RIGHT, TILT - Math.PI / 2) };
 }
 
+/** From the middle of a hanging folder to its far edge, with the tab where that is, cm. */
+export const farEdge = (viewport: Viewport): number =>
+  listIn(viewport) === 'below' ? FOLDER.back + FOLDER.tab : FOLDER.width / 2;
+
 /** Before an open folder. @param plane see `hangingAt` */
 export function hangingView({ position, quaternion }: Pose, viewport: Viewport): View {
   const { x, y, pitch, extent } = folderLook(viewport);

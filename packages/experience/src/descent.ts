@@ -23,6 +23,8 @@ const RISING = { over: 45, sooner: 0.7, later: 0.2 };
 const LEAN = MathUtils.degToRad(2);
 /** Between the pile that a notebook is laid on and the hand; the last few cm are straight down onto it. */
 const LAYING = { from: 0.03, to: 0.6, above: 9 };
+/** Shares of the way in which the place above the pile, too, comes to go with the eye, so that it stays in the picture. */
+const FOLLOWING = { from: 0.02, to: 0.2 };
 
 /**
  * The one way of the eye and of a notebook between a hanging folder and the desk. The notebook is held before the eye
@@ -139,7 +141,9 @@ export class Descent implements Voyage {
     if (this.hand) {
       const { away } = this;
       const w = smootherstep(s, LAYING.from, LAYING.to);
-      out.position.lerpVectors(away.position, out.position, w);
+      over.copy(away.position).applyMatrix4(carried);
+      over.lerpVectors(away.position, over, smootherstep(s, FOLLOWING.from, FOLLOWING.to));
+      out.position.lerpVectors(over, out.position, w);
       up.set(0, LAYING.above * smoothstep(s, 0, 0.16) * (1 - w), 0);
       out.position.add(up.applyQuaternion(away.quaternion));
       out.quaternion.slerpQuaternions(away.quaternion, out.quaternion, w);
@@ -189,6 +193,7 @@ function cruise(t: number, ramp: number): number {
 const SPINE = new Vector3(0, 0, 1);
 const unit = new Vector3(1, 1, 1);
 const up = new Vector3();
+const over = new Vector3();
 const turn = new Quaternion();
 const carried = new Matrix4();
 const home = new Matrix4();

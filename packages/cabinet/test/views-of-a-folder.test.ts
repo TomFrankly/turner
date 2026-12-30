@@ -1,6 +1,6 @@
 import type { BookSize } from '@turner/core';
 import type { Pose } from '@turner/shelf';
-import { Quaternion, Vector3 } from 'three';
+import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { type Flap, type Hold, holdAt, pileFrame } from '../src/binder.ts';
 import { apart, type Solid, solidOf } from '../src/clearance.ts';
@@ -10,9 +10,10 @@ import { CABINET, FACE, faceFoot, FOLDER, type Slot, TRAVEL } from '../src/layou
 import { FOOT, headsOf, leaningOf, standFolders } from '../src/leaning.ts';
 import { LARGEST } from '../src/notes.ts';
 import { Pile } from '../src/pile.ts';
-import { FACING, liftPose, pose, type Spot, spotPose } from '../src/spots.ts';
+import { FACING, liftPose, pose, type Spot, spotPose, underPose } from '../src/spots.ts';
 import {
   drawerView,
+  farEdge,
   hangingAt,
   hangingView,
   heldBefore,
@@ -53,8 +54,12 @@ describe('pile', () => {
     expect(meetings(look(pile), sizeOf)).toEqual([]);
   });
 
-  it.each([1, 4, 5, 6, 17, 23])('lays number %i on top without touching any other', (i) => {
+  const chosen = (['beside', 'below'] as const).flatMap((list) =>
+    [1, 4, 5, 6, 17, 23].map((i) => [i, list] as const),
+  );
+  it.each(chosen)('lays number %i on top without touching any other, list %s', (i, list) => {
     const pile = new Pile(thickness);
+    pile.list = list;
     pile.want(i);
     let time = 0;
     for (; pile.step(STEP); time += STEP)
@@ -195,6 +200,84 @@ describe('a folder in the air', () => {
       for (const { middle, radius } of all)
         expect(new Vector3(...middle).distanceTo(eyes)).toBeGreaterThan(radius + 15);
     }
+  });
+
+  const views = [WIDE, { width: 1024, height: 768 }, TALL].flatMap((viewport) =>
+    [0, 2, 4].map((row) => ({ viewport, row })),
+  );
+  it.each(views)(
+    'lets a notebook of another folder in under it, out of sight ($viewport.width, $row)',
+    ({ viewport, row }) => {
+      const list = listIn(viewport);
+      const plane = hangingAt(slot(row), viewport);
+      const { flaps } = drawer(row);
+      const { card, pile } = solidsOf(holdAt(1, flaps(3, 3), plane, list, PILE), list);
+      const foot = faceFoot(row);
+      const around = [
+        ...card,
+        pile,
+        box(0, 0, CABINET.depth / 2 + 1.5, 400, 200, CABINET.depth + 5),
+        box(0, foot, FACES + 1, FACE.width, FACE.height, FACE.thickness),
+        // All folders of the drawer, with their tabs.
+        box(0, foot, FACES - 29, FACE.width, FOOT + FOLDER.back + FOLDER.tab, 58),
+      ];
+      const eyes = standpoint(hangingView(plane, viewport), pose());
+      const hand = heldBefore(eyes, LARGEST, viewport.width / viewport.height);
+      const at = pose();
+      for (let share = 1; share >= 0; share -= 1 / 200) {
+        underPose(plane, farEdge(viewport), LARGEST.height, hand, share, at);
+        const solid = solidOf(at, LARGEST);
+        around.forEach((each, n) => expect(apart(solid, each, 0.3), `${n} at ${share}`).toBe(true));
+      }
+      const back = plane.quaternion.clone().invert();
+      const eye = eyes.position.clone().sub(plane.position).applyQuaternion(back);
+      const half =
+        list === 'below'
+          ? { x: FOLDER.width / 2, y: FOLDER.front }
+          : { x: FOLDER.front, y: FOLDER.width / 2 };
+      for (const z of [-0.5, 0.5])
+        for (const y of [0, 1]) {
+          const corner = new Vector3(0, y * LARGEST.height, z * LARGEST.width)
+            .applyQuaternion(at.quaternion)
+            .add(at.position)
+            .sub(plane.position)
+            .applyQuaternion(back);
+          corner.lerp(eye, -corner.z / (eye.z - corner.z));
+          expect(Math.abs(corner.x)).toBeLessThan(half.x);
+          expect(Math.abs(corner.y)).toBeLessThan(half.y);
+        }
+    },
+  );
+
+  it.each([
+    [WIDE, 0.06],
+    [{ width: 1024, height: 768 }, 0.3],
+    [TALL, 0],
+  ])('has room in the picture for one that is drawn out of the pile ($width)', (viewport, cut) => {
+    const list = listIn(viewport);
+    const plane = hangingAt(slot(2), viewport);
+    const frame = pileFrame(holdAt(1, drawer(2).flaps(3, 3), plane, list, PILE), list, pose());
+    const eyes = standpoint(hangingView(plane, viewport), pose());
+    const camera = new PerspectiveCamera(34, viewport.width / viewport.height, 4, 6000);
+    camera.position.copy(eyes.position);
+    camera.quaternion.copy(eyes.quaternion);
+    camera.updateMatrixWorld();
+    const pile = new Pile(Array.from({ length: 12 }, () => 1.1));
+    pile.list = list;
+    pile.want(5, true);
+    let most = 0;
+    while (pile.step(STEP)) {
+      const at = spotPose(pile.spot(5, spot()), frame, LARGEST.height, pose());
+      for (const z of [-0.5, 0.5])
+        for (const y of [0, 1]) {
+          const corner = new Vector3(0, y * LARGEST.height, z * LARGEST.width)
+            .applyQuaternion(at.quaternion)
+            .add(at.position)
+            .project(camera);
+          most = Math.max(most, Math.abs(corner.x), Math.abs(corner.y));
+        }
+    }
+    expect(most).toBeLessThan(1 + cut);
   });
 
   it('starts as it is in the drawer and ends open in its plane', () => {

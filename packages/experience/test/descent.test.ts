@@ -67,7 +67,7 @@ function begin(row: number, aspect: number, back = false) {
     const landed = descent.step();
     return { landed, book: descent.sample(newPose()), eye };
   };
-  return { descent, step, away, stage };
+  return { descent, step, away, stage, home };
 }
 
 const cases = [1.8, 1.54, 0.51].flatMap((aspect) =>
@@ -152,5 +152,32 @@ describe('the way down to the desk', () => {
       expect(above).toBeGreaterThan(-1e-9);
       if (above < 4) expect(from.addScaledVector(normal, -above).length()).toBeLessThan(2.5);
     }
+  });
+
+  it.each(cases)('is seen until it lies on the pile: aspect %s, row %s', (aspect, row) => {
+    const { step, descent, away, home } = begin(row, aspect, true);
+    descent.hand = Object.assign(newPose(), {
+      position: away.position.clone(),
+      quaternion: away.quaternion.clone(),
+      size: SIZE,
+    });
+    // On the right side of a folder that fills a wide picture, or in the upper half of a tall one.
+    const [x, y, distance] = aspect < 1 ? [0, 12, 91] : [11.6, 1, 65];
+    away.position.set(x, y, -distance).applyQuaternion(home.quaternion).add(home.position);
+    const corner = new Vector3();
+    let most = 0;
+    while (!descent.done) {
+      const { book, eye } = step();
+      for (const x of [-0.5, 0.5])
+        for (const z of [-0.5, 0.5]) {
+          corner
+            .set(x * SIZE.width, 0, z * SIZE.height)
+            .applyQuaternion(book.quaternion)
+            .add(book.position)
+            .project(eye);
+          most = Math.max(most, Math.abs(corner.x), Math.abs(corner.y));
+        }
+    }
+    expect(most).toBeLessThan(1);
   });
 });

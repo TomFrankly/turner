@@ -24,6 +24,7 @@ const turn = new Quaternion();
 const back = new Quaternion();
 const start = new Vector3();
 const end = new Vector3();
+const passing: Spot = { x: 0, y: 0, z: 0, roll: 0, lean: 0 };
 
 /** Goes from 0 to 1, and starts and ends without a jerk. */
 export const smoother = (t: number): number => {
@@ -81,6 +82,40 @@ export function liftPose(rest: Pose, frame: Pose, hand: Pose, share: number, out
     .add(rest.position)
     .lerp(hand.position, aside);
   out.quaternion.copy(rest.quaternion).slerp(hand.quaternion, aside);
+  return out;
+}
+
+/** Seconds from the hand to under a hanging folder. */
+export const UNDER = 1.4;
+/** Shares of that: over the edge of the folder, down behind it, and in under it. */
+const OVER_EDGE = [0, 0.54] as const;
+const BEHIND_EDGE = [0.4, 0.68] as const;
+const INWARD = [0.6, 1] as const;
+/** Before and behind the plane of the folder on that way, and in the end up from its middle, cm. */
+const PASSES = { before: 14, behind: -4, within: 4 };
+
+/**
+ * Between the hand and a drawer that another folder hangs over: over the far edge of that and in under it, where it is
+ * out of sight. For the other parameters see `handPose`.
+ *
+ * @param plane of the folder: its middle, x to the right, y up the page @param edge from there to its far edge, cm
+ */
+export function underPose(
+  plane: Pose,
+  edge: number,
+  height: number,
+  hand: Pose,
+  share: number,
+  out: Pose,
+): Pose {
+  const way = 1 - share;
+  const over = edge + height / 2 + 2;
+  passing.y = over + (PASSES.within - over) * during(way, INWARD);
+  passing.z = PASSES.before + (PASSES.behind - PASSES.before) * during(way, BEHIND_EDGE);
+  spotPose(passing, plane, height, out);
+  const held = 1 - during(way, OVER_EDGE);
+  out.position.lerp(hand.position, held);
+  out.quaternion.slerp(hand.quaternion, held);
   return out;
 }
 
