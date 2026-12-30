@@ -27,6 +27,18 @@ export const CONTEXT: CanvasRenderingContext2DSettings = {
 /** Decoded pictures kept at hand: those of a few spreads. */
 const MAX_IMAGES = 12;
 
+/**
+ * A printed line: how thick, in points, and how much of its colour is there. It fades toward its edges, for it is hardly
+ * a pixel thick on a screen, and one with sharp edges would come and go as it runs from one row of pixels into the next.
+ */
+const LINE = [
+  [1.3, 0.3],
+  [0.9, 0.5],
+  [0.5, 1],
+] as const;
+/** So much wider is a dot. */
+const DOT = 0.9;
+
 /** Draws laid-out pages. Outlines are converted to `Path2D` once and shared by all pages. */
 export class PagePainter {
   readonly #faces: ReadonlyMap<string, Face>;
@@ -179,19 +191,28 @@ export class PagePainter {
     const last = Math.floor((height - 0.9 * spacing - first) / spacing);
     for (let line = kind === 'dotted' ? -1 : 0; line <= last; line++) {
       const y = first + line * spacing;
-      if (kind === 'ruled') ctx.fillRect(0, y - 0.25, width, 0.5);
+      if (kind === 'ruled')
+        for (const [thickness, share] of LINE) {
+          ctx.globalAlpha = share;
+          ctx.fillRect(0, y - thickness / 2, width, thickness);
+        }
       else {
         const columns = Math.floor(width / spacing - 0.5);
         const from = (width - columns * spacing) / 2;
-        ctx.beginPath();
-        for (let n = 0; n <= columns; n++) {
-          const x = from + n * spacing;
-          ctx.moveTo(x + 0.6, y);
-          ctx.arc(x, y, 0.6, 0, 2 * Math.PI);
+        for (const [thickness, share] of LINE) {
+          const radius = (thickness + DOT) / 2;
+          ctx.globalAlpha = share;
+          ctx.beginPath();
+          for (let n = 0; n <= columns; n++) {
+            const x = from + n * spacing;
+            ctx.moveTo(x + radius, y);
+            ctx.arc(x, y, radius, 0, 2 * Math.PI);
+          }
+          ctx.fill();
         }
-        ctx.fill();
       }
     }
+    ctx.globalAlpha = 1;
   }
 
   /**
