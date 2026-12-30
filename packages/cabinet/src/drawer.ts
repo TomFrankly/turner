@@ -57,6 +57,8 @@ interface Folder {
   /** Where its head is, from the inside of the face, cm. */
   head: Spring;
   raise: Spring;
+  /** 1 while its front lies wide open. */
+  mouth: Spring;
   tab: number;
   bow: number;
 }
@@ -177,6 +179,7 @@ export class DrawerContents extends Group {
     this.folders = plan.folders.map((_, i) => ({
       head: new Spring((same && this.folders[i]?.head.value) || heads[i]!, heads[i]!),
       raise: new Spring(0),
+      mouth: new Spring(0),
       tab: CUTS[i % CUTS.length]! + 0.5 * (chance(i + 3) - 0.5),
       bow: 0.25 + 0.35 * chance(i + 17),
     }));
@@ -243,7 +246,7 @@ export class DrawerContents extends Group {
     if (index === this.gap) return;
     this.gap = index;
     headsOf(this.stand, index).forEach((head, i) => (this.folders[i]!.head.goal = head));
-    this.stale = true;
+    this.gape();
   }
 
   raise(index: number | null): void {
@@ -256,7 +259,7 @@ export class DrawerContents extends Group {
     if (emptied === this.emptied.has(index)) return;
     if (emptied) this.emptied.add(index);
     else this.emptied.delete(index);
-    this.stale = true;
+    this.gape();
   }
 
   /** Leaves out a folder with all that is in it, as something else draws it. */
@@ -265,7 +268,7 @@ export class DrawerContents extends Group {
     if (lifted === this.lifted.has(index)) return;
     if (lifted) this.lifted.add(index);
     else this.lifted.delete(index);
-    this.stale = true;
+    this.gape();
   }
 
   /** Back and front of a folder as they are now. */
@@ -285,9 +288,10 @@ export class DrawerContents extends Group {
   }
 
   snap(): void {
-    for (const { head, raise } of this.folders) {
+    for (const { head, raise, mouth } of this.folders) {
       head.snap();
       raise.snap();
+      mouth.snap();
     }
     for (const swing of this.swing) swing.x = swing.v = 0;
     this.stale = true;
@@ -310,11 +314,12 @@ export class DrawerContents extends Group {
       if (!acceleration && Math.abs(swing.x) < 0.005 && Math.abs(swing.v) < 0.05)
         swing.x = swing.v = 0;
     }
-    this.folders.forEach(({ head, raise }, i) => {
+    this.folders.forEach(({ head, raise, mouth }, i) => {
       for (const [spring, rate] of [
         // They fall over one after the other.
         [head, 8.5 - 2.5 * chance(i + 40)],
         [raise, 12],
+        [mouth, 12],
       ] as const) {
         if (spring.value === spring.goal && !spring.velocity) continue;
         spring.step(dt, rate);
@@ -326,6 +331,14 @@ export class DrawerContents extends Group {
     if (moving) this.pose();
     this.stale = false;
     return moving;
+  }
+
+  /** Has what was put in or taken out since `step` in the next picture already. Returns true if there was any. */
+  refresh(): boolean {
+    if (!this.stale) return false;
+    this.stale = false;
+    this.pose();
+    return true;
   }
 
   /**
@@ -405,9 +418,20 @@ export class DrawerContents extends Group {
     const head = (i: number) => this.folders[i]!.head[calm ? 'goal' : 'value'];
     const mix = 0.25 + 0.5 * chance(index + 60);
     const swung = this.swing[0]!.x * mix + this.swing[1]!.x * (1 - mix);
-    const open = this.gap === index && this.emptied.has(index) && !this.lifted.has(index);
+    const { mouth } = this.folders[index]!;
+    const open = MathUtils.clamp(calm ? mouth.goal : mouth.value, 0, 1);
     const swing = calm ? 0 : MathUtils.clamp(swung, -3, 3);
     return leaningOf(this.stand, head, index, share, open, swing);
+  }
+
+  /** Opens the folder at the gap wide while its notebooks stand over it, and lets others shut. */
+  private gape(): void {
+    this.folders.forEach(({ mouth }, i) => {
+      mouth.goal = this.gap === i && this.emptied.has(i) && !this.lifted.has(i) ? 1 : 0;
+      // Nobody sees one that is somewhere else.
+      if (this.lifted.has(i)) mouth.snap();
+    });
+    this.stale = true;
   }
 
   private pose(): void {

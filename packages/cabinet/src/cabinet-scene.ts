@@ -1233,8 +1233,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     if (this.write(step, renderer)) changed = true;
     if (this.loaded)
       for (const { laid } of this.spreads) if (laid?.update(step, renderer)) changed = true;
-    if (this.slide(step)) changed = true;
-    if (this.move(step)) changed = true;
+    if (this.advance(step)) changed = true;
     if (this.changed) changed = true;
     this.changed = false;
 
@@ -1681,6 +1680,19 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const foot = faceFoot(row);
     this.stirred.expandByPoint(v.set(x - 26, foot - 2, CABINET.depth - 2));
     this.stirred.expandByPoint(v.set(x + 26, foot + FACE.height + 4, this.front + 3));
+  }
+
+  /** Moves everything. Returns true if anything looks different. */
+  private advance(dt: number): boolean {
+    const slid = this.slide(dt);
+    let changed = this.move(dt) || slid;
+    // A folder that has just come home is drawn by its drawer from this picture on.
+    for (const { contents, index } of this.pulls)
+      if (contents.refresh()) {
+        this.stirDrawer(this.plan.slots[index]!);
+        changed = true;
+      }
+    return changed;
   }
 
   /** Moves drawers and what stands in them. */

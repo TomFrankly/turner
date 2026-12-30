@@ -146,7 +146,7 @@ describe('a folder in the air', () => {
     const flaps = (gap: number, i: number): [Flap, Flap] => {
       const heads = headsOf(stand, gap);
       const of = (share: number): Flap => {
-        const leaning = leaningOf(stand, (n) => heads[n]!, i, share, i === gap);
+        const leaning = leaningOf(stand, (n) => heads[n]!, i, share, i === gap ? 1 : 0);
         return { ...leaning, x: 0, y: faceFoot(row) + FOOT, z: FACES - leaning.foot };
       };
       return [of(0), of(1)];

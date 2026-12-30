@@ -1,5 +1,5 @@
 import type { ShelfBook } from '@turner/core';
-import { Quaternion, Texture, TextureLoader, Vector3 } from 'three';
+import { Matrix4, Quaternion, Texture, TextureLoader, Vector3 } from 'three';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CabinetScene } from '../src/cabinet-scene.ts';
 import type { FolderView } from '../src/types.ts';
@@ -81,14 +81,42 @@ function look(scene: CabinetScene): Map<string, Vector3> {
   return seen;
 }
 
+/** Radians in a step that the front of a folder in its drawer swings at most. */
+const QUICKEST = 0.12;
+const fronts = new WeakMap<object, Map<string, number>>();
+const matrix = new Matrix4();
+
+/** Sees to it that every folder is drawn once: by its drawer, or in the air. */
+function handedOver(scene: CabinetScene): void {
+  for (const { contents, plan } of scene['pulls']) {
+    const before = fronts.get(contents) ?? new Map<string, number>();
+    const now = new Map<string, number>();
+    plan.folders.forEach(({ id }, i) => {
+      contents['backs'].getMatrixAt(i, matrix);
+      const inDrawer = matrix.getMaxScaleOnAxis() > 0 ? 1 : 0;
+      const inAir = scene['spreads'].filter(
+        ({ folderId, laid }) => laid?.parent && folderId === id,
+      ).length;
+      expect(inDrawer + inAir, `pictures of the folder ${id}`).toBe(1);
+      if (!inDrawer) return;
+      const { lean } = contents.flapsOf(i)[1];
+      now.set(`${plan.id} ${id}`, lean);
+      const last = before.get(`${plan.id} ${id}`);
+      if (last !== undefined)
+        expect(Math.abs(lean - last), `swing of ${id}`).toBeLessThan(QUICKEST);
+    });
+    fronts.set(contents, now);
+  }
+}
+
 const pictures = new WeakMap<CabinetScene, Map<string, Vector3>>();
 
 /** Goes on for some seconds, and sees to it that nothing jumps. */
 function run(scene: CabinetScene, seconds: number): void {
   let before = pictures.get(scene) ?? new Map<string, Vector3>();
   for (let t = 0; t < seconds; t += STEP) {
-    scene['slide'](STEP);
-    scene['move'](STEP);
+    scene['advance'](STEP);
+    handedOver(scene);
     const now = look(scene);
     for (const [what, at] of now) {
       const last = before.get(what);
@@ -180,6 +208,29 @@ describe.each(['contents', 'flick'] as const)('another folder is chosen, %s', (v
     void scene.putBack('onea-2');
     run(scene, 3);
     ends(scene, 'onea');
+  });
+});
+
+describe.each(['contents', 'flick'] as const)('a folder that goes home, %s', (view) => {
+  it.each([0.2, 0.7, 1.1, 4])('%s s after it was opened', (time) => {
+    const scene = cabinet(view);
+    scene.pull('one');
+    run(scene, 3);
+    scene.open('oneb');
+    run(scene, time);
+    scene.open(null);
+    run(scene, 4);
+    expect(scene['spreads']).toEqual([]);
+  });
+
+  it('with its drawer shut behind it', () => {
+    const scene = cabinet(view);
+    scene.pull('one');
+    scene.open('oneb');
+    run(scene, 5);
+    scene.pull(null);
+    run(scene, 6);
+    expect(scene['pulls']).toEqual([]);
   });
 });
 

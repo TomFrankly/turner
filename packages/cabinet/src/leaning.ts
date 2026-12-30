@@ -91,21 +91,22 @@ export interface Leaning {
  * How the back of a folder stands (0), its front (1), or what is between them.
  *
  * @param headOf where the head of a folder is
- * @param open whether its front lies against the folder before it, if that has been pushed away
+ * @param open 0 to 1: how far its front lies against the folder before it, if that has been pushed away
  */
 export function leaningOf(
   { feet, pitches }: Stand,
   headOf: (index: number) => number,
   index: number,
   share: number,
-  open: boolean,
+  open: number,
   swing = 0,
 ): Leaning {
   const pitch = pitches[index]!;
   let at = headOf(index);
   if (share > 0) {
     const closed = at - pitch * MOUTH;
-    const front = open ? Math.min(closed, (index ? headOf(index - 1) : 0) + 1.2) : closed;
+    const wide = Math.min(closed, (index ? headOf(index - 1) : 0) + 1.2);
+    const front = closed + (wide - closed) * open;
     at += (front - at) * share;
   }
   const foot = feet[index]! - share * Math.min(0.5, pitch * 0.4);
