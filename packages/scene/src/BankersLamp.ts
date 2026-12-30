@@ -1,13 +1,10 @@
 import {
-  BufferAttribute,
+  type BufferAttribute,
   type BufferGeometry,
   CatmullRomCurve3,
   Color,
   CylinderGeometry,
-  DataTexture,
   Group,
-  LatheGeometry,
-  LinearFilter,
   MathUtils,
   Mesh,
   MeshStandardMaterial,
@@ -15,16 +12,16 @@ import {
   type Raycaster,
   SphereGeometry,
   SpotLight,
-  SRGBColorSpace,
   TubeGeometry,
-  Vector2,
   Vector3,
 } from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { brass, casedGlass, opal } from './lamp-materials.ts';
+import { LampRoom } from './lamp-room.ts';
 import { Spring } from './spring.ts';
+import { merge, turned, worn } from './turning.ts';
 
 /** The glass: half of a rounded box, open below. Half its length, its radius, and the height of its lower edge, cm. */
-const SHADE = { half: 13.4, radius: 6.9, flat: 0.84, y: 29.5, z: 3.2, tilt: 0.16, square: 0.42 };
+const SHADE = { half: 12.9, radius: 6.9, flat: 0.84, y: 29.5, z: 3.2, tilt: 0.16, square: 0.42 };
 /** How far the glass goes on below its widest part, radians. */
 const SKIRT = 0.16;
 /** Seconds for a tap on the chain. */
@@ -60,7 +57,7 @@ export interface BankersLampOptions {
 
 /**
  * A brass desk lamp under green glass, white inside. It stands at the origin with its foot at y = 0, and its light falls
- * toward +z. Its materials take their reflections from the scene.
+ * toward +z. What it reflects is a room of its own: see `LampRoom`.
  */
 export class BankersLamp extends Group {
   /** Lights what is in front of the lamp. In the scene also when it is off, as programs depend on the number of lights. */
@@ -68,35 +65,11 @@ export class BankersLamp extends Group {
   #lent: Beam | undefined;
   #share = 1;
   readonly #beam: BankersLampOptions['beam'];
-  readonly #brass = new MeshStandardMaterial({
-    color: new Color(0.68, 0.46, 0.2),
-    metalness: 1,
-    roughness: 0.27,
-  });
-  readonly #glass = new MeshStandardMaterial({
-    color: new Color(0.008, 0.115, 0.058),
-    roughness: 0.09,
-    emissive: new Color(0.012, 0.3, 0.09),
-    emissiveIntensity: 0,
-    emissiveMap: glow(),
-  });
-  /** Too thin for highlights as sharp as those of the glass, which would be single pixels. */
-  readonly #edge = new MeshStandardMaterial({
-    color: new Color(0.008, 0.115, 0.058),
-    roughness: 0.5,
-    emissive: new Color(0.012, 0.3, 0.09),
-    emissiveIntensity: 0,
-  });
-  readonly #milk = new MeshStandardMaterial({
-    color: new Color(0.86, 0.82, 0.72),
-    roughness: 0.6,
-    emissive: new Color(1, 0.76, 0.46),
-    emissiveIntensity: 0,
-    // Faces seen from the side have depths at the edges of pixels that reach through the glass.
-    polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 1,
-  });
+  /** What its brass and glass reflect, and what lies in its light may too. */
+  readonly room = new LampRoom();
+  readonly #brass = brass(this.room);
+  readonly #glass = casedGlass(this.room);
+  readonly #opal = opal(this.room);
   readonly #chain: Mesh;
   /** Larger than the lamp, for fingers. */
   readonly #reach: Mesh[];
@@ -114,13 +87,13 @@ export class BankersLamp extends Group {
       this.add(mesh);
       return mesh;
     };
-    add(merge(foot(), arm(), finial()), this.#brass);
+    add(merge(foot(), arm(), joint()), this.#brass);
 
     // None of these casts a shadow: they are below the light.
-    const outside = add(shade(0), this.#glass, false);
-    const edge = add(rim(), this.#edge, false);
-    const inside = add(turnedInside(shade(0.28)), this.#milk, false);
-    for (const part of [outside, edge, inside]) {
+    const outside = add(merge(glazed(shade(0), 0), glazed(rim(), 1)), this.#glass, false);
+    const inside = add(turnedInside(shade(0.28)), this.#opal, false);
+    const mount = add(merge(hub(), endCap(-1), endCap(1), rail()), this.#brass, false);
+    for (const part of [outside, inside, mount]) {
       part.position.set(0, SHADE.y, SHADE.z);
       part.rotation.x = SHADE.tilt;
     }
@@ -204,6 +177,11 @@ export class BankersLamp extends Group {
     return true;
   }
 
+  override updateMatrixWorld(force?: boolean): void {
+    super.updateMatrixWorld(force);
+    this.room.uniforms.toLamp.value.copy(this.matrixWorld).invert();
+  }
+
   dispose(): void {
     this.light.dispose();
     this.traverse((object) => object instanceof Mesh && object.geometry.dispose());
@@ -211,8 +189,7 @@ export class BankersLamp extends Group {
       geometry.dispose();
       (material as MeshStandardMaterial).dispose();
     }
-    this.#glass.emissiveMap?.dispose();
-    for (const material of [this.#brass, this.#glass, this.#edge, this.#milk]) material.dispose();
+    for (const material of [this.#brass, this.#glass, this.#opal]) material.dispose();
   }
 
   #aim(): void {
@@ -246,87 +223,212 @@ export class BankersLamp extends Group {
   #shine(): void {
     const level = this.#lit.value;
     this.light.intensity = this.#share * (this.#lent?.intensity ?? INTENSITY * level);
-    this.#glass.emissiveIntensity = 0.55 * level;
-    this.#edge.emissiveIntensity = 0.12 * level;
-    this.#milk.emissiveIntensity = 2.4 * level;
+    this.room.uniforms.burning.value = level;
   }
 }
 
-function merge(...parts: BufferGeometry[]): BufferGeometry {
-  const merged = mergeGeometries(parts);
-  for (const part of parts) part.dispose();
-  return merged;
+/** Stepped, with felt under it, a dome that sweeps up into a ringed socket, and the turned half of the stem. */
+function foot(): BufferGeometry {
+  const felt = turned([
+    [7.9, 0],
+    [7.9, 0.2],
+  ]);
+  const { array } = felt.getAttribute('wear');
+  for (let i = 0; i < array.length; i += 2) array[i] = 1.6;
+  const plate = turned(
+    [
+      [7.9, 0.18, 0],
+      [8.4, 0.2, 0.06],
+      [8.4, 0.66, 0.2],
+      [7.95, 0.72, 0.06],
+      [7.85, 0.98, 0.1],
+      [7.35, 1.02, 0.08],
+      [7.3, 1.3, 0.22],
+      [6.75, 1.36, 0.1],
+      [6.7, 1.58, 0.12],
+      [6.3, 1.6, 0.4],
+      [3.5, 2.25, 1.2],
+      [3.4, 2.62, 0.16],
+      [2.85, 2.68, 0.1],
+      [2.6, 2.9, 0.4],
+      [1.5, 3.5, 1.2],
+      [1.15, 4.9, 0.5],
+      [1.2, 5.05, 0.05],
+      [1.95, 5.1, 0.3],
+      [1.95, 5.75, 0.3],
+      [1.25, 5.8, 0.06],
+      [1.1, 6.1, 0.1],
+      [0.62, 6.3, 0.1],
+      [0.6, 6.6],
+    ],
+    128,
+  );
+  const base = merge(felt, plate);
+  base.scale(1.12, 1, 0.9);
+  base.translate(0, 0, -4.6);
+  const node = turned(
+    [
+      [0.55, 15.6],
+      [0.6, 16.1, 0.05],
+      [0.95, 16.15, 0.12],
+      [0.95, 16.5, 0.12],
+      [0.7, 16.55, 0.05],
+      [0.75, 17, 0.4],
+      [1.25, 18, 0.7],
+      [0.75, 19, 0.4],
+      [0.7, 19.4, 0.05],
+      [0.95, 19.45, 0.12],
+      [0.95, 19.8, 0.12],
+      [0.6, 19.85, 0.05],
+      [0.55, 20.4],
+    ],
+    40,
+  );
+  node.translate(0, 0, -5);
+  return merge(base, node);
 }
 
-function foot(): BufferGeometry {
-  const profile = [
-    [0, 0],
-    [8.2, 0],
-    [8.4, 0.25],
-    [8.3, 0.7],
-    [7.7, 0.95],
-    [7.5, 1.35],
-    [6.6, 1.65],
-    [3.6, 2.2],
-    [2.1, 3],
-    [1.35, 4.2],
-    [1.25, 4.8],
-    [1.6, 5.15],
-    [1.6, 5.5],
-    [1.05, 5.9],
-    [0.7, 6.4],
-  ].map(([x, y]) => new Vector2(x, y));
-  // From the outside in, so that it faces outward.
-  const geometry = new LatheGeometry(profile, 56);
-  geometry.scale(1.12, 1, 0.9);
-  geometry.translate(0, 0, -4.6);
-  return geometry;
-}
+const TOP = SHADE.y + SHADE.radius * SHADE.flat;
+/** Where the arm is jointed, behind the glass. */
+const JOINT = new Vector3(0, TOP - 1.7, -5.05);
 
 /** Up behind the glass and over it. */
 function arm(): BufferGeometry {
-  const top = SHADE.y + SHADE.radius * SHADE.flat;
   const path = new CatmullRomCurve3([
     new Vector3(0, 5.6, -4.6),
     new Vector3(0, 18, -5),
-    new Vector3(0, top - 5, -5.2),
-    new Vector3(0, top + 0.6, -3.4),
-    new Vector3(0, top + 1.9, 0.2),
-    new Vector3(0, top + 0.6, SHADE.z),
+    new Vector3(0, TOP - 5, -5.2),
+    new Vector3(0, TOP + 0.45, -3.4),
+    new Vector3(0, TOP + 1.5, 0.2),
+    new Vector3(0, TOP + 0.95, SHADE.z),
   ]);
-  return new TubeGeometry(path, 48, 0.58, 14);
+  return worn(new TubeGeometry(path, 96, 0.52, 24));
 }
 
-function finial(): BufferGeometry {
-  const top = SHADE.y + SHADE.radius * SHADE.flat;
-  const cap = new LatheGeometry(
+/** A drum across the arm that the shade is tilted by, with a milled thumbscrew. */
+function joint(): BufferGeometry {
+  const drum = turned(
     [
-      [1.9, -0.35],
-      [1.7, 0.1],
-      [0.9, 0.45],
-      [0.75, 0.9],
-      [0, 1],
-    ].map(([x, y]) => new Vector2(x, y)),
-    28,
+      [0, -1.05],
+      [0.95, -1.05, 0.12],
+      [1.05, -0.8, 0.08],
+      [1.05, 0.8, 0.08],
+      [0.95, 1.05, 0.12],
+      [0.45, 1.05, 0.05],
+      [0.42, 1.45, 0.05],
+      [0.8, 1.47, 0.08],
+      [0.8, 1.95, 0.08],
+      [0.35, 2.05, 0.1],
+      [0, 2.1],
+    ],
+    48,
   );
-  cap.translate(0, top, SHADE.z);
-  const knob = new SphereGeometry(0.95, 24, 16);
-  knob.translate(0, 18, -5);
-  knob.scale(1, 1, 1);
-  return merge(cap, knob);
+  const position = drum.getAttribute('position');
+  const normal = drum.getAttribute('normal');
+  for (let i = 0; i < position.count; i++) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const radius = Math.hypot(x, z);
+    if (y < 1.46 || y > 1.96 || radius < 0.7) continue;
+    const milled = i % 2 ? 0.93 : 1.03;
+    position.setXYZ(i, x * milled, y, z * milled);
+    normal.setXYZ(i, normal.getX(i), normal.getY(i), normal.getZ(i));
+  }
+  drum.rotateZ(-Math.PI / 2);
+  drum.translate(JOINT.x, JOINT.y, JOINT.z);
+  return drum;
 }
 
-/** A string of beads with a larger one at its end; it hangs from the origin. */
+/** Holds the glass at its crown: a stepped plate, a collar for the arm, and a finial. */
+function hub(): BufferGeometry {
+  const crown = SHADE.radius * SHADE.flat;
+  const plate = turned(
+    [
+      [2.35, -0.28],
+      [2.35, 0.06, 0.09],
+      [1.95, 0.12, 0.05],
+      [1.9, 0.3, 0.1],
+      [1.45, 0.36, 0.06],
+      [1.15, 0.62, 0.35],
+      [0.88, 0.75, 0.05],
+      [0.88, 1.5, 0.12],
+      [0.5, 1.55, 0.05],
+      [0.42, 1.68, 0.05],
+      [0.66, 1.8, 0.2],
+      [0.52, 2.12, 0.25],
+      [0, 2.24],
+    ],
+    72,
+  );
+  plate.scale(1, 1, 1);
+  plate.translate(0, crown, 0);
+  return plate;
+}
+
+/** A turned button at an end of the shade, over a pin that goes through the glass. */
+function endCap(side: number): BufferGeometry {
+  const cap = turned(
+    [
+      [1.05, -0.15],
+      [1.05, 0.1, 0.08],
+      [0.75, 0.16, 0.05],
+      [0.62, 0.34, 0.12],
+      [0.3, 0.38, 0.05],
+      [0.3, 0.48, 0.04],
+      [0.44, 0.6, 0.14],
+      [0.3, 0.84, 0.18],
+      [0, 0.9],
+    ],
+    40,
+  );
+  cap.rotateZ((-side * Math.PI) / 2);
+  cap.translate(side * SHADE.half, 1.3, 0);
+  return cap;
+}
+
+/** Along the lower edge of the glass at the back. */
+function rail(): BufferGeometry {
+  const z = -SHADE.radius - 0.28;
+  const length = 2 * SHADE.half - 7;
+  const bar = worn(new CylinderGeometry(0.2, 0.2, length, 14, 1, true));
+  bar.rotateZ(Math.PI / 2);
+  bar.translate(0, -0.6, z);
+  const ends = [-1, 1].map((side) => {
+    const ball = worn(new SphereGeometry(0.4, 18, 12));
+    ball.translate((side * length) / 2, -0.6, z);
+    return ball;
+  });
+  return merge(bar, ...ends);
+}
+
+/** Beads on a wire, and a small bell to pull; it hangs from the origin. */
 function chain(): BufferGeometry {
-  const beads = Array.from({ length: 16 }, (_, i) => {
-    const bead = new SphereGeometry(0.17, 8, 6);
-    bead.translate(0, -0.42 * i, 0);
+  const [count, step] = [21, 0.34];
+  const beads = Array.from({ length: count }, (_, i) => {
+    const bead = worn(new SphereGeometry(0.15, 10, 8));
+    bead.translate(0, -step * i, 0);
     return bead;
   });
-  const end = new SphereGeometry(0.55, 16, 12);
-  end.scale(1, 1.25, 1);
-  end.translate(0, -0.42 * 16 - 0.4, 0);
-  return merge(...beads, end);
+  const wire = worn(new CylinderGeometry(0.04, 0.04, step * count, 5, 1, true), 0.6);
+  wire.translate(0, (-step * count) / 2, 0);
+  const bell = turned(
+    [
+      [0, -1.5],
+      [0.55, -1.45, 0.05],
+      [0.62, -1.3, 0.08],
+      [0.4, -0.8, 0.6],
+      [0.3, -0.35, 0.2],
+      [0.16, -0.2, 0.08],
+      [0.1, 0],
+    ],
+    28,
+  );
+  bell.translate(0, -step * count, 0);
+  return merge(...beads, wire, bell);
+}
+
+/** Marks the edge of the glass, where the light in it comes out. */
+function glazed(geometry: BufferGeometry, edge: number): BufferGeometry {
+  return worn(geometry, edge);
 }
 
 const power = (value: number, exponent: number) => Math.sign(value) * Math.abs(value) ** exponent;
@@ -343,7 +445,7 @@ function onShade(along: number, around: number, inset: number, out: Vector3): Ve
 }
 
 function shade(inset: number): BufferGeometry {
-  const [columns, rows] = [56, 28];
+  const [columns, rows] = [112, 56];
   const geometry = new PlaneGeometry(1, 1, columns, rows);
   const position = geometry.getAttribute('position');
   const normal = geometry.getAttribute('normal');
@@ -389,24 +491,5 @@ function rim(): BufferGeometry {
       const along = ((front ? i + 0.5 : steps - i - 0.5) / steps) * Math.PI;
       points.push(onShade(along, front ? Math.PI + SKIRT : -SKIRT, 0.14, new Vector3()));
     }
-  return new TubeGeometry(new CatmullRomCurve3(points, true), 160, 0.25, 8, true);
-}
-
-/** Where the bulb shines through the glass: most in the middle, least at the edges. */
-function glow(): DataTexture {
-  const [width, height] = [64, 32];
-  const data = new Uint8Array(4 * width * height);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const along = Math.cos(((x + 0.5) / width) * Math.PI);
-      const over = Math.sin(((y + 0.5) / height) * Math.PI);
-      const level = (0.1 + 0.9 * Math.exp(-((along / 0.55) ** 2))) * (0.22 + 0.78 * over ** 1.8);
-      data.fill(Math.round(255 * level ** (1 / 2.2)), 4 * (y * width + x), 4 * (y * width + x) + 3);
-      data[4 * (y * width + x) + 3] = 255;
-    }
-  const texture = new DataTexture(data, width, height);
-  texture.colorSpace = SRGBColorSpace;
-  texture.minFilter = texture.magFilter = LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+  return new TubeGeometry(new CatmullRomCurve3(points, true), 220, 0.24, 12, true);
 }

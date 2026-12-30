@@ -56,7 +56,7 @@ export class FilingCabinet implements Furniture {
     this.desk = new WritingDesk({ ...writingDesk, camera, element });
     this.scene = new CabinetScene({ ...rest, filing: filing(), desk: this.desk });
     this.desk.surroundings = this.scene;
-    void this.scene.ready.then(() => this.desk.match(this.scene.wood));
+    void this.scene.ready.then(() => this.desk.load());
     this.#browser = new CabinetBrowser({ cabinet: this.scene, camera, element, onSelect });
     this.browser = this.#browser;
   }

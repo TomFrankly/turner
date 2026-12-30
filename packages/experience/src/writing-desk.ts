@@ -1,5 +1,5 @@
-import { BankersLamp, type Beam, FountainPen } from '@turner/scene/desk-things';
-import { Joiner, Walnut } from '@turner/shelf/parts';
+import { BankersLamp, type Beam, DeskWood, FountainPen } from '@turner/scene/desk-things';
+import { Joiner } from '@turner/shelf/parts';
 import {
   Box3,
   Color,
@@ -46,9 +46,13 @@ const FOLDER_LIGHT: Beam = {
   near: 30,
   far: 220,
 };
+/** How light the room is with the sun in it: `environmentIntensity`. */
+const DAY = 0.7;
 const PEN = { x: 21, z: 1, turn: 0.13 };
 /** Travel in pixels that turns a click into a drag. */
 const DRAG = 6;
+/** Shadows as fine as this are for large screens, and so is the finer picture of the wood. */
+const FINE = 1024;
 /** The lamp is out of reach from further away than this, cm. */
 const REACH = 190;
 
@@ -76,11 +80,11 @@ export interface WritingDeskOptions {
  */
 export class WritingDesk extends Group {
   readonly lamp: BankersLamp;
-  readonly pen = new FountainPen();
+  readonly pen: FountainPen;
   /** The spine of the open notebook goes here. */
   readonly bookAnchor = new Group();
   surroundings: DeskSurroundings | undefined;
-  readonly #wood = new Walnut();
+  readonly #wood: DeskWood;
   readonly #options: WritingDeskOptions;
   readonly #abort = new AbortController();
   readonly #raycaster = new Raycaster();
@@ -97,11 +101,12 @@ export class WritingDesk extends Group {
   constructor(options: WritingDeskOptions) {
     super();
     this.#options = options;
-    this.#wood.color = new Color(0.33, 0.2, 0.125);
-    this.#wood.roughness = 0.56;
+    this.lamp = new BankersLamp({ ...options, beam: LIGHT });
+    const { room } = this.lamp;
+    this.pen = new FountainPen(room);
+    this.#wood = new DeskWood({ room, fine: options.shadowMap >= FINE });
     const timber = new Mesh(joinery(), this.#wood);
     timber.castShadow = timber.receiveShadow = true;
-    this.lamp = new BankersLamp({ ...options, beam: LIGHT });
     this.lamp.switch(options.lit, { immediate: true });
     this.lamp.position.set(LAMP.x, 0, LAMP.z);
     this.lamp.rotation.y = LAMP.turn;
@@ -113,9 +118,9 @@ export class WritingDesk extends Group {
     this.#listen(options.element);
   }
 
-  /** Of the same timber as the cabinets, stained darker. */
-  match(wood: Walnut): void {
-    this.#wood.match(wood);
+  /** Fetches the pictures of its wood. */
+  load(): Promise<void> {
+    return this.#wood.load();
   }
 
   /**
@@ -127,6 +132,7 @@ export class WritingDesk extends Group {
     const { surroundings, lamp } = this;
     if (!surroundings) return;
     this.#shadeFromRoom();
+    lamp.room.daylight = Math.min(1, surroundings.environmentIntensity / DAY);
     scene.environment = surroundings.environment;
     this.localToWorld(FOLDER_LIGHT.from.copy(OVERHEAD));
     this.getWorldPosition(FOLDER_LIGHT.to);
@@ -166,8 +172,8 @@ export class WritingDesk extends Group {
 
   /** True while there is something new to see. */
   step(dt: number): boolean {
-    const lit = this.lamp.step(dt);
-    return this.#movePen(dt) || lit;
+    const changed = [this.lamp.step(dt), this.#wood.step(dt), this.#movePen(dt)];
+    return changed.includes(true);
   }
 
   /** Has shadows drawn again with the next picture. */
@@ -291,17 +297,53 @@ export class WritingDesk extends Group {
   }
 }
 
+/** The edge of the top, from below: how far it stands out, and its height, cm. A thumb moulding over a cove. */
+const EDGE = 2.6;
+const EDGE_PROFILE = [
+  [0, -4],
+  [1, -4],
+  [1, -3.55],
+  [1.06, -3.2],
+  [1.24, -2.9],
+  [1.52, -2.68],
+  [1.9, -2.6],
+  [1.9, -2.38],
+  [2.32, -2.3],
+  [2.56, -2],
+  [2.6, -1.6],
+  [2.5, -1.15],
+  [2.22, -0.75],
+  [1.82, -0.47],
+  [1.4, -0.32],
+  [1.02, -0.28],
+  [0.98, -0.05],
+  [0.92, 0],
+  [0, 0],
+] as [number, number][];
+
 function joinery() {
   const { width, depth, thickness, boards } = TOP;
   const joiner = new Joiner();
-  const board = depth / boards;
+  const [right, front] = [width / 2 - EDGE, depth / 2 - EDGE];
+  const board = (2 * front) / boards;
   for (let i = 0; i < boards; i++)
     joiner.board(
-      [-width / 2, -thickness, -depth / 2 + i * board],
-      [width / 2, 0, -depth / 2 + (i + 1) * board],
+      [-right, -thickness, -front + i * board],
+      [right, 0, -front + (i + 1) * board],
       0,
-      i === 0 || i === boards - 1 ? 0.35 : 0.07,
+      0.05,
     );
+  joiner.moulding(
+    EDGE_PROFILE,
+    [
+      [-right, front],
+      [right, front],
+      [right, -front],
+      [-right, -front],
+    ],
+    0,
+    true,
+  );
   const [x, z] = [width / 2 - 12, depth / 2 - 10];
   for (const side of [-1, 1]) {
     joiner.board([-x, -14, side * z - 1.2], [x, -thickness, side * z + 1.2], 0);
