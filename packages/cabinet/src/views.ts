@@ -151,9 +151,9 @@ export function hangingView({ position, quaternion }: Pose, viewport: Viewport):
   };
 }
 
-/** Before notebooks that are flicked through: all behind the first are in the picture. @param frame the plane in which they stand */
+/** Before notebooks that are flicked through, all of them in the picture, and the tabs beside them. @param frame the plane in which they stand */
 export const flickView = (frame: Pose, viewport: Viewport): View => ({
-  target: frame.position.clone().add(new Vector3(0, 15, 0)),
+  target: frame.position.clone().add(new Vector3(-6.4, 15, 0)),
   pitch: MathUtils.degToRad(26),
   extent: Math.max(44, 29.5 / aspectOf(viewport)),
 });

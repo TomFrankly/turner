@@ -29,8 +29,8 @@ export const TRAVEL = 55;
  */
 export const FOLDER = { width: 24.4, back: 23.6, front: 18.8, tab: 2.7, tabWidth: 7.2 } as const;
 
-/** Places along the edge of a folder at which its tab may be cut. */
-export const CUTS = [-6.4, 0, 6.4] as const;
+/** Places along the edge of a folder at which its tab may be cut: two of them left of notebooks that stand `BESIDE`. */
+export const CUTS = [-6.2, -0.7, 5.8] as const;
 
 /** Notes are A5. */
 export const FORMAT = { width: 14.8, height: 21 } as const;

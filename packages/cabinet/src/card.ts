@@ -12,7 +12,7 @@ import { FOLDER } from './layout.ts';
 const { width, tab, tabWidth } = FOLDER;
 const HALF = width / 2;
 /** Slope at either side of a tab. */
-const SHOULDER = 1.1;
+export const SHOULDER = 1.1;
 
 /**
  * Half of a folder, standing on its crease at the origin and facing +z. `lift` is 1 where a vertex goes along with

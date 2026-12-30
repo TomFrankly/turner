@@ -60,8 +60,18 @@ export function flickSpot(i: number, focus: number, raised: number, out: Spot): 
   return out;
 }
 
+/**
+ * How far they stand to the right of the middle of the drawer, cm: tabs at the left and in the middle of folders are in
+ * sight then, and there is card of every folder to be hit.
+ */
+export const BESIDE = 11;
+
 /** The plane in which they stand: over their folder. @param foot of that folder, from the inside of the drawer's face */
 export const flickFrame = (slot: Slot, foot: number, out: number): Pose => ({
-  position: new Vector3(slot.x, faceFoot(slot.row) + FOLDER.back + FOLDER.tab + 5, out - foot + 11),
+  position: new Vector3(
+    slot.x + BESIDE,
+    faceFoot(slot.row) + FOLDER.back + FOLDER.tab + 5,
+    out - foot + 11,
+  ),
   quaternion: new Quaternion(),
 });
