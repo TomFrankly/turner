@@ -50,8 +50,10 @@ export const LAMP_ROOM = /* glsl */ `
     vec2 p = at.xz + dir.xz * far - vec2(0.0, ${number(OPENING.z)});
     float soft = 0.25 + blur * far;
     float cover = within(p, vec2(${number(OPENING.half)}, ${number(OPENING.radius)}), 5.0, soft);
+    // Blurred beyond its own size it grows fainter instead of wider.
+    cover *= smoothstep(0.02, 0.2, dir.y) * min(1.0, 9.0 / soft);
     float bulb = exp(-dot(p * vec2(0.12, 0.3), p * vec2(0.12, 0.3)) / (1.0 + soft * 0.1));
-    return vec4(burning * (vec3(0.8, 0.58, 0.33) + vec3(1.5, 1.12, 0.62) * bulb) + daylight * 0.12, cover);
+    return vec4(burning * (vec3(0.6, 0.42, 0.22) + vec3(1.0, 0.74, 0.4) * bulb) + daylight * 0.12, cover);
   }
 
   vec3 roomAround(vec3 at, vec3 dir, float blur) {
@@ -65,10 +67,11 @@ export const LAMP_ROOM = /* glsl */ `
       seen = vec3(0.16, 0.07, 0.03) * (0.45 * daylight + 0.03 + 1.5 * pool);
       float soft = 1.0 + blur * 40.0;
       seen = mix(seen, vec3(0.8, 0.7, 0.52) * (0.4 * daylight + 0.02 + 0.8 * pool), 0.8 * within(on - vec2(4.0, 40.0), vec2(20.0, 24.0), 1.0, soft));
-      seen *= smoothstep(-0.02, -0.12, dir.y) * 0.8 + 0.2;
+      vec3 beyond = vec3(0.085, 0.07, 0.053) * daylight + vec3(0.007, 0.005, 0.0035) + burning * vec3(0.08, 0.052, 0.029);
+      seen = mix(beyond, seen, smoothstep(0.0, -0.18, dir.y));
     } else {
-      vec3 high = vec3(0.23, 0.2, 0.165) * daylight + vec3(0.012, 0.009, 0.007) + burning * vec3(0.045, 0.034, 0.022);
-      vec3 low = vec3(0.10, 0.068, 0.042) * daylight + vec3(0.007, 0.005, 0.0035) + burning * vec3(0.055, 0.034, 0.018);
+      vec3 high = vec3(0.17, 0.15, 0.125) * daylight + vec3(0.012, 0.009, 0.007) + burning * vec3(0.13, 0.098, 0.062);
+      vec3 low = vec3(0.085, 0.07, 0.053) * daylight + vec3(0.007, 0.005, 0.0035) + burning * vec3(0.08, 0.052, 0.029);
       seen = mix(low, high, smoothstep(0.1, 0.9, dir.y));
     }
     // Three tall windows side by side, each of two by four panes, on the left behind the reader.
@@ -80,7 +83,7 @@ export const LAMP_ROOM = /* glsl */ `
       float soft = max(0.006 + blur * (1.0 + dot(p, p)), pixel);
       float which = clamp(floor(p.x / 1.05 + 0.5), -1.0, 1.0);
       vec2 q = vec2(p.x - which * 1.05, p.y - 1.25);
-      float open = within(q, vec2(0.38, 0.95), 0.01, soft);
+      float open = within(q, vec2(0.38, 0.95), 0.01, soft) * smoothstep(0.05, 0.25, ahead) * min(1.0, 0.7 / soft);
       vec2 pane = abs(fract(q / vec2(0.38, 0.475)) - 0.5) * vec2(0.38, 0.475);
       vec2 clear = smoothstep(vec2(-soft), vec2(soft), vec2(0.19, 0.2375) - 0.017 - pane);
       open *= mix(clear.x * clear.y, 0.84, smoothstep(0.02, 0.16, soft));

@@ -397,8 +397,21 @@ function rail(): BufferGeometry {
     ball.translate((side * length) / 2, -0.6, z);
     return ball;
   });
-  return merge(bar, ...ends);
+  // Hooks that hold it to the glass.
+  const hooks = [-1, 0, 1].map((side) => {
+    const hook = worn(new TubeGeometry(HOOK, 14, 0.13, 10));
+    hook.translate((side * length) / 3, 0, 0);
+    return hook;
+  });
+  return merge(bar, ...ends, ...hooks);
 }
+
+const HOOK = new CatmullRomCurve3([
+  new Vector3(0, -0.6, -SHADE.radius - 0.28),
+  new Vector3(0, -1.32, -SHADE.radius - 0.1),
+  new Vector3(0, -1.42, -SHADE.radius + 0.35),
+  new Vector3(0, -0.9, -SHADE.radius + 0.62),
+]);
 
 /** Beads on a wire, and a small bell to pull; it hangs from the origin. */
 function chain(): BufferGeometry {

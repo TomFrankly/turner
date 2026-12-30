@@ -3,6 +3,7 @@ import {
   BufferGeometry,
   CatmullRomCurve3,
   Color,
+  DoubleSide,
   Group,
   Mesh,
   MeshStandardMaterial,
@@ -75,14 +76,18 @@ const TRIM: Turn[][] = [
 ];
 /** Half the width of the nib along its length, cm. */
 const NIB = [
-  [0, 0.035],
-  [0.08, 0.05],
-  [0.5, 0.15],
-  [1, 0.29],
-  [1.28, 0.34],
-  [1.45, 0.31],
-  [1.62, 0.27],
-  [2, 0.26],
+  [0, 0.022],
+  [0.05, 0.036],
+  [0.2, 0.052],
+  [0.4, 0.09],
+  [0.6, 0.15],
+  [0.8, 0.22],
+  [1, 0.285],
+  [1.15, 0.32],
+  [1.28, 0.332],
+  [1.4, 0.32],
+  [1.55, 0.29],
+  [2, 0.27],
 ] as const;
 
 /** A fountain pen along z. The point of its nib is at the origin, and the rest of it toward +z. */
@@ -97,7 +102,7 @@ export class FountainPen extends Group {
       resin: resin(room),
       ebonite: resin(room, true),
       gold: brass(room, { fresh: true }),
-      nib: engraved(room),
+      nib: Object.assign(brass(room, { fresh: true, engraving: ENGRAVING }), { side: DoubleSide }),
     };
     this.#materials = Object.values(materials);
     const add = (geometry: BufferGeometry, material: MeshStandardMaterial) => {
@@ -175,7 +180,7 @@ const PLACE = {
 /** Polished resin, deep blue with a drift of pearl below its surface; or the black of ebonite. */
 function resin(room: LampRoom, black = false): MeshStandardMaterial {
   const material = new MeshStandardMaterial({
-    color: black ? new Color(0.006, 0.006, 0.007) : new Color(0.006, 0.014, 0.05),
+    color: black ? new Color(0.006, 0.006, 0.007) : new Color(0.0035, 0.008, 0.028),
     roughness: black ? 0.2 : 0.06,
   });
   return inLampRoom(material, room, {
@@ -188,42 +193,29 @@ function resin(room: LampRoom, black = false): MeshStandardMaterial {
       // Flakes at two depths, which shift against each other with the eye.
       vec2 swirl = vec2(atan(vAt.y, vAt.x) * 0.8, vAt.z);
       vec2 shift = vec2(towards.z - towards.x, towards.x) * 0.16;
-      float one = noise(swirl * vec2(2.6, 1.1) + noise(swirl * 1.7) * 2.6);
-      float two = noise((swirl + shift) * vec2(4.6, 1.9) + 11.0 + noise(swirl * 2.3 + 5.0) * 2.0);
+      float one = noise(swirl * vec2(3.4, 1.6) + noise(swirl * 1.7) * 2.6);
+      float two = noise((swirl + shift) * vec2(6.6, 3.1) + 11.0 + noise(swirl * 2.3 + 5.0) * 2.0);
       float pearl = smoothstep(0.45, 0.85, one) * 0.7 + smoothstep(0.55, 0.9, two) * 0.5;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.085, 0.27), pearl);`,
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.045, 0.15), pearl * pearl);`,
   });
 }
 
-/** Gold with a slit, a breather hole and lines along its outline. */
-function engraved(room: LampRoom): MeshStandardMaterial {
-  const material = brass(room, { fresh: true });
-  material.side = 2;
-  const compile = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
-    compile.call(material, shader, renderer);
-    shader.vertexShader = shader.vertexShader
-      .replace('varying vec2 vWear;', 'varying vec2 vWear; varying vec3 vAt;')
-      .replace('vWear = wear;', 'vWear = vec2(0.0); vAt = vec3(position.xz, wear.y);');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('varying vec2 vWear;', 'varying vec2 vWear;\nvarying vec3 vAt;')
-      .replace(
-        'grain = 0.10',
-        `float pixel = max(fwidth(vAt.x), 0.004);
-        float hole = length(vAt.xy - vec2(0.0, 1.02));
-        float slit = smoothstep(0.006 + pixel, 0.006, abs(vAt.x)) * step(vAt.y, 1.02);
-        slit = max(slit, smoothstep(0.05 + pixel, 0.05, hole));
-        float edge = 1.0 - abs(vAt.z);
-        float cut = smoothstep(0.03, 0.0, abs(edge - 0.2)) + 0.8 * smoothstep(0.02, 0.0, abs(edge - 0.3));
-        // A scroll on the shoulders.
-        vec2 leaf = vec2(abs(vAt.x) - 0.12, vAt.y - 1.45);
-        cut += smoothstep(0.25, 0.0, abs(sin(length(leaf) * 60.0 + atan(leaf.y, leaf.x)))) * step(length(leaf), 0.13);
-        cut *= smoothstep(0.42, 0.6, vAt.y);
-        diffuseColor.rgb *= (1.0 - 0.97 * slit) * (1.0 - 0.55 * clamp(cut, 0.0, 1.0));
-        deep = max(deep, slit);
-        grain = 0.25 * clamp(cut, 0.0, 1.0) + 0.10`,
-      );
-  };
-  material.customProgramCacheKey = () => 'turner-lamp-nib';
-  return material;
-}
+/** A slit, a breather hole, and lines and a scroll along the outline. */
+const ENGRAVING = {
+  name: 'nib',
+  vertex: 'varying vec3 vAt;',
+  place: 'vAt = vec3(position.xz, wear.y); vWear = vec2(0.0);',
+  fragment: 'varying vec3 vAt;',
+  color: /* glsl */ `
+    float pixel = max(fwidth(vAt.x) + fwidth(vAt.y), 0.004);
+    float slit = smoothstep(0.007 + pixel, 0.007, abs(vAt.x)) * step(vAt.y, 1.02);
+    slit = max(slit, smoothstep(0.05 + pixel, 0.05, length(vAt.xy - vec2(0.0, 1.05))));
+    float edge = 1.0 - abs(vAt.z);
+    float cut = smoothstep(0.05, 0.02, abs(edge - 0.2)) + 0.8 * smoothstep(0.04, 0.01, abs(edge - 0.32));
+    vec2 leaf = vec2(abs(vAt.x) - 0.12, vAt.y - 1.32);
+    cut += smoothstep(0.5, 0.1, abs(sin(length(leaf) * 70.0 + atan(leaf.y, leaf.x)))) * step(length(leaf), 0.1);
+    cut = clamp(cut * smoothstep(0.35, 0.55, vAt.y), 0.0, 1.0);
+    diffuseColor.rgb *= (1.0 - 0.97 * slit) * (1.0 - 0.6 * cut);
+    deep = max(deep, slit);
+    grain += 0.25 * cut;`,
+};

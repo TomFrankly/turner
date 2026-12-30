@@ -107,6 +107,8 @@ export class WritingDesk extends Group {
     this.#wood = new DeskWood({ room, fine: options.shadowMap >= FINE });
     const timber = new Mesh(joinery(), this.#wood);
     timber.castShadow = timber.receiveShadow = true;
+    // Drawn unseen too: its pictures are then on the graphics card before a reader comes near.
+    timber.frustumCulled = false;
     this.lamp.switch(options.lit, { immediate: true });
     this.lamp.position.set(LAMP.x, 0, LAMP.z);
     this.lamp.rotation.y = LAMP.turn;

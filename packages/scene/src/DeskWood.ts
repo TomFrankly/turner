@@ -49,7 +49,7 @@ export class DeskWood extends MeshPhysicalMaterial {
   #loaded = false;
 
   constructor({ room, fine }: DeskWoodOptions) {
-    super({ color: new Color(0.125, 0.0735, 0.045), roughness: 0.5, map: plain(RGBAFormat) });
+    super({ color: new Color(0.118, 0.066, 0.039), roughness: 0.5, map: plain(RGBAFormat) });
     if (fine) this.setValues({ clearcoat: 0.85, clearcoatRoughness: 0.2 });
     this.#fine = fine;
     // Given before the first picture, or there would be another program for it.
@@ -146,7 +146,7 @@ export class DeskWood extends MeshPhysicalMaterial {
         float open = figured * (relief - 0.588);
         float light = dot(figure, vec3(0.3, 0.55, 0.15));
         // Stain sinks into what is dark already, and into the pores.
-        diffuseColor.rgb *= mix(vec3(light), figure, 0.75) / 0.27 * mix(0.95, 1.05, smoothstep(0.08, 0.35, light));
+        diffuseColor.rgb *= mix(vec3(0.25), mix(vec3(light), figure, 0.75), 0.84) / 0.27 * mix(0.95, 1.05, smoothstep(0.08, 0.35, light));
         diffuseColor.rgb *= vTone * (0.86 + 0.28 * noise(vOn * vec2(0.013, 0.07) + 4.0));
         diffuseColor.rgb *= clamp(1.0 + 1.9 * open, 0.35, 1.3);
         // Worn and polished by hands and sleeves, here more and there less.
@@ -212,7 +212,7 @@ export class DeskWood extends MeshPhysicalMaterial {
         #ifdef USE_CLEARCOAT
           clearcoatSpecularDirect *= 0.12;
         #endif
-        reflectedLight.directSpecular += above.rgb * above.a * fresnel * (1.0 - 0.7 * shut);
+        reflectedLight.directSpecular += 1.5 * above.rgb * above.a * fresnel * (1.0 - 0.7 * shut);
         // Light that has gone through the green glass, on the wood behind it.
         vec2 beside = (vLamp.xz - vec2(0.0, 3.2)) / vec2(20.0, 15.0);
         reflectedLight.directDiffuse += diffuseColor.rgb * burning * vec3(0.03, 0.12, 0.06) * exp(-dot(beside, beside));`,
