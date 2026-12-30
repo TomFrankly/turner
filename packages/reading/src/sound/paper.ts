@@ -1,4 +1,5 @@
 import { bulk, Rush, type Leap } from './jump.ts';
+import type table from './clips.json';
 import type { Clips } from './recordings.ts';
 import { shape, SOFTNESS, TONES, type Tone } from './softness.ts';
 import { detune } from './variety.ts';
@@ -18,7 +19,17 @@ export interface Movement {
 }
 
 /** What is to be heard of a filing cabinet: a drawer on its runners and against its stops, cards and papers. */
-export type FurnitureSound = 'pull' | 'stop' | 'push' | 'shut' | 'folder' | 'riffle';
+export type FurnitureSound =
+  | 'pull'
+  | 'stop'
+  | 'push'
+  | 'shut'
+  | 'folder'
+  | 'riffle'
+  /** A folder goes down among the others, and stands. */
+  | 'folder-home'
+  /** A notebook is drawn out of a pile and laid on top of it. */
+  | 'shuffle';
 
 /** Edge speed of a leaf turned briskly by hand, cm/s. */
 const BRISK = 85;
@@ -41,6 +52,8 @@ const LEVEL = {
   thump: 0.42,
 };
 
+type Struck = Exclude<FurnitureSound, 'folder-home' | 'shuffle'>;
+
 /** Recording, loudness, rate and brightness, Hz. */
 const FURNITURE = {
   pull: ['brush', 0.42, 0.45, 1100],
@@ -49,7 +62,7 @@ const FURNITURE = {
   shut: ['shut', 0.6, 0.5, 480],
   folder: ['brush', 0.2, 1.05, 4200],
   riffle: ['settle', 0.24, 0.85, 3000],
-} as const satisfies Record<FurnitureSound, readonly [string, number, number, number]>;
+} as const satisfies Record<Struck, readonly [string, number, number, number]>;
 
 /**
  * The chain of a lamp to the left: when the hand draws it and when it is let go, s after the click. The switch
@@ -57,12 +70,24 @@ const FURNITURE = {
  */
 const CHAIN = { draw: 0.03, release: 0.2, level: 0.24, brightness: 7000, side: -0.7 };
 
+/** A folder on its way down, and its foot on the floor of the drawer. It takes `seconds` if nobody says how long. */
+const HOMING = { seconds: 0.36, slide: 0.3, foot: 0.15 };
+/** A cover drawn out from under others, and back over them: from when, as shares of the whole move, and how loud. */
+const SHUFFLING = { seconds: 0.46, back: 0.6, out: 0.17, over: 0.12 };
+/** Moves within this time, s, count as one going through of the pile, each quieter than the one before. */
+const PASS = 1.5;
+const SHUFFLE_GAP = 0.125;
+
 /** Loudness of paper by its speed, from 0 to 1. A leaf eased over by hand is all but silent. */
 export const rustling = (speed: number) => Math.min(1, speed / BRISK) ** 1.6;
 
 /** How loud a landing is after `earlier` others in quick succession, or 0 if it is not to be heard. */
 export const crowded = (earlier: number, sinceLast: number) =>
   sinceLast < SETTLE_GAP * (1 + earlier) ** 1.5 ? 0 : 1 / (1 + earlier);
+
+/** The same for covers in a pile, `earlier` of which have moved within `PASS`. */
+export const passing = (earlier: number, sinceLast: number) =>
+  sinceLast < SHUFFLE_GAP ? 0 : 1 / (1 + 0.5 * earlier);
 
 /**
  * Paper and boards. A moving leaf is heard through one long recording of paper on the move, louder and
@@ -82,6 +107,9 @@ export class PaperSounds {
   #fastest = 0;
   #side = 0;
   #settled: number[] = [];
+  #shuffled: number[] = [];
+  /** The cover that moves now. */
+  #cover: GainNode | undefined;
 
   constructor(
     private readonly context: BaseAudioContext,
@@ -175,10 +203,46 @@ export class PaperSounds {
     else this.#strike('board', 0, LEVEL.land, detune(0.88, 0.8), 2600);
   }
 
-  /** Recordings of paper and board, slowed and muffled, make a drawer on its runners. */
-  furniture(kind: FurnitureSound, strength: number): void {
+  /**
+   * Recordings of paper and board, slowed and muffled, make a drawer on its runners.
+   *
+   * @param seconds how long the movement takes, for a folder or a notebook
+   */
+  furniture(kind: FurnitureSound, strength: number, seconds?: number): void {
+    if (kind === 'folder-home') return this.#home(strength, seconds);
+    if (kind === 'shuffle') return this.#shuffle(strength, seconds);
     const [clip, level, rate, lowpass] = FURNITURE[kind];
     this.#strike(clip, 0, level * (0.4 + 0.6 * strength), detune(rate, 1), lowpass);
+  }
+
+  #home(strength: number, seconds = HOMING.seconds): void {
+    const now = this.context.currentTime;
+    const level = (0.5 + strength) * detune(1, 1.5);
+    const down = new GainNode(this.context, { gain: level * HOMING.slide });
+    down.connect(this.#output);
+    // It is let down, not dropped: quicker at first, slowing to its foot.
+    down.gain.setValueAtTime(level * HOMING.slide, now + 0.45 * seconds);
+    down.gain.linearRampToValueAtTime(0, now + 1.1 * seconds);
+    this.#strike('file', 0, 1, detune(0.95, 1.5), 4200, now, down);
+    // The recording comes to its blow after 8 ms.
+    const foot = Math.max(now, now + seconds - 0.008);
+    this.#strike('filed', 0, level * HOMING.foot, detune(0.85, 1.5), 1300, foot);
+  }
+
+  #shuffle(strength: number, seconds = SHUFFLING.seconds): void {
+    const now = this.context.currentTime;
+    this.#shuffled = this.#shuffled.filter((at) => now - at < PASS);
+    const share = passing(this.#shuffled.length, now - (this.#shuffled.at(-1) ?? -1));
+    if (share === 0) return;
+    this.#shuffled.push(now);
+    this.#cover?.gain.setTargetAtTime(0, now, 0.025);
+    const gain = (0.6 + strength) * share * detune(1, 2);
+    const cover = new GainNode(this.context, { gain });
+    cover.connect(this.#output);
+    this.#cover = cover;
+    const { back, out, over } = SHUFFLING;
+    this.#strike('cover', 0, out, detune(1, 2), 5200, now, cover);
+    this.#strike('cover', 0, over, detune(0.86, 2), 3600, now + back * seconds, cover);
   }
 
   /** The chain of a lamp is pulled. Its switch gives a little lower, and later, on the way to off. */
@@ -207,13 +271,14 @@ export class PaperSounds {
   }
 
   #strike(
-    kind: 'settle' | 'brush' | 'board' | 'shut' | 'draw' | 'release',
+    kind: keyof (typeof table)['book'],
     side: number,
     level: number,
     rate: number,
     /** Softer blows are duller, Hz. */
     brightness: number,
     at?: number,
+    to: AudioNode = this.#output,
   ): void {
     const soften = new BiquadFilterNode(this.context, {
       type: 'lowpass',
@@ -223,7 +288,7 @@ export class PaperSounds {
     soften
       .connect(new GainNode(this.context, { gain: level }))
       .connect(new StereoPannerNode(this.context, { pan: place(side) }))
-      .connect(this.#output);
+      .connect(to);
     this.clips?.play(kind, soften, { at, rate });
   }
 }

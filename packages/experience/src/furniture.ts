@@ -31,7 +31,8 @@ export interface FurnitureEvents {
   caption(caption: Caption | null): void;
   /** The reader has gone to another place in it. */
   place(): void;
-  sound(kind: FurnitureSound, strength: number): void;
+  /** @param seconds how long what is heard moves, if that is known */
+  sound(kind: FurnitureSound, strength: number, seconds?: number): void;
   /**
    * The reader has taken a blank notebook, to begin a note in this drawer. Sent within the click, as the next is, so that
    * a field that gets the focus at once brings up the keyboard of a phone.

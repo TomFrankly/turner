@@ -26,6 +26,10 @@ const QUIET: Record<number, readonly [number, number]> = {
   271459: [3.95, 4.7],
   387929: [4.3, 4.9],
   453793: [1.3, 1.7],
+  462428: [1.6, 2.2],
+  487850: [0.93, 0.99],
+  487852: [1.42, 1.49],
+  842492: [5.6, 5.9],
 };
 
 type Tone = NonNullable<Care['tone']>;
@@ -68,6 +72,18 @@ const BRASS: Tone = [
   [6300, -5],
   [10000, -13],
   [16000, -26],
+];
+/** Stiff covers and folders, drawn over one another: a breath, with nothing of the grain to scratch. */
+const CARD: Tone = [
+  [100, -16],
+  [200, -6],
+  [400, 0],
+  [1200, 0],
+  [2500, -4],
+  [5000, -12],
+  [8000, -19],
+  [12500, -29],
+  [16000, -38],
 ];
 
 interface Cut {
@@ -168,6 +184,14 @@ const sheets: Record<string, { bitrate: string; clips: Record<string, Cut[]> }> 
       // Three pulls at the chain of a lamp: down, with the beads running, and back, with the clack of the switch.
       draw: ([8.76, 14.2, 15.69] as const).map((start) => pull(start, 0.2)),
       release: ([9.06, 14.52, 16.03] as const).map((start) => pull(start, 0.33)),
+      cover: [1.8, 2.43, 4.32, 7.92, 12.42, 14.46, 30.76, 32.12].map((start) =>
+        slide(842492, start, 0.18),
+      ),
+      file: [slide(487850, 0.05, 0.45), slide(487852, 0.35, 0.45)],
+      filed: [5.36, 12.92, 14.08].map((start) => ({
+        ...{ from: 462428, start, end: start + 0.24, onset: true, highpass: 60 },
+        ...{ fadeIn: 0.01, fadeOut: 0.17, tone: BOUND },
+      })),
     },
   },
   clock: {
@@ -198,6 +222,11 @@ function pull(start: number, seconds: number): Cut {
     ...{ from: 453793, start, end: start + seconds, highpass: 150 },
     ...{ fadeIn: 0.003, fadeOut: 0.6 * seconds, tone: BRASS },
   };
+}
+
+function slide(from: number, start: number, seconds: number): Cut {
+  const fade = { fadeIn: 0.3 * seconds, fadeOut: 0.5 * seconds };
+  return { from, start, end: start + seconds, ...fade, highpass: 120, tone: CARD };
 }
 
 interface Bed {

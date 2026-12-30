@@ -822,7 +822,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         this.#expect(caption?.id);
       },
       place: () => stage === this.#stage && this.#lookAround(true),
-      sound: (kind, strength) => this.#sounds.furniture(kind, strength),
+      sound: (...motion) => this.#sounds.furniture(...motion),
       newNote: (drawerId, taken) => this.#beginNote(stage, drawerId, taken),
       label: (drawerId) => this.#beginLabel(drawerId),
       caret: (anchor, offset) => this.#field?.focus({ anchor, offset }),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { bulk, swell } from '../src/sound/jump.ts';
 import { nextSoundMode, readSoundMode } from '../src/sound/mode.ts';
-import { crowded, rustling } from '../src/sound/paper.ts';
+import { crowded, passing, rustling } from '../src/sound/paper.ts';
 import { detune, Shuffle, wander, type Excerpt } from '../src/sound/variety.ts';
 
 /** A repeatable stand-in for Math.random (mulberry32). */
@@ -104,6 +104,22 @@ describe('crowded', () => {
     }
     expect(heard.length).toBeLessThanOrEqual(3);
     expect(heard).toEqual([...heard].sort((a, b) => b - a));
+  });
+});
+
+describe('passing', () => {
+  it('lets at most eight notebooks a second be heard, ever more softly', () => {
+    expect(passing(0, 5)).toBe(1);
+    const heard: number[] = [];
+    let last = -5;
+    for (let now = 0; now < 1; now += 0.02) {
+      const share = passing(heard.length, now - last);
+      if (share === 0) continue;
+      heard.push(share);
+      last = now;
+    }
+    expect(heard.length).toBeLessThanOrEqual(8);
+    for (let i = 1; i < heard.length; i++) expect(heard[i]).toBeLessThan(heard[i - 1]!);
   });
 });
 

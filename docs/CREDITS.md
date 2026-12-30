@@ -97,6 +97,10 @@ synthesised.
 | `book.mp3`: pages; covers brushed, set, shut | [book handling](https://freesound.org/people/launemax/sounds/250017/)                                           | launemax     |
 | `book.mp3`: a board set down on wood         | [Putting a Large Book Down](https://freesound.org/people/rylandbrooks/sounds/387929/)                           | rylandbrooks |
 | `book.mp3`: the chain of the lamp            | [chain pull light switch various.flac](https://freesound.org/people/kyles/sounds/453793/)                       | kyles        |
+| `book.mp3`: notebooks in a pile              | [Paper Shuffle and Slide noises](https://freesound.org/people/khenshom/sounds/842492/)                          | khenshom     |
+| `book.mp3`: a folder slides                  | [Cardboard_Slide_01.wav](https://freesound.org/people/BenDrain/sounds/487850/)                                  | BenDrain     |
+| `book.mp3`: a folder slides                  | [Cardboard_Slide_03.wav](https://freesound.org/people/BenDrain/sounds/487852/)                                  | BenDrain     |
+| `book.mp3`: a folder stands                  | [PAPRFltr_FILE FOLDER FLAP_MP.wav](https://freesound.org/people/MPierluissi/sounds/462428/)                     | MPierluissi  |
 | `clock.mp3`                                  | [small clock in room](https://freesound.org/people/Yuval/sounds/211192/)                                        | Yuval        |
 | `garden.mp3`                                 | [Ambience, garden, afternoon, summer, Foggy, Ordrup.wav](https://freesound.org/people/Matmorfus/sounds/204711/) | Matmorfus    |
 | `carriage.mp3`                               | [old horse drawn carriage drives past](https://freesound.org/people/Garuda1982/sounds/631829/)                  | Garuda1982   |

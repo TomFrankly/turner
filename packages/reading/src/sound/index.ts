@@ -127,9 +127,9 @@ export class Sounds {
     if (this.#awake) this.#live!.paper.handle(kind);
   }
 
-  /** Something about a piece of furniture moves; `strength` from 0 to 1. */
-  furniture(kind: FurnitureSound, strength: number): void {
-    if (this.#awake) this.#live!.paper.furniture(kind, strength);
+  /** Something about a piece of furniture moves; `strength` from 0 to 1, for so many `seconds` if that is known. */
+  furniture(kind: FurnitureSound, strength: number, seconds?: number): void {
+    if (this.#awake) this.#live!.paper.furniture(kind, strength, seconds);
   }
 
   /** The reader pulls the chain of a lamp, which goes on or off. */

@@ -68,7 +68,9 @@ export class FilingCabinet implements Furniture {
       const title = this.#nameOf(what, label);
       caption({ ...(book?.title && { id: book.id }), title, ...(detail && { detail }), anchor });
     });
-    this.scene.addEventListener('motion', ({ kind, strength }) => sound(kind, strength));
+    this.scene.addEventListener('motion', ({ kind, strength, duration }) =>
+      sound(kind, strength, duration),
+    );
     this.#browser.addEventListener('placechange', place);
     this.#browser.addEventListener('newnote', ({ drawerId, taken }) => newNote?.(drawerId, taken));
     this.#browser.addEventListener('label', ({ drawerId }) => label?.(drawerId));
