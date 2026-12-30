@@ -1083,16 +1083,17 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
    * Returns a notebook to its folder, or to its place among the others if that is open.
    *
    * @param from where it is now, if no longer where it was taken to; axes as those of `TakenNotebook`
-   * @param landed it has been brought to its place on the pile of the open folder already
+   * @param landed it has been brought to its place in the open folder already: on the pile, or among those that are flicked through
    */
   async putBack(bookId: string, options: { from?: Pose; landed?: boolean } = {}): Promise<void> {
     const loose = this.inHand(bookId);
     if (!loose?.hand) return;
     const { hand, note } = loose;
-    const { laid, gone } = loose.spread;
-    if (options.landed && laid?.isOpen && !gone) {
-      if (laid.pile.ranks[0] !== loose.k) laid.pile.put(loose.k);
-      if (!this.reducedMotion) laid.float.land();
+    const { laid, open, gone, direct, over } = loose.spread;
+    const isReady = laid ? laid.isOpen : open && !direct && !over && this.isSettled(loose.spread);
+    if (options.landed && isReady && !gone) {
+      if (laid && laid.pile.ranks[0] !== loose.k) laid.pile.put(loose.k);
+      if (laid && !this.reducedMotion) laid.float.land();
       hand.arrive();
       loose.hand = null;
       loose.visible = true;
