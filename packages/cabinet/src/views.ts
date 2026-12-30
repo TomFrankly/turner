@@ -116,7 +116,7 @@ function folderLook(viewport: Viewport) {
   const aspect = aspectOf(viewport);
   return listIn(viewport) === 'below'
     ? { x: 0, y: -0.6, pitch: MathUtils.degToRad(54), extent: Math.max(50, 28.4 / aspect) }
-    : { x: 0.6, y: 0, pitch: MathUtils.degToRad(50), extent: Math.max(41, 53 / aspect) };
+    : { x: 0.6, y: -1, pitch: MathUtils.degToRad(50), extent: Math.max(41, 53 / aspect) };
 }
 
 /**

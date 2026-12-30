@@ -156,7 +156,7 @@ const CLEAR = 0.12;
 const OPENING = [-0.25, 0.7] as const;
 const SHUTTING = [0.1, 1.1] as const;
 /** What is left of the room's light around an open folder: of the sun, the lamp, and what comes from everywhere. */
-const QUIET = { sun: 0.06, lamp: 0.35, bounce: 1, environment: 0.8 };
+const QUIET = { sun: 0.06, lamp: 0.35, bounce: 1.2, environment: 0.95 };
 /** How fast it goes, and how fast the light for the folder follows to another drawer, 1/s. */
 const HUSH = 4;
 const FOLLOW = 6;
@@ -1902,7 +1902,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         laid.page.mark(pointed?.k ?? null);
         pile.want(pointed && this.sliding ? pointed.k : null);
       }
-      moving = pile.step(dt, wanted ? HASTE : 1, back > 0.05);
+      moving = pile.step(dt, 1, back > 0.05);
     }
     const goes = open || hands.length > 0;
     // It has to be let out of the drawer, and is put in order before it is shut.
