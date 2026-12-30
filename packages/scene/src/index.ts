@@ -14,5 +14,6 @@ export { AdaptiveResolution } from './AdaptiveResolution.ts';
 export { passOverDarkLights } from './dark-lights.ts';
 export { NOISE } from './glsl.ts';
 export { Pipeline } from './Pipeline.ts';
+export { steadyShadows } from './steady-shadows.ts';
 export { QUALITY } from './quality.ts';
 export { Spring } from './spring.ts';

@@ -1,5 +1,5 @@
 import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { AdaptiveResolution, Pipeline, QUALITY } from '@turner/scene';
+import { AdaptiveResolution, Pipeline, QUALITY, steadyShadows } from '@turner/scene';
 import { ShelfBrowser, type ShelfBrowserOptions } from './shelf-browser.ts';
 import { ShelfScene, type ShelfSceneOptions } from './shelf-scene.ts';
 
@@ -28,6 +28,7 @@ export class ShelfStage {
   constructor(options: ShelfStageOptions) {
     const quality = QUALITY[options.quality ?? 'medium'];
     this.canvas = options.canvas;
+    steadyShadows();
     this.renderer = new WebGLRenderer({
       canvas: options.canvas,
       antialias: false,

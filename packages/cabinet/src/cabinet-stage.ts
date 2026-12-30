@@ -1,4 +1,4 @@
-import { AdaptiveResolution, Pipeline, QUALITY } from '@turner/scene';
+import { AdaptiveResolution, Pipeline, QUALITY, steadyShadows } from '@turner/scene';
 import { Color, NoToneMapping, PCFShadowMap, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { CabinetBrowser, type CabinetBrowserOptions } from './cabinet-browser.ts';
 import { CabinetScene } from './cabinet-scene.ts';
@@ -30,6 +30,7 @@ export class CabinetStage {
     const quality = QUALITY[options.quality ?? 'medium'];
     const { canvas, onSelect, adaptive, ...rest } = options;
     this.canvas = canvas;
+    steadyShadows();
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: false,

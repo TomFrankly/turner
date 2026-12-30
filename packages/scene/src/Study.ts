@@ -25,6 +25,7 @@ import { Props } from './Props.ts';
 import { type Quality, QUALITY } from './quality.ts';
 import { Room } from './Room.ts';
 import { Spring } from './spring.ts';
+import { steadyShadows } from './steady-shadows.ts';
 import { StudyControls } from './StudyControls.ts';
 import { Sun } from './Sun.ts';
 import type { Preparation } from './warm-up.ts';
@@ -126,6 +127,7 @@ export class Study {
     this.maxPixelRatio = quality.maxPixelRatio;
 
     this.shared = options.renderer !== undefined;
+    steadyShadows();
     const renderer = options.renderer ?? createRenderer(options.canvas);
     this.renderer = renderer;
 

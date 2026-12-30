@@ -5,6 +5,7 @@ import {
   QUALITY,
   type Quality,
   type QualitySettings,
+  steadyShadows,
 } from '@turner/scene';
 import { type Preparation, prepareShadows, warmUp } from '@turner/scene/warm-up';
 import {
@@ -51,6 +52,7 @@ export class LibraryStage {
     const quality = (this.quality = QUALITY[options.quality]);
     this.canvas = options.canvas;
     passOverDarkLights();
+    steadyShadows();
     this.renderer = new WebGLRenderer({
       canvas: options.canvas,
       antialias: false,
