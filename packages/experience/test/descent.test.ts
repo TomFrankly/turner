@@ -41,7 +41,7 @@ function begin(row: number, aspect: number, back = false) {
     new Matrix4().lookAt(desk.position, frame.target, new Vector3(0, 1, 0)),
   );
 
-  const distance = narrow ? 80 : 49;
+  const distance = narrow ? 63 : 41;
   const away = Object.assign(newPose(), { size: { ...SIZE } });
   away.position.set(0, 0, -distance).applyQuaternion(home.quaternion).add(home.position);
   away.quaternion
@@ -101,10 +101,10 @@ describe('the way down to the desk', () => {
     },
   );
 
-  it('takes between two and three seconds, begins and ends at rest, and has no jumps', () => {
+  it('takes about two seconds, begins and ends at rest, and has no jumps', () => {
     const { step, descent, away, stage } = begin(2, 1.8);
-    expect(descent.remaining).toBeGreaterThan(2);
-    expect(descent.remaining).toBeLessThan(3);
+    expect(descent.remaining).toBeGreaterThan(1.7);
+    expect(descent.remaining).toBeLessThan(2.4);
     let last = away.position.clone();
     const speeds: number[] = [];
     while (!descent.done) {
@@ -162,7 +162,7 @@ describe('the way down to the desk', () => {
       size: SIZE,
     });
     // On the right side of a folder that fills a wide picture, or in the upper half of a tall one.
-    const [x, y, distance] = aspect < 1 ? [0, 12, 91] : [11.6, 1, 65];
+    const [x, y, distance] = aspect < 1 ? [0, 12, 88] : [11.6, 1, 56];
     away.position.set(x, y, -distance).applyQuaternion(home.quaternion).add(home.position);
     const corner = new Vector3();
     let most = 0;

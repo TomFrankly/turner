@@ -4,7 +4,7 @@ import type { CameraPose } from '@turner/scene/rig';
 import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 
 /** Seconds for the way down by its length in cm, and the share of that for the way back. */
-const PACE = { least: 2.2, most: 2.8, around: 1.6, speed: 130, back: 0.74 };
+const PACE = { least: 1.9, most: 2.4, around: 1.5, speed: 130, back: 0.8 };
 /** Time constant with which the traveller takes up another pace, or turns round, s. */
 const RELUCTANCE = 0.16;
 /** How much faster it goes for a reader who does not want to wait. */
@@ -18,11 +18,11 @@ const RELEASE = { from: 0.6, to: 0.94 };
 /** and in which it sinks onto the desk from above, by so many cm, with a little speed left. */
 const SINKING = { from: 0.6, to: 0.965, height: 9, speed: 0.3 };
 /** How much sooner an eye rises than it goes along that has to come up over the edge of the desk, by cm of the rise. */
-const RISING = { over: 45, sooner: 0.7, later: 0.2 };
+const RISING = { over: 45, sooner: 0.3, later: 0.25 };
 /** The spine comes down first, by this angle, radians. */
 const LEAN = MathUtils.degToRad(2);
 /** Between the pile that a notebook is laid on and the hand; the last few cm are straight down onto it. */
-const LAYING = { from: 0.03, to: 0.6, above: 9 };
+const LAYING = { from: 0.03, to: 0.6, above: 5 };
 /** Shares of the way in which the place above the pile, too, comes to go with the eye, so that it stays in the picture. */
 const FOLLOWING = { from: 0.02, to: 0.2 };
 

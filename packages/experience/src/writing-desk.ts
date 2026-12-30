@@ -2,6 +2,8 @@ import { BankersLamp, type Beam, DeskWood, FountainPen } from '@turner/scene/des
 import { Joiner } from '@turner/shelf/parts';
 import {
   Box3,
+  type BufferAttribute,
+  type BufferGeometry,
   Color,
   Group,
   MathUtils,
@@ -18,10 +20,10 @@ import {
 } from 'three';
 
 /** Of its top, cm. */
-export const TOP = { width: 420, depth: 120, thickness: 4, boards: 4 };
+export const TOP = { width: 140, depth: 64, thickness: 4 };
 const HEIGHT = 74;
 /** Where a notebook is read. */
-export const PLACE = new Vector3(-128, 0, 6);
+export const PLACE = new Vector3(4, 0, -8);
 /** From the spine of the notebook. */
 const LAMP = { x: -19.2, z: 0, turn: 1.5, scale: 0.53 };
 /** Even on both pages, whose left upper corner is below it. Shadows are those of what is lower than the glass. */
@@ -53,7 +55,7 @@ const PAGE_LIGHT = {
   intensity: 1650,
 };
 /** The desk stands this far behind open drawers, what is seen of them, and an open folder, cm. */
-const ROOM = { drawers: 12, picture: 3, folder: 4 };
+const ROOM = { drawers: 8, picture: 3, folder: 3 };
 /** How light the room is with the sun in it: `environmentIntensity`. */
 const DAY = 0.7;
 const PEN = { x: 21, z: 1, turn: 0.13 };
@@ -120,7 +122,7 @@ export interface WritingDeskOptions {
 }
 
 /**
- * A long desk in the room of the cabinets, with a banker's lamp, a pen and a place to read and write at. Its top is at
+ * A desk in the room of the cabinets, with a banker's lamp, a pen and a place to read and write at. Its top is at
  * y = 0, its front toward +z.
  */
 export class WritingDesk extends Group {
@@ -448,6 +450,8 @@ export class WritingDesk extends Group {
 
 /** The edge of the top, from below: how far it stands out, and its height, cm. A thumb moulding over a cove. */
 const EDGE = 2.6;
+/** Vertices of a board of a `Joiner`. */
+const BOARD = 24;
 const EDGE_PROFILE = [
   [0, -4],
   [1, -4],
@@ -470,8 +474,35 @@ const EDGE_PROFILE = [
   [0, 0],
 ] as [number, number][];
 
-function joinery() {
-  const { width, depth, thickness, boards } = TOP;
+/**
+ * Where the boards of the top are cut from the figure (see `DeskWood`), from behind to the front, cm: how far from the
+ * middle its left end is, which has to be in the picture as the figure is shorter than the desk, and which part of it is
+ * taken across the grain. Its right end is dark, and mirrored there it would look like a pair of eyes.
+ */
+const VENEERS = [
+  { seam: 10, from: 20, to: 40 },
+  { seam: 0, from: 0, to: 20 },
+  { seam: -11, from: 31, to: 11 },
+];
+
+/** @param top a geometry that begins with the boards */
+function veneer(top: BufferGeometry, each: number): BufferGeometry {
+  const { position, uv } = top.attributes as { position: BufferAttribute; uv: BufferAttribute };
+  VENEERS.forEach(({ seam, from, to }, i) => {
+    const vertices = Array.from({ length: each }, (_, k) => i * each + k);
+    const across = vertices.map((k) => position.getZ(k));
+    const [near, far] = [Math.max(...across), Math.min(...across)];
+    for (const k of vertices) {
+      const v = MathUtils.mapLinear(position.getZ(k), far, near, from, to);
+      uv.setXY(k, (position.getX(k) - seam) / 100, v / 100);
+    }
+  });
+  return top;
+}
+
+function joinery(): BufferGeometry {
+  const { width, depth, thickness } = TOP;
+  const boards = VENEERS.length;
   const joiner = new Joiner();
   const [right, front] = [width / 2 - EDGE, depth / 2 - EDGE];
   const board = (2 * front) / boards;
@@ -493,19 +524,19 @@ function joinery() {
     0,
     true,
   );
-  const [x, z] = [width / 2 - 12, depth / 2 - 10];
+  const [x, z] = [width / 2 - 8, depth / 2 - 7];
   for (const side of [-1, 1]) {
     joiner.board([-x, -14, side * z - 1.2], [x, -thickness, side * z + 1.2], 0);
     joiner.board([side * x - 1.2, -14, -z], [side * x + 1.2, -thickness, z], 2);
     for (const end of [-1, 1])
       joiner.board(
-        [end * x - 4, -HEIGHT, side * z - 4],
-        [end * x + 4, -thickness, side * z + 4],
+        [end * x - 3, -HEIGHT, side * z - 3],
+        [end * x + 3, -thickness, side * z + 3],
         1,
         0.5,
       );
   }
-  return joiner.build();
+  return veneer(joiner.build(), BOARD);
 }
 
 const UP = new Vector3(0, 1, 0);
