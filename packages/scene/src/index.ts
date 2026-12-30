@@ -11,6 +11,7 @@ export {
 export type { Quality, QualitySettings } from './quality.ts';
 // For other rooms in the same light.
 export { AdaptiveResolution } from './AdaptiveResolution.ts';
+export { passOverDarkLights } from './dark-lights.ts';
 export { NOISE } from './glsl.ts';
 export { Pipeline } from './Pipeline.ts';
 export { QUALITY } from './quality.ts';

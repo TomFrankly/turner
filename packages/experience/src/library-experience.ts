@@ -1496,6 +1496,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#lastRest = performance.now();
     const failed = (error: unknown) => console.warn(error);
     this.#preparations.book.add(stage.prepareShadows()).catch(failed);
+    this.#preparations.book.add(stage.prepareDesk()).catch(failed);
     this.#rehearse(stage, studio);
     this.#preparations.pages.add(studio.practise()).catch(failed);
     this.#preparations.pages.add(this.#prepareType(bench, stage)).catch(failed);

@@ -91,7 +91,7 @@ export class BankersLamp extends Group {
 
     // None of these casts a shadow: they are below the light.
     const outside = add(merge(glazed(shade(0), 0), glazed(rim(), 1)), this.#glass, false);
-    const inside = add(turnedInside(shade(0.28)), this.#opal, false);
+    const inside = add(turnedInside(shade(0.28, [40, 20])), this.#opal, false);
     const mount = add(merge(hub(), endCap(-1), endCap(1), rail()), this.#brass, false);
     for (const part of [outside, inside, mount]) {
       part.position.set(0, SHADE.y, SHADE.z);
@@ -261,7 +261,7 @@ function foot(): BufferGeometry {
       [0.62, 6.3, 0.1],
       [0.6, 6.6],
     ],
-    128,
+    72,
   );
   const base = merge(felt, plate);
   base.scale(1.12, 1, 0.9);
@@ -282,7 +282,7 @@ function foot(): BufferGeometry {
       [0.6, 19.85, 0.05],
       [0.55, 20.4],
     ],
-    40,
+    24,
   );
   node.translate(0, 0, -5);
   return merge(base, node);
@@ -302,7 +302,7 @@ function arm(): BufferGeometry {
     new Vector3(0, TOP + 1.5, 0.2),
     new Vector3(0, TOP + 0.95, SHADE.z),
   ]);
-  return worn(new TubeGeometry(path, 96, 0.52, 24));
+  return worn(new TubeGeometry(path, 48, 0.52, 14));
 }
 
 /** A drum across the arm that the shade is tilted by, with a milled thumbscrew. */
@@ -357,7 +357,7 @@ function hub(): BufferGeometry {
       [0.52, 2.12, 0.25],
       [0, 2.24],
     ],
-    72,
+    40,
   );
   plate.scale(1, 1, 1);
   plate.translate(0, crown, 0);
@@ -378,7 +378,7 @@ function endCap(side: number): BufferGeometry {
       [0.3, 0.84, 0.18],
       [0, 0.9],
     ],
-    40,
+    24,
   );
   cap.rotateZ((-side * Math.PI) / 2);
   cap.translate(side * SHADE.half, 1.3, 0);
@@ -389,17 +389,17 @@ function endCap(side: number): BufferGeometry {
 function rail(): BufferGeometry {
   const z = -SHADE.radius - 0.28;
   const length = 2 * SHADE.half - 7;
-  const bar = worn(new CylinderGeometry(0.2, 0.2, length, 14, 1, true));
+  const bar = worn(new CylinderGeometry(0.2, 0.2, length, 10, 1, true));
   bar.rotateZ(Math.PI / 2);
   bar.translate(0, -0.6, z);
   const ends = [-1, 1].map((side) => {
-    const ball = worn(new SphereGeometry(0.4, 18, 12));
+    const ball = worn(new SphereGeometry(0.4, 14, 9));
     ball.translate((side * length) / 2, -0.6, z);
     return ball;
   });
   // Hooks that hold it to the glass.
   const hooks = [-1, 0, 1].map((side) => {
-    const hook = worn(new TubeGeometry(HOOK, 14, 0.13, 10));
+    const hook = worn(new TubeGeometry(HOOK, 8, 0.13, 6));
     hook.translate((side * length) / 3, 0, 0);
     return hook;
   });
@@ -417,7 +417,7 @@ const HOOK = new CatmullRomCurve3([
 function chain(): BufferGeometry {
   const [count, step] = [21, 0.34];
   const beads = Array.from({ length: count }, (_, i) => {
-    const bead = worn(new SphereGeometry(0.15, 10, 8));
+    const bead = worn(new SphereGeometry(0.15, 8, 5));
     bead.translate(0, -step * i, 0);
     return bead;
   });
@@ -433,7 +433,7 @@ function chain(): BufferGeometry {
       [0.16, -0.2, 0.08],
       [0.1, 0],
     ],
-    28,
+    18,
   );
   bell.translate(0, -step * count, 0);
   return merge(...beads, wire, bell);
@@ -457,8 +457,7 @@ function onShade(along: number, around: number, inset: number, out: Vector3): Ve
   );
 }
 
-function shade(inset: number): BufferGeometry {
-  const [columns, rows] = [112, 56];
+function shade(inset: number, [columns, rows] = [72, 36]): BufferGeometry {
   const geometry = new PlaneGeometry(1, 1, columns, rows);
   const position = geometry.getAttribute('position');
   const normal = geometry.getAttribute('normal');
@@ -504,5 +503,5 @@ function rim(): BufferGeometry {
       const along = ((front ? i + 0.5 : steps - i - 0.5) / steps) * Math.PI;
       points.push(onShade(along, front ? Math.PI + SKIRT : -SKIRT, 0.14, new Vector3()));
     }
-  return new TubeGeometry(new CatmullRomCurve3(points, true), 220, 0.24, 12, true);
+  return new TubeGeometry(new CatmullRomCurve3(points, true), 140, 0.24, 8, true);
 }

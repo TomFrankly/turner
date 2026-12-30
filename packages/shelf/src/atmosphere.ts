@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  Box3,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -26,6 +27,8 @@ const CUBE = 190;
 export class Atmosphere extends Group {
   private readonly dust: Points<BufferGeometry, ShaderMaterial>;
   private readonly haze: Mesh<BufferGeometry, ShaderMaterial>;
+  /** The upper side of what stands before the shelves, in world space: no shaft is seen beyond it. */
+  readonly cover = new Box3(new Vector3(), new Vector3());
 
   constructor(motes: number, steps: number, lights: Lights) {
     super();
@@ -149,6 +152,9 @@ export class Atmosphere extends Group {
           fromClip: { value: new Matrix4() },
           /** Plane of the spines in view: a point and a normal. */
           shelf: { value: new Vector4(0, 0, 1, 24) },
+          strength: { value: 1 },
+          coverMin: { value: this.cover.min },
+          coverMax: { value: this.cover.max },
         },
         vertexShader: /* glsl */ `
           uniform mat4 fromClip;
@@ -166,6 +172,9 @@ export class Atmosphere extends Group {
           uniform vec3 sunColor;
           uniform vec3 eye;
           uniform vec4 shelf;
+          uniform float strength;
+          uniform vec3 coverMin;
+          uniform vec3 coverMax;
           varying vec3 vRay;
           void main() {
             vec3 ray = normalize(vRay);
@@ -174,6 +183,11 @@ export class Atmosphere extends Group {
             if (toShelf > 0.0) end = min(end, toShelf);
             float toFloor = -eye.y / ray.y;
             if (toFloor > 0.0) end = min(end, toFloor);
+            if (coverMax.x > coverMin.x) {
+              float toCover = (coverMax.y - eye.y) / ray.y;
+              vec2 on = eye.xz + ray.xz * toCover;
+              if (toCover > 0.0 && all(greaterThan(on, coverMin.xz)) && all(lessThan(on, coverMax.xz))) end = min(end, toCover);
+            }
             float start = 12.0;
             float stride = max(end - start, 0.0) / float(STEPS);
             float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -191,7 +205,7 @@ export class Atmosphere extends Group {
             float c = dot(sunDirection, -ray);
             const float g = 0.15;
             float phase = pow((1.0 + g * g) / (1.0 + g * g - 2.0 * g * c), 1.5);
-            gl_FragColor = vec4(sunColor * sum * stride * 0.00006 * phase, 1.0);
+            gl_FragColor = vec4(strength * sunColor * sum * stride * 0.00006 * phase, 1.0);
           }`,
       }),
     );
@@ -199,6 +213,12 @@ export class Atmosphere extends Group {
     this.haze.renderOrder = 10;
     this.dust.renderOrder = 11;
     this.add(this.haze, this.dust);
+  }
+
+  /** Of the shafts, 0 to 1. They take a good part of a frame's time, and without them none. */
+  set shafts(strength: number) {
+    this.haze.material.uniforms.strength!.value = strength;
+    this.haze.visible = strength > 0;
   }
 
   /**

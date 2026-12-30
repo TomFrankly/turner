@@ -6,7 +6,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   MathUtils,
-  MeshPhysicalMaterial,
+  MeshStandardMaterial,
   MirroredRepeatWrapping,
   NoColorSpace,
   RedFormat,
@@ -33,7 +33,7 @@ const DEVELOPING = 0.7;
 export interface DeskWoodOptions {
   /** What stands on it: seen in the varnish, and its foot shuts light out where it stands. */
   room: LampRoom;
-  /** For large screens: a picture of twice the size each way, and a coat of varnish with highlights of its own. */
+  /** For large screens: a picture of twice the size each way, and finer relief. */
   fine: boolean;
 }
 
@@ -41,7 +41,7 @@ export interface DeskWoodOptions {
  * Walnut, stained dark and varnished to a satin sheen. Geometry gives `uv` in units of 100 cm, with x along the grain, and
  * `tone`, how much lighter or darker a board is than others.
  */
-export class DeskWood extends MeshPhysicalMaterial {
+export class DeskWood extends MeshStandardMaterial {
   readonly #fine: boolean;
   /** 0 while there is nothing but the colour of the stain. */
   readonly #figured = { value: 0 };
@@ -49,13 +49,12 @@ export class DeskWood extends MeshPhysicalMaterial {
   #loaded = false;
 
   constructor({ room, fine }: DeskWoodOptions) {
-    super({ color: new Color(0.09, 0.056, 0.037), roughness: 0.5, map: plain(RGBAFormat) });
-    if (fine) this.setValues({ clearcoat: 0.85, clearcoatRoughness: 0.2 });
+    super({ color: new Color(0.09, 0.056, 0.037), roughness: 0.42, map: plain(RGBAFormat) });
     this.#fine = fine;
     // Given before the first picture, or there would be another program for it.
     frame(this.map!);
     this.onBeforeCompile = (shader) => this.#compile(shader, room);
-    this.customProgramCacheKey = () => 'turner-desk-wood';
+    this.customProgramCacheKey = () => `turner-desk-wood-${fine}`;
   }
 
   /** Fetches the pictures of the wood. Until they are there it has only its colour, out of which they then appear. */
@@ -134,23 +133,28 @@ export class DeskWood extends MeshPhysicalMaterial {
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
-        // The mirrored figure is bent a little, each time in another way.
-        vec2 bent = vMapUv + vec2(0.0, 0.03 * (noise(vOn * vec2(0.021, 0.03)) - 0.5));
+        // The mirrored figure is bent a little and stained unevenly, each time in another way.
+        float cloudy = noise(vOn * vec2(0.018, 0.05));
+        vec2 bent = vMapUv + vec2(0.0, 0.03 * (cloudy - 0.5));
         vec3 figure = mix(vec3(0.42, 0.23, 0.12), texture2D(map, bent).rgb, figured);
         vec2 at = vOn / ${PORES.toFixed(1)};
         const float TEXEL = 1.0 / 1024.0;
         float relief = texture2D(pores, at).r;
-        vec2 slope = figured * vec2(
-          texture2D(pores, at + vec2(1.5 * TEXEL, 0.0)).r - texture2D(pores, at - vec2(1.5 * TEXEL, 0.0)).r,
-          texture2D(pores, at + vec2(0.0, TEXEL)).r - texture2D(pores, at - vec2(0.0, TEXEL)).r);
+        ${
+          this.#fine
+            ? `vec2 slope = 2.0 * figured * vec2(
+          texture2D(pores, at + vec2(1.5 * TEXEL, 0.0)).r - relief,
+          texture2D(pores, at + vec2(0.0, TEXEL)).r - relief);`
+            : ''
+        }
         float open = figured * (relief - 0.588);
         float light = dot(figure, vec3(0.3, 0.55, 0.15));
         // Stain sinks into what is dark already, and into the pores.
         diffuseColor.rgb *= mix(vec3(light), figure, 0.75) / 0.27 * mix(0.95, 1.05, smoothstep(0.08, 0.35, light));
-        diffuseColor.rgb *= vTone * (0.86 + 0.28 * noise(vOn * vec2(0.013, 0.07) + 4.0));
+        diffuseColor.rgb *= vTone * (0.86 + 0.28 * cloudy);
         diffuseColor.rgb *= clamp(1.0 + 1.9 * open, 0.35, 1.3);
         // Worn and polished by hands and sleeves, here more and there less.
-        float worn = noise(vOn * vec2(0.055, 0.09) + 31.0) * 0.65 + noise(vOn * vec2(0.4, 0.5)) * 0.35;`,
+        float worn = noise(vOn * vec2(0.09, 0.14) + 31.0);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -160,42 +164,27 @@ export class DeskWood extends MeshPhysicalMaterial {
         '#include <normal_fragment_maps>',
         /* glsl */ `
         vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
-        vec2 ux = dFdx(vOn), uy = dFdy(vOn);
         vec3 r1 = cross(py, normal), r2 = cross(normal, px);
+        ${
+          this.#fine
+            ? `vec2 ux = dFdx(vOn), uy = dFdy(vOn);
         vec3 tangent = r1 * ux.x + r2 * uy.x, bitangent = r1 * ux.y + r2 * uy.y;
         float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-12)) * faceDirection;
-        vec3 tilt = (slope.x * tangent + slope.y * bitangent) * scale;
+        vec3 tilt = (slope.x * tangent + slope.y * bitangent) * scale;`
+            : `// From one pixel to the next, for one look at the pores instead of three. A texel is about 0.02 cm.
+        float area = dot(px, r1);
+        vec3 tilt = 0.04 * figured * (dFdx(relief) * r1 + dFdy(relief) * r2) / (abs(area) + 1e-9) * sign(area) * faceDirection;`
+        }
         vec3 smoothNormal = normal;
         normal = normalize(normal - 0.55 * tilt);`,
-      )
-      .replace(
-        '#include <clearcoat_normal_fragment_maps>',
-        /* glsl */ `
-        #ifdef USE_CLEARCOAT
-          // The varnish has filled the pores but for a trace of them, and lies in very shallow waves.
-          vec2 wave = vec2(noise(vOn * vec2(0.35, 0.8)), noise(vOn * vec2(0.4, 0.9) + 7.0)) - 0.5;
-          vec3 waves = (wave.x * tangent + wave.y * bitangent) * scale;
-          clearcoatNormal = normalize(smoothNormal - 0.16 * tilt + 0.012 * waves);
-        #endif`,
-      )
-      .replace(
-        '#include <lights_physical_fragment>',
-        `#include <lights_physical_fragment>
-        #ifdef USE_CLEARCOAT
-          material.clearcoatRoughness = clamp(material.clearcoatRoughness + 0.16 * (worn - 0.5) - 0.45 * open, 0.06, 0.6);
-        #endif`,
       )
       .replace(
         '#include <aomap_fragment>',
         /* glsl */ `
         // The lit shade in the varnish. The rougher the coat, the wider it spreads.
-        #ifdef USE_CLEARCOAT
-          vec3 coat = clearcoatNormal;
-          float gloss = material.clearcoatRoughness;
-        #else
-          vec3 coat = normalize(smoothNormal - 0.16 * tilt);
-          float gloss = 0.24;
-        #endif
+        // The varnish has filled the pores but for a trace of them.
+        vec3 coat = normalize(smoothNormal - 0.16 * tilt);
+        float gloss = clamp(0.2 + 0.16 * (worn - 0.5) - 0.45 * open, 0.06, 0.6);
         vec3 up = normalize(mat3(toLamp) * transformDirectionByInverseViewMatrix(coat, viewMatrix));
         vec3 toEye = normalize(vEye - vLamp);
         vec4 above = shadeFromBelow(vLamp, reflect(-toEye, up), 3.0 * gloss * gloss + 0.05);
@@ -209,9 +198,6 @@ export class DeskWood extends MeshPhysicalMaterial {
         reflectedLight.indirectSpecular *= 1.0 - 0.6 * shut;
         // The light on the desk comes from a wide shade, and its mirror image is the one above, not a point's.
         reflectedLight.directSpecular *= 0.05;
-        #ifdef USE_CLEARCOAT
-          clearcoatSpecularDirect = vec3(0.0);
-        #endif
         reflectedLight.directSpecular += vec3(3.4, 2.35, 1.35) * above.rgb * above.a * fresnel * (1.0 - 0.7 * shut);
         // Light that has gone through the green glass, on the wood behind it.
         vec2 beside = (vLamp.xz - vec2(0.0, 3.2)) / vec2(20.0, 15.0);

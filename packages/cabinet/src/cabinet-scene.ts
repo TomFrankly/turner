@@ -160,6 +160,7 @@ const CLEAR = 0.12;
 /** Shares of its way in which the reader draws back a little. */
 const OPENING = [-0.25, 0.7] as const;
 const SHUTTING = [0.1, 1.1] as const;
+const NOWHERE = new Box3(new Vector3(), new Vector3());
 /** What is left of the room's light around an open folder: of the sun, the lamp, and what comes from everywhere. */
 const QUIET = { sun: 0.06, lamp: 0.35, bounce: 1.2, environment: 0.95 };
 /** How fast it goes, and how fast the light for the folder follows to another drawer, 1/s. */
@@ -275,11 +276,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     size: { width: 2 * FOLDER.back, height: FOLDER.width },
     light: { from: new Vector3(), to: new Vector3() },
   };
-  /**
-   * 0 to 1: how much of its light the room is given back while a folder hangs in it, as when the reader has gone
-   * elsewhere for the time being.
-   */
-  awake = 0;
+  private given = 0;
 
   private current!: Filing;
   private readonly seats = new Seats();
@@ -392,6 +389,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     this.atmosphere = plain ? null : new Atmosphere(motes, hazeSteps, this.lights);
     this.dusk = new Spring(options.mood === 'evening' ? 1 : 0);
     this.lights.setDusk(this.dusk.value);
+    // Drawn after all that stands before it, for no light to be worked out that nobody sees.
+    this.setting.renderOrder = 1;
     this.object.add(this.setting, this.lights, this.loose);
     if (this.atmosphere) this.object.add(this.atmosphere);
     if (options.desk) this.table.add(options.desk);
@@ -1401,13 +1400,39 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       this.object.localToWorld(hanging.light.from.copy(this.lampFrom));
       this.object.localToWorld(hanging.light.to.copy(this.lampTo));
     }
-    const quiet = hanging.share * (1 - MathUtils.clamp(this.awake, 0, 1));
+    this.clearAir();
+    const quiet = hanging.share * (1 - this.given);
     if (quiet !== this.quiet) {
       this.quiet = quiet;
       this.relight();
       changed = true;
     }
     return changed;
+  }
+
+  /**
+   * 0 to 1: how much of its light the room is given back while a folder hangs in it, as when the reader has gone
+   * elsewhere for the time being.
+   */
+  get awake(): number {
+    return this.given;
+  }
+
+  set awake(share: number) {
+    this.given = MathUtils.clamp(share, 0, 1);
+    this.clearAir();
+  }
+
+  /** What the reader has gone to, if that stands before the cabinets, in world space. */
+  set before(cover: Box3 | undefined) {
+    this.atmosphere?.cover.copy(cover ?? NOWHERE);
+  }
+
+  /** There are no shafts of light around an open folder, where the sun is dimmed, or where the reader has gone. */
+  private clearAir(): void {
+    // Gone well before the sun is at its dimmest, as the faintest of them takes as long to draw as the brightest.
+    const air = (1 - this.hanging.share) * (1 - this.given);
+    if (this.atmosphere) this.atmosphere.shafts = MathUtils.smoothstep(air, 0.3, 1);
   }
 
   /** Makes the room quieter around an open folder. */
@@ -1459,6 +1484,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const slots = [...plan.slots, ...plan.blanks];
     const add = (mesh: InstancedMesh): InstancedMesh => {
       mesh.castShadow = mesh.receiveShadow = true;
+      // After folders and notebooks, which hang before it.
+      mesh.renderOrder = 1;
       this.furniture.push(mesh);
       this.object.add(mesh);
       return mesh;

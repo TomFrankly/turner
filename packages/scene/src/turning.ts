@@ -75,7 +75,7 @@ export function follow(outline: Turn[]): Station[] {
     const start = { r: r - into.r * cut, y: y - into.y * cut };
     if (deep > 0 && into.length > REACH + 2 * cut)
       put({ r: start.r - into.r * REACH, y: start.y - into.y * REACH }, into, 0);
-    const steps = Math.max(2, Math.ceil(Math.abs(angle) / 0.26));
+    const steps = Math.max(2, Math.ceil(Math.abs(angle) / 0.4));
     const side = Math.sign(angle);
     // Middle of the arc: beside its start.
     const middle = { r: start.r - side * into.y * radius, y: start.y + side * into.r * radius };

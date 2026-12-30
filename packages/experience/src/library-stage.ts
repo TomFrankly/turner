@@ -1,11 +1,12 @@
 import {
   AdaptiveResolution,
+  passOverDarkLights,
   Pipeline,
   QUALITY,
   type Quality,
   type QualitySettings,
 } from '@turner/scene';
-import { type Preparation, prepareShadows } from '@turner/scene/warm-up';
+import { type Preparation, prepareShadows, warmUp } from '@turner/scene/warm-up';
 import {
   Color,
   HalfFloatType,
@@ -49,6 +50,7 @@ export class LibraryStage {
   constructor(options: LibraryStageOptions) {
     const quality = (this.quality = QUALITY[options.quality]);
     this.canvas = options.canvas;
+    passOverDarkLights();
     this.renderer = new WebGLRenderer({
       canvas: options.canvas,
       antialias: false,
@@ -130,6 +132,15 @@ export class LibraryStage {
   /** Has the programs made that shadows on the shelves have not needed so far. */
   prepareShadows(): Preparation {
     return prepareShadows(this.renderer, this.scene, this.camera);
+  }
+
+  /** Has the desk, if there is one, known to the graphics card before anyone looks down at it. */
+  *prepareDesk(): Preparation {
+    const { desk } = this.furniture;
+    if (!desk) return;
+    yield* warmUp(this.renderer, desk, this.scene, this.camera);
+    // Those that were due meanwhile were drawn of single things.
+    this.redrawShadows();
   }
 
   /**

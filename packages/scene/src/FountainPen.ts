@@ -110,7 +110,7 @@ export class FountainPen extends Group {
       mesh.castShadow = mesh.receiveShadow = true;
       this.add(mesh);
     };
-    const along = (outline: Turn[]) => turned(outline, 48).rotateX(Math.PI / 2);
+    const along = (outline: Turn[]) => turned(outline, 28).rotateX(Math.PI / 2);
     add(merge(along(BODY), along(CAP)), materials.resin);
     const feed = along(FEED).scale(1, 0.75, 1).translate(0, -0.09, 0);
     add(merge(along(GRIP), feed), materials.ebonite);
@@ -133,14 +133,14 @@ function clip(): BufferGeometry {
     new Vector3(0, 0.74, 11),
     new Vector3(0, 0.68, 10.35),
   ]);
-  const bar = worn(new TubeGeometry(path, 40, 0.09, 12)).scale(1.35, 1, 1);
-  const ball = worn(new SphereGeometry(0.15, 20, 14)).translate(0, 0.7, 10.3);
+  const bar = worn(new TubeGeometry(path, 20, 0.09, 8)).scale(1.35, 1, 1);
+  const ball = worn(new SphereGeometry(0.15, 12, 8)).translate(0, 0.7, 10.3);
   return merge(bar, ball);
 }
 
 /** A sheet of gold, bent round the feed, seen from both sides. `wear.y` runs from -1 to 1 across it. */
 function nib(): BufferGeometry {
-  const [rows, columns] = [36, 16];
+  const [rows, columns] = [24, 10];
   const [position, wear, index]: number[][] = [[], [], []];
   const length = NIB.at(-1)![0];
   for (let i = 0; i <= rows; i++) {

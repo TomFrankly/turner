@@ -61,6 +61,8 @@ const PEN = { x: 21, z: 1, turn: 0.13 };
 const DRAG = 6;
 /** Shadows as fine as this are for large screens, and so is the finer picture of the wood. */
 const FINE = 1024;
+/** `renderOrder`. That of the room is 0. */
+const ORDER = { things: -2, top: -1 };
 /** The lamp is out of reach from further away than this, cm. */
 const REACH = 190;
 
@@ -99,6 +101,8 @@ export interface DeskSurroundings {
   readonly hanging?: Hanging;
   /** Set from here: 1 if the room should be as light as it is without a folder. */
   awake?: number;
+  /** Set from here: the top of the desk in world space, once the reader is on the way to it. */
+  before?: Box3 | undefined;
   /** Holds its lights: the sun through the windows, and a lamp in the evening. */
   readonly object: Object3D;
   readonly environment: Texture | null;
@@ -159,6 +163,7 @@ export class WritingDesk extends Group {
     timber.castShadow = timber.receiveShadow = true;
     // Drawn unseen too: its pictures are then on the graphics card before a reader comes near.
     timber.frustumCulled = false;
+    timber.renderOrder = ORDER.top;
     this.lamp.switch(options.lit, { immediate: true });
     this.lamp.position.set(LAMP.x, 0, LAMP.z);
     this.lamp.rotation.y = LAMP.turn;
@@ -213,7 +218,7 @@ export class WritingDesk extends Group {
 
   /** Goes back to where it is out of the way. */
   standAside(): void {
-    if (this.surroundings) this.surroundings.awake = 0;
+    if (this.surroundings) Object.assign(this.surroundings, { awake: 0, before: undefined });
     this.position.set(0, 0, 0);
     this.updateMatrixWorld(true);
     this.redrawShadows();
@@ -228,10 +233,12 @@ export class WritingDesk extends Group {
     const { surroundings, lamp } = this;
     if (!surroundings) return;
     surroundings.awake = near;
+    surroundings.before = near > 0 ? this.#cover() : undefined;
     this.#shadeFromRoom();
     lamp.room.daylight = Math.min(1, surroundings.environmentIntensity / DAY);
     scene.environment = surroundings.environment;
     this.#aim(near);
+    this.#putFirst();
     const sitting = surroundings.environmentIntensity * 0.5 + 0.12 * lamp.level;
     scene.environmentIntensity = MathUtils.lerp(surroundings.environmentIntensity, sitting, near);
   }
@@ -273,6 +280,22 @@ export class WritingDesk extends Group {
     this.pen.dispose();
     this.traverse((object) => object instanceof Mesh && object.geometry.dispose());
     this.#wood.dispose();
+  }
+
+  /** Has what lies on the desk drawn before it, and both before the room, for nothing to be lit that is not seen. */
+  #putFirst(): void {
+    this.bookAnchor.traverse((object) => {
+      if (!(object instanceof Mesh) || object.renderOrder !== 0) return;
+      const { material } = object as Mesh;
+      if (![material].flat().some(({ transparent }) => transparent))
+        object.renderOrder = ORDER.things;
+    });
+  }
+
+  #cover(): Box3 {
+    const { width, depth, thickness } = TOP;
+    const half = new Vector3(width, 0, depth).divideScalar(2);
+    return new Box3(half.clone().negate().setY(-thickness), half).applyMatrix4(this.matrixWorld);
   }
 
   /** Lights the folder, the page, or on the way between them the notebook, always as brightly as either end does. */
