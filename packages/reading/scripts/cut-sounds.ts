@@ -25,6 +25,7 @@ const QUIET: Record<number, readonly [number, number]> = {
   250017: [10.05, 10.55],
   271459: [3.95, 4.7],
   387929: [4.3, 4.9],
+  453793: [1.3, 1.7],
 };
 
 type Tone = NonNullable<Care['tone']>;
@@ -55,6 +56,18 @@ const BOUND: Tone = [
   [5000, -21],
   [10000, -33],
   [16000, -44],
+];
+/** Small brass, as near as the lamp on the desk: the beads and the switch without the glare of a microphone. */
+const BRASS: Tone = [
+  [100, -16],
+  [250, -7],
+  [500, -2],
+  [1000, 0],
+  [2500, 0],
+  [4000, -1],
+  [6300, -5],
+  [10000, -13],
+  [16000, -26],
 ];
 
 interface Cut {
@@ -152,6 +165,9 @@ const sheets: Record<string, { bitrate: string; clips: Record<string, Cut[]> }> 
           [164806, 25.56, 25.95],
         ] as const
       ).map(([from, start, end]) => blow(from, start, end)),
+      // Three pulls at the chain of a lamp: down, with the beads running, and back, with the clack of the switch.
+      draw: ([8.76, 14.2, 15.69] as const).map((start) => pull(start, 0.2)),
+      release: ([9.06, 14.52, 16.03] as const).map((start) => pull(start, 0.33)),
     },
   },
   clock: {
@@ -174,6 +190,13 @@ function blow(from: number, start: number, end: number): Cut {
   return {
     ...{ from, start, end, onset: true, highpass: 45 },
     ...{ fadeIn: 0.006, fadeOut: 0.6 * (end - start), tone: BOUND },
+  };
+}
+
+function pull(start: number, seconds: number): Cut {
+  return {
+    ...{ from: 453793, start, end: start + seconds, highpass: 150 },
+    ...{ fadeIn: 0.003, fadeOut: 0.6 * seconds, tone: BRASS },
   };
 }
 

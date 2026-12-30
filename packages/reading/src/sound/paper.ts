@@ -51,6 +51,12 @@ const FURNITURE = {
   riffle: ['settle', 0.24, 0.85, 3000],
 } as const satisfies Record<FurnitureSound, readonly [string, number, number, number]>;
 
+/**
+ * The chain of a lamp to the left: when the hand draws it and when it is let go, s after the click. The switch
+ * clacks some 0.12 s into the second, just as the chain is back up; see `TUG` in `BankersLamp`.
+ */
+const CHAIN = { draw: 0.03, release: 0.2, level: 0.24, brightness: 7000, side: -0.7 };
+
 /** Loudness of paper by its speed, from 0 to 1. A leaf eased over by hand is all but silent. */
 export const rustling = (speed: number) => Math.min(1, speed / BRISK) ** 1.6;
 
@@ -175,6 +181,15 @@ export class PaperSounds {
     this.#strike(clip, 0, level * (0.4 + 0.6 * strength), detune(rate, 1), lowpass);
   }
 
+  /** The chain of a lamp is pulled. Its switch gives a little lower, and later, on the way to off. */
+  lamp(on: boolean): void {
+    const { draw, release, level, brightness, side } = CHAIN;
+    const now = this.context.currentTime;
+    const rate = detune(on ? 1 : 0.92, 0.4);
+    this.#strike('draw', side, 0.7 * level, rate, brightness, now + draw);
+    this.#strike('release', side, level, rate, brightness, now + release + (on ? 0 : 0.02));
+  }
+
   /** No two leaves are turned quite alike. */
   #vary(): void {
     this.#touch = detune(1, 2);
@@ -192,12 +207,13 @@ export class PaperSounds {
   }
 
   #strike(
-    kind: 'settle' | 'brush' | 'board' | 'shut',
+    kind: 'settle' | 'brush' | 'board' | 'shut' | 'draw' | 'release',
     side: number,
     level: number,
     rate: number,
     /** Softer blows are duller, Hz. */
     brightness: number,
+    at?: number,
   ): void {
     const soften = new BiquadFilterNode(this.context, {
       type: 'lowpass',
@@ -208,7 +224,7 @@ export class PaperSounds {
       .connect(new GainNode(this.context, { gain: level }))
       .connect(new StereoPannerNode(this.context, { pan: place(side) }))
       .connect(this.#output);
-    this.clips?.play(kind, soften, { rate });
+    this.clips?.play(kind, soften, { at, rate });
   }
 }
 

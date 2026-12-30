@@ -551,7 +551,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         lit: this.#recall('lamp') !== false,
         onSwitch: (on: boolean) => {
           this.#keep('lamp', on);
-          this.#sounds.furniture('stop', 0.12);
+          this.#sounds.lamp(on);
         },
       };
       return new this.#cabinets.FilingCabinet(floor, {

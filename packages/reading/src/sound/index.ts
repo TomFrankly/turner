@@ -132,6 +132,11 @@ export class Sounds {
     if (this.#awake) this.#live!.paper.furniture(kind, strength);
   }
 
+  /** The reader pulls the chain of a lamp, which goes on or off. */
+  lamp(on: boolean): void {
+    if (this.#awake) this.#live!.paper.lamp(on);
+  }
+
   /** Call once a frame, after what moved in it has been heard. */
   frame(): void {
     if (this.#awake) this.#live!.paper.frame();
