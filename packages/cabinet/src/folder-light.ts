@@ -1,8 +1,14 @@
 import type { Pose } from '@turner/shelf';
 import { Group, SpotLight, type Vector3 } from 'three';
 
-/** From the middle of an open folder to the lamp in the plane of the folder: behind on the right, out of the picture. */
-export const LAMP_AT = { x: 46, y: 52, z: 105 } as const;
+/**
+ * From the middle of an open folder to the lamp in the plane of the folder: on the right, out of the picture. It is
+ * behind the folder where the list is beside the pile, but not where it is below, as the pile would cast its shadow on it.
+ */
+export const LAMP_AT = {
+  beside: { x: 46, y: 52, z: 105 },
+  below: { x: 68, y: 4, z: 105 },
+} as const;
 /** Candela at this scale. */
 const INTENSITY = 42_000;
 

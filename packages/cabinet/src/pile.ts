@@ -65,6 +65,11 @@ export class Pile {
     return this.order;
   }
 
+  /** The one that is being drawn out and laid on top. */
+  get moving(): number | null {
+    return this.mover?.i ?? null;
+  }
+
   get height(): number {
     return this.order.slice(0, SHOWN).reduce((sum, i) => sum + this.thickness[i]! + AIR, 0);
   }

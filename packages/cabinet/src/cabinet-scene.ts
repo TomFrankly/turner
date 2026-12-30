@@ -188,6 +188,8 @@ interface Spread extends Party {
   /** Number of the one in front, of those that are flicked through. */
   focus: Spring;
   sheets: Loose[];
+  /** Does not wait for what is in the hand, as another folder or drawer is looked at. */
+  leaves: boolean;
   /** Shut at once, with a notebook still in the hand. */
   gone: boolean;
 }
@@ -851,6 +853,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         this.send(pull, false, immediate);
     }
     if (index < 0) return;
+    for (const spread of this.spreads) if (spread.pull.index !== index) spread.leaves = true;
     let pull = this.pulls.find((each) => each.index === index);
     if (!pull) {
       const plan = this.current.drawers[index]!;
@@ -884,12 +887,10 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     for (const spread of [...this.spreads]) {
       if (spread.pull === pull && spread.folderId === id && !spread.direct) continue;
       if (spread.open) this.dismiss(spread);
-      // Nobody waits for one that is held while another folder is looked at.
-      const held =
-        spread.pull === pull &&
-        id !== null &&
-        spread.sheets.some(({ hand }) => hand?.out && hand.share === 1);
-      if (options.immediate || held) this.vanish(spread);
+      const held = spread.sheets.some(({ hand }) => hand?.out && hand.share === 1);
+      if (options.immediate || (held && id !== null && spread.direct && spread.pull === pull))
+        this.vanish(spread);
+      else if (id !== null) spread.leaves = true;
     }
     if (!pull || folder === null || id === null) {
       // Notebooks that are out find their folder where it was.
@@ -901,7 +902,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     );
     if (!spread) this.spreads.push((spread = this.unfold(pull, folder)));
     spread.open = true;
-    spread.gone = false;
+    spread.leaves = spread.gone = false;
     // While others are out the thumb stays where it is, so that they find their way back.
     const alone = this.spreads.every((each) => each === spread || each.pull !== pull || each.gone);
     if (alone) pull.contents.part(folder);
@@ -938,6 +939,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       // Until it is arranged with others.
       wait: Infinity,
       departures: { starts: [], end: 0, rate: 1, ways: [] },
+      leaves: false,
       gone: false,
     };
     spread.sheets = notes.map((note, k) => ({
@@ -1368,8 +1370,9 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     hanging.share = MathUtils.clamp(hush.value, 0, 1);
     if (its) {
       const plane = hangingAt(this.plan.slots[its.pull.index]!, this.viewport);
+      const lamp = LAMP_AT[listIn(this.viewport)];
       const from = v
-        .set(LAMP_AT.x, LAMP_AT.y, LAMP_AT.z)
+        .set(lamp.x, lamp.y, lamp.z)
         .applyQuaternion(plane.quaternion)
         .add(plane.position);
       if (this.lampFrom) {
@@ -1902,18 +1905,26 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
         laid.page.mark(pointed?.k ?? null);
         pile.want(pointed && this.sliding ? pointed.k : null);
       }
-      moving = pile.step(dt, 1, back > 0.05);
+      // One that has left while it was still coming over the pile does not hold itself up.
+      const held = hands.some(
+        (each) => each !== wanted && each.k !== pile.moving && each.hand!.share > 0.05,
+      );
+      moving = pile.step(dt, 1, held);
     }
-    const goes = open || hands.length > 0;
+    const goes = open || awaited(spread).length > 0;
     // It has to be let out of the drawer, and is put in order before it is shut.
     if (goes ? pull.runner.x <= ROOM * TRAVEL : laid.isOpen && moving) return true;
     if (!goes) laid.page.mark(null);
-    const others = this.spreads.filter((each) => each.laid && each !== spread && !each.gone);
+    const others = this.spreads.filter(
+      (each) => each.laid && each !== spread && !each.gone && !isStowed(each),
+    );
     // There is room for one above the drawer. The other hurries.
-    const awaited = !goes && others.some((each) => each.open);
+    const hurries = !goes && others.some((each) => each.open);
     if (goes && !laid.share && others.some((each) => each.laid!.share > PASS)) return true;
+    // Nor does it come out while one is put into it.
+    if (goes && !laid.share && back > 0) return true;
     if (goes && !laid.share && !others.length) pull.contents.part(spread.folder);
-    const haste = wanted || awaited ? HASTE : 1;
+    const haste = wanted || hurries ? HASTE : 1;
     return laid.go(goes, dt * haste, this.reducedMotion) || moving;
   }
 
@@ -1976,10 +1987,13 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       return;
     }
     // One that comes back from the hand finds the others as they were, and all stand upright before they go.
-    for (const { open, sheets, focus } of its) {
+    for (const spread of its) {
+      const { open, sheets, focus } = spread;
       if (open) continue;
-      if (sheets.some(({ hand, drawn }) => (hand ? its.length > 1 : drawn.value > 0.04))) return;
-      if (!sheets.some(({ hand }) => hand) && focus.value > 0.01) return;
+      const hands = awaited(spread);
+      if (hands.length && its.length > 1) return;
+      if (sheets.some(({ hand, drawn }) => !hand && drawn.value > 0.04)) return;
+      if (!hands.length && focus.value > 0.01) return;
     }
     if (its.some(({ open }) => open)) {
       const blocked = this.spreads.some(
@@ -2007,13 +2021,13 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private run(spread: Spread, dt: number): boolean {
     const { pull, wish, clock, wait } = spread;
     // All clocks of a drawer keep the same time, as they are arranged by it.
-    const awaited = this.spreads.some(
+    const isWaited = this.spreads.some(
       (each) => each.pull === pull && each.way > 0 && each.sheets.some(({ hand }) => hand),
     );
-    tick(spread, dt * (awaited ? Math.max(pull.haste, HASTE) : pull.haste));
+    tick(spread, dt * (isWaited ? Math.max(pull.haste, HASTE) : pull.haste));
     this.setClock(spread, spread.clock);
-    const { focus, sheets, open } = spread;
-    const hands = sheets.filter(({ hand }) => hand);
+    const { focus, open } = spread;
+    const hands = awaited(spread);
     const wanted = hands.find(({ hand }) => hand!.out && !hand!.share);
     // Nothing is tipped onto one that comes back.
     if (wanted && hands.length === 1) focus.goal = wanted.k;
@@ -2042,6 +2056,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       return loose.visible && !this.reducedMotion;
     }
     hand.time = 0;
+    if (!hand.out && hand.share === 1 && !this.isAwaited(loose.spread)) return true;
     if (!loose.spread.gone) {
       const { spread } = loose;
       const others = spread.sheets.some((each) => each !== loose && each.hand);
@@ -2063,6 +2078,19 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       hand.arrive();
     }
     return true;
+  }
+
+  /** Whether a folder is where one that comes back can be put, and has it come there if there is room. */
+  private isAwaited(spread: Spread): boolean {
+    if (spread.gone || spread.direct) return true;
+    const rivals = this.spreads.filter((each) => each !== spread && each.open && !each.gone);
+    if (isStowed(spread)) {
+      // Another folder hangs before it.
+      if (rivals.some(({ pull }) => pull === spread.pull)) spread.gone = true;
+      return true;
+    }
+    if (!rivals.length) spread.leaves = false;
+    return this.isSettled(spread);
   }
 
   /** Whether nothing is in the way of one that is to go to the hand. */
@@ -2132,7 +2160,10 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
   private pose(loose: Loose): void {
     const { spread, size, hand, pose: out } = loose;
     const { frame, up } = this.restOf(loose);
-    if (hand?.share && spread.laid) liftPose(rest, frame, hand.at, hand.share, out);
+    // Into the shut folder it comes from above.
+    if (hand?.share && isStowed(spread))
+      handPose(rest, UPRIGHT, DRAWN.folder, hand.at, hand.share, out);
+    else if (hand?.share && spread.laid) liftPose(rest, frame, hand.at, hand.share, out);
     else if (hand?.share) handPose(rest, frame, up, hand.at, hand.share, out);
     else copyPose(rest, out);
     if (!hand) return;
@@ -2180,8 +2211,15 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
 }
 
 /** Whether the notebooks of a folder belong in the open. One that is held finds them as they were. */
-const wishOf = ({ open, sheets }: Spread): 1 | -1 =>
-  open || sheets.some(({ hand }) => hand) ? 1 : -1;
+const wishOf = (spread: Spread): 1 | -1 => (spread.open || awaited(spread).length ? 1 : -1);
+
+/** Notebooks of a folder that are in a hand and for which it stays where it is. */
+const awaited = ({ leaves, sheets }: Spread): Loose[] =>
+  sheets.filter(({ hand }) => hand && (!leaves || (hand.out && hand.share < 1)));
+
+/** Whether a folder is in its drawer with nothing out of it but what is in a hand. */
+const isStowed = ({ laid, direct, clock }: Spread): boolean =>
+  !direct && (laid ? laid.share === 0 : clock === 0);
 
 /** Distance at which a ray meets a standing book, or infinity. */
 function strike(ray: Ray, at: Pose, { width, height, thickness }: BookSize): number {
