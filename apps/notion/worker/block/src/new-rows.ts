@@ -81,27 +81,32 @@ export async function addRow(
   binding: DataSourceState,
   values: NotionPagePropertyWrites,
   what: string,
+  icon: NotionPageData['icon'] = null,
 ): Promise<DataSourceQueryItem> {
   const properties = Object.fromEntries(
     Object.entries(values).filter(([key, { type }]) => hasColumn(binding, key, type)),
   );
-  const made = await createPage({ parent: source, properties });
+  const made = await createPage({ parent: source, properties, ...(icon && { icon }) });
   if (made.status === 'error') throw refusalOf(made.error, what);
   const page = source.page(made.page.target.pageId);
   // Also says whether the reader may see all of the row.
   const read = await page.get();
-  const data = read.status === 'success' ? read.data : asWritten(properties, binding);
+  const data = read.status === 'success' ? read.data : asWritten(properties, binding, icon);
   return { page, data } as DataSourceQueryItem;
 }
 
 /** What is known of a row that Notion has made but does not give out yet. */
-function asWritten(values: NotionPagePropertyWrites, binding: DataSourceState): NotionPageData {
+function asWritten(
+  values: NotionPagePropertyWrites,
+  binding: DataSourceState,
+  icon: NotionPageData['icon'],
+): NotionPageData {
   const empty = (key: string): NotionPagePropertyValue | null =>
     hasColumn(binding, key, 'rich_text')
       ? ({ id: key, type: 'rich_text', richText: [] } as NotionPagePropertyValue)
       : null;
   return {
-    icon: null,
+    icon,
     cover: null,
     url: null,
     getPropertyByKey: (key: string) =>

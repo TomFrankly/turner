@@ -20,8 +20,10 @@ export interface Filer {
     tagIds: readonly string[];
     color?: string;
   }): Promise<ShelfBook>;
-  /** Makes a tag, which is a drawer. `color` is a CSS colour. */
-  createTag?(tag: { title: string; color?: string }): Promise<FilingTag>;
+  /** Makes a tag, which is a drawer. `color` is a CSS colour, `icon` an emoji. */
+  createTag?(tag: { title: string; color?: string; icon?: string }): Promise<FilingTag>;
   /** Resolves once the source has the new title. */
   renameTag?(id: string, title: string): Promise<void>;
+  /** Puts an emoji in the place of whatever icon the tag has. Resolves once the source has it. */
+  setTagIcon?(id: string, emoji: string): Promise<void>;
 }

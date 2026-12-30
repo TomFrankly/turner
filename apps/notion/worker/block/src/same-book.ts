@@ -23,7 +23,8 @@ const look = ({ coverUrl, icon, ...rest }: ShelfBook): string =>
     icon && 'url' in icon ? unsigned(icon.url) : (icon satisfies BookIcon | undefined),
   ]);
 
-const unsigned = (url: string): string => (url.startsWith(filesHost) ? url.split('?')[0]! : url);
+export const unsigned = (url: string): string =>
+  url.startsWith(filesHost) ? url.split('?')[0]! : url;
 
 /** Whether a picture can be read, as painting a cover takes. A page may show images from other places, but not read them. */
 export function canFetch(url: string): boolean {

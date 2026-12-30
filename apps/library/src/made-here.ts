@@ -67,16 +67,27 @@ export class MadeHere implements Filer {
     return book;
   }
 
-  async createTag(tag: { title: string; color?: string }): Promise<FilingTag> {
-    const made = { id: this.#nextId('drawer'), ...tag };
+  async createTag({
+    icon,
+    ...tag
+  }: Parameters<NonNullable<Filer['createTag']>>[0]): Promise<FilingTag> {
+    const made = { id: this.#nextId('drawer'), ...tag, ...(icon && { icon: { emoji: icon } }) };
     this.#tags.push(made);
     return made;
   }
 
   async renameTag(id: string, title: string): Promise<void> {
+    this.#change(id, { title });
+  }
+
+  async setTagIcon(id: string, emoji: string): Promise<void> {
+    this.#change(id, { icon: { emoji } });
+  }
+
+  #change(id: string, changes: Partial<FilingTag>): void {
     const at = this.#tags.findIndex((tag) => tag.id === id);
     if (at < 0) throw new Error('This drawer is not there any more.');
-    this.#tags[at] = { ...this.#tags[at]!, title };
+    this.#tags[at] = { ...this.#tags[at]!, ...changes };
   }
 
   saverFor(id: string): BookSaver | undefined {

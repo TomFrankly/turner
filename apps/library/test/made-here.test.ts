@@ -40,13 +40,15 @@ it('calls a note by its new title everywhere, and by its last if that is wiped o
   expect(cabinet.books[0]!.title).toBe('Tart');
 });
 
-it('adds and renames drawers, and files a note without a tag under none', async () => {
+it('adds and changes drawers, and files a note without a tag under none', async () => {
   const cabinet = new MadeHere([], []);
-  const { id } = await cabinet.createTag({ title: 'Garden' });
+  const { id } = await cabinet.createTag({ title: 'Garden', icon: '🌱' });
+  expect(cabinet.filing.drawers).toMatchObject([{ title: 'Garden', icon: { emoji: '🌱' } }]);
   await cabinet.renameTag(id, 'Allotment');
+  await cabinet.setTagIcon(id, '🥕');
   await cabinet.createNote({ title: 'Loose', tagIds: [] });
   expect(cabinet.filing.drawers).toMatchObject([
-    { id, title: 'Allotment', count: 0 },
+    { id, title: 'Allotment', count: 0, icon: { emoji: '🥕' } },
     { id: UNFILED_DRAWER, count: 1 },
   ]);
   await expect(cabinet.renameTag('gone', 'x')).rejects.toThrow('not there');

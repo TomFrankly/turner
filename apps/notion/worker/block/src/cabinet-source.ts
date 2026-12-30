@@ -5,6 +5,7 @@ import type {
   DataSourceState,
   NotionDataSource,
 } from '@notionhq/custom-blocks/data-sources';
+import type { NotionPage } from '@notionhq/custom-blocks/pages';
 import { followRows } from './follow-rows.ts';
 import {
   NotionLibrary,
@@ -16,6 +17,7 @@ import { addRow, bare, hasColumn, NewRows, Refusal, refusalOf, words } from './n
 import { RowFiles } from './row-files.ts';
 import { iconFiles, plainValue, relatedPages, UNTITLED } from './rows.ts';
 import { canFetch } from './same-book.ts';
+import { TagChanges } from './tag-changes.ts';
 
 /** The pages of one data source as notes, filed by their relations to the pages of another. */
 export class NotionCabinet implements LibrarySource {
@@ -23,12 +25,12 @@ export class NotionCabinet implements LibrarySource {
   readonly #tags: NotionDataSource;
   readonly #icons = new RowFiles(iconFiles);
   readonly #newTags = new NewRows();
-  /** New titles that the answers to queries do not have yet, by the ID of the tag, with those they have. */
-  readonly #renamed = new Map<string, { from: string; to: string }>();
+  readonly #changes = new TagChanges();
+  /** As the query has them. */
   #known: FilingTag[] = [];
   #binding: DataSourceState = { status: 'success', type: 'loading' };
   #snapshot: DataSourceQuerySnapshot | undefined;
-  readonly #refused = new Set<'createTag' | 'renameTag'>();
+  readonly #refused = new Set<TagDeed>();
   #tell: () => void = () => {};
   readonly filer: Filer;
 
@@ -39,18 +41,20 @@ export class NotionCabinet implements LibrarySource {
       createNote: () => this.#notes.canAdd && ((note) => this.#notes.add(note)),
       createTag: () => this.#canChange('createTag') && ((tag) => this.#createTag(tag)),
       renameTag: () => this.#canChange('renameTag') && ((id, title) => this.#renameTag(id, title)),
+      setTagIcon: () =>
+        this.#canChange('setTagIcon') && ((id, emoji) => this.#setTagIcon(id, emoji)),
     });
   }
 
-  #canChange(what: 'createTag' | 'renameTag'): boolean {
+  #canChange(what: TagDeed): boolean {
     return (
       !this.#refused.has(what) &&
-      hasColumn(this.#binding, 'title', 'title') &&
+      (what === 'setTagIcon' || hasColumn(this.#binding, 'title', 'title')) &&
       problemOf(this.#binding, this.#snapshot) === undefined
     );
   }
 
-  #withdraw(what: 'createTag' | 'renameTag', error: unknown): void {
+  #withdraw(what: TagDeed, error: unknown): void {
     if (!(error instanceof Refusal) || !error.isFinal) return;
     this.#refused.add(what);
     this.#tell();
@@ -59,13 +63,20 @@ export class NotionCabinet implements LibrarySource {
   async #createTag({
     title,
     color,
+    icon,
   }: Parameters<NonNullable<Filer['createTag']>>[0]): Promise<FilingTag> {
     try {
       const values = {
         title: words('title', title.trim()),
         ...(color && { colour: words('rich_text', color) }),
       };
-      const item = await addRow(this.#tags, this.#binding, values, 'The drawer');
+      const item = await addRow(
+        this.#tags,
+        this.#binding,
+        values,
+        'The drawer',
+        icon ? { type: 'emoji', emoji: icon } : null,
+      );
       this.#newTags.add(item);
       this.#tell();
       return readTags([item])[0]!;
@@ -75,17 +86,36 @@ export class NotionCabinet implements LibrarySource {
     }
   }
 
-  async #renameTag(id: string, title: string): Promise<void> {
+  #renameTag(id: string, title: string): Promise<void> {
     const to = title.trim();
-    const properties = { title: words('title', to) };
-    const result = await this.#tags.page(id).updateByKey({ properties });
+    const change = { properties: { title: words('title', to) } };
+    return this.#changeTag('renameTag', id, change, { title: to || UNTITLED }, 'The new title');
+  }
+
+  #setTagIcon(id: string, emoji: string): Promise<void> {
+    const change = { icon: { type: 'emoji' as const, emoji } };
+    return this.#changeTag('setTagIcon', id, change, { icon: { emoji } }, 'The icon');
+  }
+
+  /**
+   * @param look how the tag is to be shown until the answer to the query has it so
+   * @param what is changed, as in "The new title"
+   */
+  async #changeTag(
+    deed: TagDeed,
+    id: string,
+    change: Parameters<NotionPage['updateByKey']>[0],
+    look: Partial<Pick<FilingTag, 'title' | 'icon'>>,
+    what: string,
+  ): Promise<void> {
+    const result = await this.#tags.page(id).updateByKey(change);
     if (result.status === 'error') {
-      const error = refusalOf(result.error, 'The new title');
-      this.#withdraw('renameTag', error);
+      const error = refusalOf(result.error, what);
+      this.#withdraw(deed, error);
       throw error;
     }
-    const from = this.#known.find((tag) => bare(tag.id) === bare(id))?.title;
-    if (from !== undefined) this.#renamed.set(bare(id), { from, to: to || UNTITLED });
+    const tag = this.#known.find((tag) => bare(tag.id) === bare(id));
+    if (tag) this.#changes.add(tag, look);
     this.#tell();
   }
 
@@ -141,17 +171,12 @@ export class NotionCabinet implements LibrarySource {
 
   #read(items: DataSourceQueryItem[]): FilingTag[] {
     this.#icons.update(items);
-    this.#known = readTags(items).map((tag) => {
-      const renamed = this.#renamed.get(bare(tag.id));
-      if (!renamed) return tag;
-      // Whatever else it is called now has come from Notion.
-      if (tag.title === renamed.from) return { ...tag, title: renamed.to };
-      this.#renamed.delete(bare(tag.id));
-      return tag;
-    });
-    return this.#known;
+    this.#known = readTags(items);
+    return this.#known.map((tag) => this.#changes.on(tag));
   }
 }
+
+type TagDeed = 'createTag' | 'renameTag' | 'setTagIcon';
 
 /** A `Filer` that has only those methods that are possible at the time. */
 function filerOf(possible: {

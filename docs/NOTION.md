@@ -191,17 +191,20 @@ Without WebGL 2, or if the cabinet cannot be drawn, the drawers are a list that 
 
 ### New notes and drawers
 
-A reader can add a note to a drawer, add a drawer, and change what is on its label, which is the title of the tag's page. The
-block does this itself with the reader's own access, through `createPage()` and `updateByKey()`, so Notion shows the reader
+A reader can add a note to a drawer, add a drawer, and change what is on its label: the title and the icon of the tag's page.
+The block does this itself with the reader's own access, through `createPage()` and `updateByKey()`, so Notion shows the reader
 as the author. This has been tried in the dev shell, not in Notion.†
 
 - A new note gets its title, its drawer as a relation, today's date by the reader's clock, and a colour if one is given. A
   property that the data source does not have or that is not matched is left out. "Unfiled" gives no relation.
 - New notes are offered only if **Edits** and **Book** are matched, as the note could not be written in otherwise. A new
   drawer or label needs the tags alone.
+- The icon is an emoji, and takes the place of whatever the page has: a picture, a custom emoji or one of Notion's own
+  icons, which the label does not show. The block cannot take an icon away, as the SDK has nothing for that.
 - A block cannot find out what its viewer may do. So everything is offered until Notion refuses it. If it says that the
   block is not allowed to, or that the viewer is not, that offer goes until the block is loaded again.
-- The new row is shown as soon as Notion has made it, and until the answer to the query has it too.
+- The new row is shown as soon as Notion has made it, and until the answer to the query has it too. So are a new title and
+  icon; once the answer has something else than before, that is shown.
 - **The note can be written in at once**, before the Worker has seen the page. What is written goes into **Edits**, and
   waits there. The browser remembers which pages it made (`turner:made:<page>` in its storage) until their book arrives.
   Any other browser shows the note as one without a text until then.

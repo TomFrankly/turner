@@ -27,7 +27,11 @@ vi.mock('virtual:bundled-books', () => ({ default: {} }));
 /** What Notion does with the next request to add a page. */
 const notion = vi.hoisted(() => ({
   createPage: (_: any): unknown => undefined,
-  requests: [] as { parent: { getKey(): string }; properties: Record<string, any> }[],
+  requests: [] as {
+    parent: { getKey(): string };
+    properties: Record<string, any>;
+    icon?: object;
+  }[],
 }));
 vi.mock('@notionhq/custom-blocks/pages', () => ({
   createPage: async (request: (typeof notion.requests)[number]) => {
@@ -72,15 +76,19 @@ function database(key: keyof typeof columnsOf, columns: Values = columnsOf[key])
   const page = (pageId: string) => ({
     target: { pageId },
     get: async () => ({ status: 'success', data: dataOf(pageId) }),
-    updateByKey: async ({ properties }: { properties: Values }) => {
+    updateByKey: async ({ properties, icon }: { properties?: Values; icon?: object }) => {
       if (failure) return failed(failure);
-      Object.assign(rows.get(pageId)!, properties);
+      Object.assign(rows.get(pageId)!, properties, icon && { icon });
       return { status: 'success' };
     },
   });
   const dataOf = (id: string) => {
     const values = { ...rows.get(id) };
-    return { icon: null, cover: null, getPropertyByKey: (key: string) => values[key] ?? null };
+    return {
+      icon: values.icon ?? null,
+      cover: null,
+      getPropertyByKey: (key: string) => values[key] ?? null,
+    };
   };
   const source = {
     getKey: () => key,
@@ -115,11 +123,11 @@ function open(columns?: Values) {
   tags.rows.set('garden', { title: titled('Garden') });
   notes.rows.set('beans', { title: titled('Beans'), tags: { type: 'relation', relation: [] } });
   let count = 0;
-  notion.createPage = ({ parent, properties }: (typeof notion.requests)[number]) => {
+  notion.createPage = ({ parent, properties, icon }: (typeof notion.requests)[number]) => {
     const id = `made-${++count}`;
     const into = parent.getKey() === 'notes' ? notes : tags;
     const empty = { edits: { type: 'rich_text', richText: [] } };
-    into.rows.set(id, { ...(into === notes && empty), ...structuredClone(properties) });
+    into.rows.set(id, { ...(into === notes && empty), ...structuredClone(properties), icon });
     return { status: 'success', page: { target: { pageId: id } } };
   };
   const cabinet = new NotionCabinet(notes.source, tags.source);
@@ -140,7 +148,9 @@ function open(columns?: Values) {
           ...folders.flatMap(({ bookIds }) => bookIds),
         ])
       : state?.kind;
-  return { cabinet, notes, tags, drawers, told: () => told };
+  const icons = () =>
+    state?.kind === 'ready' ? state.filing!.drawers.map(({ icon }) => icon ?? null) : state?.kind;
+  return { cabinet, notes, tags, drawers, icons, told: () => told };
 }
 
 const wordsOf = (book: Book): string[] =>
@@ -227,6 +237,63 @@ it('adds a drawer, and gives one another title', async () => {
   expect(drawers()).toEqual([['Boats'], ['Garden'], ['Unfiled', 'beans']]);
 });
 
+it('follows several titles in a row to the last, and then what is changed in Notion', async () => {
+  const { cabinet, tags, drawers } = open();
+  const title = () => (drawers() as string[][])[0]![0];
+  await cabinet.filer.renameTag!('garden', 'Allotment');
+  await cabinet.filer.renameTag!('garden', 'Plot');
+  for (const [answer, shown] of [
+    ['Garden', 'Plot'],
+    ['Allotment', 'Plot'],
+    ['Plot', 'Plot'],
+    ['Garden', 'Garden'],
+  ]) {
+    tags.rows.get('garden')!.title = titled(answer!);
+    tags.tell();
+    expect(title()).toBe(shown);
+  }
+});
+
+it('gives a drawer an icon, in the place of a picture too', async () => {
+  const { cabinet, tags, icons } = open();
+  const picture = (signature: string) => ({
+    type: 'external',
+    external: { url: `https://block.example/a.png?${signature}` },
+  });
+  const garden = tags.rows.get('garden')!;
+  garden.icon = picture('1');
+  tags.tell();
+  expect(icons()).toEqual([{ url: 'https://block.example/a.png?1' }, null]);
+  await cabinet.filer.setTagIcon!('garden', '🌱');
+  expect(garden.icon).toEqual({ type: 'emoji', emoji: '🌱' });
+  expect(icons()).toEqual([{ emoji: '🌱' }, null]);
+  // An answer that is late, one that is not, and a change in Notion.
+  garden.icon = picture('1');
+  tags.tell();
+  expect(icons()).toEqual([{ emoji: '🌱' }, null]);
+  garden.icon = { type: 'emoji', emoji: '🌱' };
+  tags.tell();
+  garden.icon = { type: 'emoji', emoji: '🥕' };
+  tags.tell();
+  expect(icons()).toEqual([{ emoji: '🥕' }, null]);
+});
+
+it('keeps a title and an icon that are changed together', async () => {
+  const { cabinet, drawers, icons } = open();
+  const { renameTag, setTagIcon } = cabinet.filer;
+  await Promise.all([renameTag!('garden', 'Plot'), setTagIcon!('garden', '🌱')]);
+  expect(drawers()).toEqual([['Plot'], ['Unfiled', 'beans']]);
+  expect(icons()).toEqual([{ emoji: '🌱' }, null]);
+});
+
+it('adds a drawer with an icon', async () => {
+  const { cabinet, icons } = open();
+  const tag = await cabinet.filer.createTag!({ title: 'Boats', icon: '⛵' });
+  expect(tag).toMatchObject({ title: 'Boats', icon: { emoji: '⛵' } });
+  expect(notion.requests[0]!.icon).toEqual({ type: 'emoji', emoji: '⛵' });
+  expect(icons()).toEqual([{ emoji: '⛵' }, null, null]);
+});
+
 it('withdraws what is refused, and only that', async () => {
   const { cabinet, tags, told } = open();
   notion.createPage = () => failed('grant_required');
@@ -242,6 +309,9 @@ it('withdraws what is refused, and only that', async () => {
     'not add or change',
   );
   expect(cabinet.filer.renameTag).toBeUndefined();
+  expect(cabinet.filer.setTagIcon).toBeDefined();
+  await expect(cabinet.filer.setTagIcon!('garden', '🌱')).rejects.toThrow('not add or change');
+  expect(cabinet.filer.setTagIcon).toBeUndefined();
 });
 
 it('does not say that a note was not made when that is not known', async () => {
