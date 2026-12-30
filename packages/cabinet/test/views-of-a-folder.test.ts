@@ -1,13 +1,24 @@
 import type { BookSize } from '@turner/core';
-import { Vector3 } from 'three';
+import type { Pose } from '@turner/shelf';
+import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { type Flap, holdAt } from '../src/binder.ts';
-import { apart, solidOf } from '../src/clearance.ts';
+import { type Flap, type Hold, holdAt, pileFrame } from '../src/binder.ts';
+import { apart, type Solid, solidOf } from '../src/clearance.ts';
 import { flickRange, flickSpot } from '../src/flick.ts';
-import { CABINET, FOLDER, TRAVEL } from '../src/layout.ts';
+import { Float } from '../src/float.ts';
+import { CABINET, FACE, faceFoot, FOLDER, type Slot, TRAVEL } from '../src/layout.ts';
+import { FOOT, headsOf, leaningOf, standFolders } from '../src/leaning.ts';
 import { LARGEST } from '../src/notes.ts';
 import { Pile } from '../src/pile.ts';
-import { pose, type Spot, spotPose } from '../src/spots.ts';
+import { FACING, liftPose, pose, type Spot, spotPose } from '../src/spots.ts';
+import {
+  drawerView,
+  hangingAt,
+  hangingView,
+  heldBefore,
+  listIn,
+  standpoint,
+} from '../src/views.ts';
 
 const plane = pose();
 const spot = (): Spot => ({ x: 0, y: 0, z: 0, roll: 0, lean: 0 });
@@ -51,7 +62,7 @@ describe('pile', () => {
     expect(pile.ranks[0]).toBe(i);
     expect(pile.isFree(i)).toBe(true);
     expect(look(pile).size).toBe(6);
-    expect(time).toBeLessThan(0.75);
+    expect(time).toBeLessThan(0.9);
   });
 
   it('leaves lines alone that the pointer only passes over, and moves one at a time', () => {
@@ -62,7 +73,7 @@ describe('pile', () => {
     }
     expect(pile.ranks[0]).toBe(0);
     pile.want(12);
-    for (let t = 0; t < 0.2; t += STEP) pile.step(STEP);
+    for (let t = 0; t < 0.35; t += STEP) pile.step(STEP);
     pile.want(3);
     while (pile.step(STEP)) expect(meetings(look(pile), sizeOf)).toEqual([]);
     expect(pile.ranks.slice(0, 3)).toEqual([3, 12, 0]);
@@ -88,41 +99,170 @@ describe('flicking', () => {
   });
 });
 
-describe('a folder that is carried', () => {
-  const FLAPS: [Flap, Flap] = [
-    { foot: 20, lean: 0.2, x: 0, y: 100, z: CABINET.depth + TRAVEL - 20 },
-    { foot: 19.5, lean: 0.1, x: 0, y: 100, z: CABINET.depth + TRAVEL - 19.5 },
-  ];
-  const TABLE = new Vector3(0, 74, 330);
-  const at = (t: number, side = 0) => holdAt(t, FLAPS, TABLE, 'beside', 8, side);
+describe('a folder in the air', () => {
+  const WIDE = { width: 1280, height: 800 };
+  const TALL = { width: 390, height: 844 };
+  const COUNTS = [40, 3, 1, 12, 6, 20, 2, 9, 1];
+  const PILE = 8;
+  const FACES = CABINET.depth + TRAVEL;
+  const slot = (row: number): Slot => ({ cabinet: 0, row, x: 0 });
+  const board = (at: Pose, width: number, height: number, thickness: number): Solid =>
+    solidOf(
+      { position: at.position, quaternion: at.quaternion.clone().multiply(FACING) },
+      { width, height, thickness },
+    );
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number): Solid =>
+    board({ position: new Vector3(x, y, z), quaternion: new Quaternion() }, w, h, d);
+  /** Back with its tab, front, and the pile between them. */
+  const solidsOf = (hold: Hold, list: 'beside' | 'below'): { card: Solid[]; pile: Solid } => {
+    const { back, depth, angle, front } = hold;
+    const its = pose();
+    its.position.set(0, 0, depth).applyQuaternion(back.quaternion).add(back.position);
+    its.quaternion
+      .copy(back.quaternion)
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), angle));
+    const plane = pileFrame(hold, list, pose());
+    const thick = Math.max(0.4, PILE * hold.swell);
+    const lies: Spot = { x: 0, y: 0, z: thick / 2, roll: 0, lean: 0 };
+    return {
+      card: [
+        board(back, FOLDER.width, FOLDER.back + FOLDER.tab, 0.1),
+        board(its, FOLDER.width, FOLDER.front * front, 0.1),
+      ],
+      pile: solidOf(spotPose(lies, plane, 21, pose()), {
+        width: 15.4,
+        height: 21,
+        thickness: thick,
+      }),
+    };
+  };
+  const drawer = (row: number) => {
+    const stand = standFolders(COUNTS);
+    const flaps = (gap: number, i: number): [Flap, Flap] => {
+      const heads = headsOf(stand, gap);
+      const of = (share: number): Flap => {
+        const leaning = leaningOf(stand, (n) => heads[n]!, i, share, i === gap);
+        return { ...leaning, x: 0, y: faceFoot(row) + FOOT, z: FACES - leaning.foot };
+      };
+      return [of(0), of(1)];
+    };
+    return { flaps };
+  };
+  const cases = [WIDE, TALL].flatMap((viewport) =>
+    [0, 2, 4].flatMap((row) => [0, 3, 8].map((folder) => ({ viewport, row, folder }))),
+  );
 
-  it('is lifted over the face of its drawer before it goes across', () => {
-    for (let t = 0; t <= 1; t += 1 / 200) {
-      const { back } = at(t);
-      // The face is a little lower than the tabs.
-      if (
-        back.position.z > CABINET.depth + TRAVEL - 6 &&
-        back.position.z < CABINET.depth + TRAVEL + 4
-      )
-        expect(back.position.y, `${t}`).toBeGreaterThan(100 + FOLDER.back);
+  it.each(cases)('touches nothing on its way ($folder in $row, $viewport.width)', (which) => {
+    const { viewport, row, folder } = which;
+    const list = listIn(viewport);
+    const plane = hangingAt(slot(row), viewport);
+    const { flaps } = drawer(row);
+    const foot = faceFoot(row);
+    const face = box(0, foot, FACES + 1, FACE.width, FACE.height, FACE.thickness);
+    // Those above and beside it, with their pulls, and the cabinets.
+    const wall = box(0, 0, CABINET.depth / 2 + 1.5, 400, 200, CABINET.depth + 5);
+    const eyes = standpoint(hangingView(plane, viewport), pose()).position;
+    for (let t = 0; t <= 1; t += 1 / 100) {
+      const hold = holdAt(t, flaps(folder, folder), plane, list, PILE);
+      const { card, pile } = solidsOf(hold, list);
+      const all = [...card, pile];
+      expect(
+        all.every((each) => apart(each, face, 0.3)),
+        `face ${t}`,
+      ).toBe(true);
+      // In the drawer it stands below the next one's face.
+      if (hold.back.position.y > foot + 8)
+        expect(
+          all.every((each) => apart(each, wall, 0.3)),
+          `wall ${t}`,
+        ).toBe(true);
+      for (const n of [folder - 1, folder + 1]) {
+        if (n < 0 || n >= COUNTS.length) continue;
+        const [back, front] = flaps(folder, n).map((at) => ({
+          position: new Vector3(at.x, at.y, at.z),
+          quaternion: new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -at.lean),
+        }));
+        const others = [
+          board(back!, FOLDER.width, FOLDER.back + FOLDER.tab, 0.1),
+          board(front!, FOLDER.width, FOLDER.front, 0.1),
+        ];
+        // Card gives way by some millimetres.
+        expect(
+          others.every((other) => all.every((each) => apart(each, other, -0.9))),
+          `folder ${n} ${t}`,
+        ).toBe(true);
+      }
+      for (const { middle, radius } of all)
+        expect(new Vector3(...middle).distanceTo(eyes)).toBeGreaterThan(radius + 15);
     }
   });
 
-  it('starts as it is in the drawer and ends open on the table', () => {
-    const start = at(0);
-    expect(start.back.position.distanceTo(new Vector3(0, 100, FLAPS[0].z))).toBeCloseTo(0);
-    expect(start.angle).toBeCloseTo(0.1);
-    const end = at(1);
+  it('starts as it is in the drawer and ends open in its plane', () => {
+    const plane = hangingAt(slot(2), WIDE);
+    const its = drawer(2).flaps(3, 3);
+    const start = holdAt(0, its, plane, 'beside', PILE);
+    expect(start.back.position.distanceTo(new Vector3(its[0].x, its[0].y, its[0].z))).toBeCloseTo(
+      0,
+    );
+    expect(start.angle).toBeCloseTo(its[0].lean - its[1].lean);
+    const end = holdAt(1, its, plane, 'beside', PILE);
     expect(end.angle).toBeCloseTo(Math.PI);
     expect(end.depth).toBeCloseTo(0);
-    expect(end.back.position.y).toBeLessThan(74.5);
+    expect(end.back.position.distanceTo(plane.position)).toBeCloseTo(0);
   });
 
-  it('passes another half way without touching it', () => {
+  it('is clear of the drawer before it is opened', () => {
+    const plane = hangingAt(slot(2), WIDE);
+    const its = drawer(2).flaps(3, 3);
     for (let t = 0; t <= 1; t += 1 / 100) {
-      const [one, other] = [at(t, 1), at(Math.max(0, Math.min(1, 1.04 - t)), -1)];
-      const near = one.back.position.distanceTo(other.back.position);
-      if (t > 0.35 && t < 0.65) expect(near, `${t}`).toBeGreaterThan(FOLDER.back);
+      const { angle, back } = holdAt(t, its, plane, 'beside', PILE);
+      if (t > 0.45 && angle > 0.25)
+        expect(back.position.y, `${t}`).toBeGreaterThan(faceFoot(2) + FACE.height);
+    }
+  });
+
+  it.each([WIDE, TALL])('is a short way from there ($width)', (viewport) => {
+    const plane = hangingAt(slot(2), viewport);
+    const before = standpoint(drawerView(slot(2), viewport, 28), pose());
+    const after = standpoint(hangingView(plane, viewport), pose());
+    expect(before.position.distanceTo(after.position)).toBeLessThan(25);
+    expect(before.quaternion.angleTo(after.quaternion)).toBeLessThan(0.25);
+  });
+
+  it('comes to rest soon', () => {
+    const float = new Float();
+    float.arrive();
+    let time = 0;
+    while (float.step(1 / 60)) time += 1 / 60;
+    expect(time).toBeGreaterThan(1);
+    expect(time).toBeLessThan(3);
+    const plane = hangingAt(slot(2), WIDE);
+    expect(float.apply(plane, 1, pose()).position).toEqual(plane.position);
+  });
+
+  it('lets a notebook go straight off the pile before it comes to the hand', () => {
+    const plane = hangingAt(slot(2), WIDE);
+    const frame = pileFrame(
+      holdAt(1, drawer(2).flaps(3, 3), plane, 'beside', PILE),
+      'beside',
+      pose(),
+    );
+    const top = spotPose({ x: 0, y: 0, z: PILE - 0.6, roll: 0, lean: 0 }, frame, 21, pose());
+    const eyes = standpoint(hangingView(plane, WIDE), pose());
+    const hand = heldBefore(eyes, LARGEST, 1.6);
+    const under = solidOf(spotPose({ x: 0, y: 0, z: 3, roll: 0, lean: 0 }, frame, 21, pose()), {
+      width: 15.4,
+      height: 21,
+      thickness: 6,
+    });
+    const normal = new Vector3(0, 0, 1).applyQuaternion(frame.quaternion);
+    let last = -Infinity;
+    for (let share = 0; share <= 1; share += 1 / 100) {
+      const at = liftPose(top, frame, hand, share, pose());
+      expect(apart(solidOf(at, { ...LARGEST, thickness: 1.2 }), under, 0), `${share}`).toBe(true);
+      const height = at.position.dot(normal);
+      expect(height).toBeGreaterThan(last - 0.1);
+      last = height;
     }
   });
 });

@@ -15,7 +15,6 @@ import type { BookSize, ShelfBook } from '@turner/core';
 import { type CabinetScene, sameTarget } from './cabinet-scene.ts';
 import { CABINET, TRAY, type Viewport } from './layout.ts';
 import { BLANK_NOTE } from './notes.ts';
-import { during } from './spots.ts';
 import type {
   CabinetBrowserEventMap,
   CabinetItem,
@@ -25,13 +24,11 @@ import type {
 } from './types.ts';
 import {
   distanceOf,
-  between,
   drawerView,
   FIELD_OF_VIEW,
   roomReach,
   heldBefore,
   labelView,
-  laidView,
   roomView,
   standpoint,
   type View,
@@ -63,10 +60,8 @@ const GLIDE = 0.35;
 /** Frequencies of the springs that move the camera, 1/s: in general, and while something is dragged. */
 const RATE = 4.7;
 const DRAGGED = 26;
-/** The same while a folder is carried, how far to look ahead of it, s, and the least height of the picture, cm. */
-const FOLLOWING = 15;
-const LEAD = 0.13;
-const WIDE = 62;
+/** How much more is seen while a folder is taken out or put away, and how much higher the reader looks, cm. */
+const BACK = { extent: 20, up: 9 };
 
 const UP = new Vector3(0, 1, 0);
 const ROOM: CabinetPlace = { level: 'room' };
@@ -107,8 +102,6 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
   private zoomed = 0;
   private readonly pointer = new Vector2();
   private pointing = false;
-  /** 0 to 1: how closely the camera follows a folder that is carried. */
-  private carrying = 0;
   /** When the wheel was last turned, ms. */
   private wheeled = 0;
   private pointed = false;
@@ -363,12 +356,16 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return taken;
   }
 
-  /** Returns the notebook in the hand to its folder. */
-  async putBack(from?: Pose): Promise<void> {
+  /**
+   * Returns the notebook in the hand to its folder.
+   *
+   * @param from see `CabinetScene.putBack`, also for `landed`
+   */
+  async putBack(from?: Pose, options: { landed?: boolean } = {}): Promise<void> {
     if (!this.held) return;
     const { id } = this.held;
     this.held = null;
-    await this.cabinet.putBack(id, from ? { from } : {});
+    await this.cabinet.putBack(id, { ...options, ...(from && { from }) });
   }
 
   /** Moves the camera. Call once a frame, before `CabinetScene.update`. Returns true if it moved. */
@@ -387,13 +384,16 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     }
 
     if (this.at.level === 'folder') this.cabinet.leaf(this.along);
-    const goal = this.goal();
+    const goal = this.end();
+    const { passing } = this.cabinet;
+    goal.extent += BACK.extent * passing;
+    goal.target.y += BACK.up * passing;
     view.x.goal = goal.target.x;
     view.y.goal = goal.target.y;
     view.z.goal = goal.target.z;
     view.pitch.goal = goal.pitch;
     view.extent.goal = Math.log(goal.extent);
-    const rate = this.pressed?.moved ? DRAGGED : MathUtils.lerp(RATE, FOLLOWING, this.carrying);
+    const rate = this.pressed?.moved ? DRAGGED : RATE;
     for (const spring of Object.values(view)) {
       spring.step(step, rate);
       if (Math.abs(spring.value - spring.goal) < 1e-4 && Math.abs(spring.velocity) < 1e-3)
@@ -455,34 +455,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
     return drawer?.folders.some(({ id }) => id === place.folderId) ?? false;
   }
 
-  /** The view that the camera is to have now. A folder that is carried is kept in the picture. */
-  private goal(): View {
-    const { at, cabinet, viewport } = this;
-    const end = this.end();
-    this.carrying = 0;
-    if (at.level === 'room' || at.level === 'label' || at.drawerId === null) return end;
-    const slot = cabinet.slotOf(at.drawerId);
-    if (!slot) return end;
-    const listed = at.level === 'folder' && cabinet.folderView === 'contents';
-    const carried = cabinet.carried(LEAD);
-    let drawer = end;
-    if (at.level === 'folder') {
-      const index = cabinet.contents?.indexOf(at.folderId) ?? null;
-      const along = index === null ? TRAY.length / 2 : cabinet.contents!.footOf(index);
-      drawer = drawerView(slot, viewport, along);
-    }
-    // The drawer has to come out first.
-    if (!carried) return listed ? drawer : end;
-    const { share } = carried;
-    const table = listed ? end : laidView(cabinet.table.position, viewport);
-    const view = between(drawer, table, during(share, [0.12, 0.8]));
-    this.carrying = during(share, [0, 0.16]) * (1 - during(share, [0.74, 1]));
-    view.target.lerp(carried.at, this.carrying);
-    view.extent = MathUtils.lerp(view.extent, Math.max(view.extent, WIDE), this.carrying);
-    return view;
-  }
-
-  /** The view that the camera ends up with. */
+  /** The view that the camera is to have. */
   private end(): View {
     const { at, cabinet, viewport, along } = this;
     if (at.level === 'label') {
@@ -513,7 +486,7 @@ export class CabinetBrowser extends EventDispatcher<CabinetBrowserEventMap> {
 
   /** Is where it was going. */
   private arrive(): void {
-    const { target, pitch, extent } = this.goal();
+    const { target, pitch, extent } = this.end();
     const { view } = this;
     view.x.snap(target.x);
     view.y.snap(target.y);

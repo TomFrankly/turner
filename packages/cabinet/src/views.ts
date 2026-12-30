@@ -64,10 +64,10 @@ export function roomReach(plan: CabinetPlan, viewport: Viewport, extent: number)
   return Math.max(0, (plan.width + 12 - extent * aspectOf(viewport)) / 2);
 }
 
-/** Height of the table that folders are laid on, and how far its middle is behind the reader's eyes, cm. */
+/** Height of a desk, and how far its middle is behind the reader's eyes, cm. */
 const TABLE = { height: 74, behind: 72, least: 330 };
 
-/** Where the middle of the table top is: behind whoever looks at the cabinets, and out of the way of all drawers. */
+/** Where the middle of a desk's top is: behind whoever looks at the cabinets, and out of the way of all drawers. */
 export function tableAt(plan: CabinetPlan, viewport: Viewport): Vector3 {
   const { target, pitch, extent } = roomView(plan, viewport);
   const eyes = target.z + distanceOf(extent) * Math.cos(pitch);
@@ -104,28 +104,48 @@ const TALL = 0.95;
 export const listIn = (viewport: Viewport): 'beside' | 'below' =>
   aspectOf(viewport) < TALL ? 'below' : 'beside';
 
-/** Over an open folder on the table. @param table its middle */
-export function laidView(table: Vector3, viewport: Viewport): View {
+/** How far an open folder in the air leans toward the reader. Notebooks still lie on it without slipping. */
+export const TILT = MathUtils.degToRad(20);
+/** Its middle above the foot of the drawer's face, and behind the front of that, cm: just clear of both. */
+const HANGING = { above: 39, behind: 5 };
+/** Where the reader is far from the drawer it comes toward them, a share of what is too far but no more than so, cm. */
+const NEARER = { share: 0.5, most: 30 };
+
+/** How the reader looks at an open folder: where in it, by how much down, and how much of it is seen. */
+function folderLook(viewport: Viewport) {
   const aspect = aspectOf(viewport);
-  if (listIn(viewport) === 'below')
-    return {
-      target: table.clone().add(new Vector3(0, 0, 0.6)),
-      pitch: MathUtils.degToRad(74),
-      extent: Math.max(50, 28.4 / aspect),
-    };
-  return {
-    target: table.clone().add(new Vector3(0.6, 0, 0)),
-    pitch: MathUtils.degToRad(68),
-    extent: Math.max(41, 53 / aspect),
-  };
+  return listIn(viewport) === 'below'
+    ? { x: 0, y: -0.6, pitch: MathUtils.degToRad(54), extent: Math.max(50, 28.4 / aspect) }
+    : { x: 0.6, y: 0, pitch: MathUtils.degToRad(50), extent: Math.max(41, 53 / aspect) };
 }
 
-/** Between two views. */
-export const between = (from: View, to: View, share: number): View => ({
-  target: from.target.clone().lerp(to.target, share),
-  pitch: MathUtils.lerp(from.pitch, to.pitch, share),
-  extent: MathUtils.lerp(from.extent, to.extent, share),
-});
+/**
+ * Where a folder hangs while it is open: over its drawer, near the line from the eyes of a reader who looks into that.
+ *
+ * @returns the plane of the folder: its middle, x to the right, y up the page and z out of it
+ */
+export function hangingAt(slot: Slot, viewport: Viewport): Pose {
+  const { pitch, extent } = folderLook(viewport);
+  const position = new Vector3(slot.x, faceFoot(slot.row) + HANGING.above, OUT - HANGING.behind);
+  const eyes = standpoint(drawerView(slot, viewport, TRAY.length / 2), {
+    position: new Vector3(),
+    quaternion: new Quaternion(),
+  }).position;
+  const excess = eyes.distanceTo(position) - distanceOf(extent);
+  const nearer = MathUtils.clamp(excess * NEARER.share, 0, NEARER.most);
+  position.add(new Vector3(0, Math.sin(pitch), Math.cos(pitch)).multiplyScalar(nearer));
+  return { position, quaternion: new Quaternion().setFromAxisAngle(RIGHT, TILT - Math.PI / 2) };
+}
+
+/** Before an open folder. @param plane see `hangingAt` */
+export function hangingView({ position, quaternion }: Pose, viewport: Viewport): View {
+  const { x, y, pitch, extent } = folderLook(viewport);
+  return {
+    target: new Vector3(x, y, 0).applyQuaternion(quaternion).add(position),
+    pitch,
+    extent,
+  };
+}
 
 /** Before notebooks that are flicked through. @param frame the plane in which they stand */
 export const flickView = (frame: Pose, viewport: Viewport): View => ({
@@ -156,6 +176,7 @@ export function heldBefore(camera: Pose, size: BookSize, aspect: number): Pose {
 const eye = new Vector3();
 const matrix = new Matrix4();
 const UP = new Vector3(0, 1, 0);
+const RIGHT = new Vector3(1, 0, 0);
 
 /** Pose of a camera with the given view, in the frame of the cabinets. */
 export function standpoint({ target, pitch, extent }: View, out: Pose): Pose {

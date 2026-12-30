@@ -12,37 +12,44 @@ import {
   Vector3,
 } from 'three';
 import { flap, LAID, TRAITS } from './card.ts';
-import { FOLDER } from './layout.ts';
+import { CABINET, FACE, FOLDER } from './layout.ts';
 import type { Leaning } from './leaning.ts';
 import { stickerAt } from './drawer.ts';
 import { during, pose } from './spots.ts';
 
-// A folder on its way from the drawer to the table, where it is opened. All of that follows one clock, which also runs
-// backwards.
+// A folder on its way out of the drawer into the air above it, where it is opened. All of that follows one clock, which
+// also runs backwards.
 
-/** Seconds from the drawer until it lies open. */
+/** Seconds from the drawer until it hangs open, and back. */
 export const CARRY = 1.35;
+export const HOME = 1.05;
 /** Shares of that time. */
-const RISE = [0, 0.34] as const;
-const ACROSS = [0.16, 0.74] as const;
+const RISE = [0, 0.46] as const;
+const ACROSS = [0.22, 0.8] as const;
 const TURN = [0.2, 0.76] as const;
-/** It gets as thick as the pile in it, */
-const SWELL = [0.02, 0.44] as const;
+/** It gets as thick as the pile in it once it is out from between its neighbours, */
+const SWELL = [0.24, 0.52] as const;
 /** and is opened. */
-const OPEN = [0.66, 0.96] as const;
+const OPEN = [0.56, 0.92] as const;
 /** The crease is let flat once the front is clear of the pile, */
-const FLATTEN = [0.76, 0.96] as const;
+const FLATTEN = [0.7, 0.92] as const;
 /** and the pile is put straight. */
-const STRAIGHTEN = [0.74, 1] as const;
+const STRAIGHTEN = [0.66, 1] as const;
+/** From here on it can be used, though it has not quite come to rest. */
+export const READY = 0.86;
 /** The others are not seen in the folder before it is that far open, as share of the time. */
-const THICK = 0.4;
-/** How far it is lifted, so that it passes over the face of the drawer, cm. */
-const HIGH = 36;
-/** How far one makes way for another that comes toward it, cm. */
-const ASIDE = 23;
-/** Of the card above the table, cm. */
-const ABOVE = 0.06;
-/** Where the pile lies, from the crease: in the folder and on the table. */
+const THICK = 0.5;
+/** How far it is lifted, so that it is clear of the drawer, cm. */
+const HIGH = 37;
+/** And how much further while it is turned, so that no corner of it touches that, cm. */
+const LOFT = 6;
+const ALOFT = [0.3, 0.95] as const;
+/** From the back of the drawer it is stood up and drawn forward as it rises, to pass the faces above it. */
+const STAND = [0, 0.2] as const;
+const FORWARD = [0, 0.24] as const;
+/** z of the nearest that it comes to those, cm. */
+const NEAREST = CABINET.depth + FACE.thickness + 4;
+/** Where the pile lies, from the crease: in the shut folder and in the open one. */
 const PILE = { shut: 11.7, open: 12.2 };
 
 export interface Page {
@@ -80,50 +87,53 @@ export interface Hold {
 
 const X = new Vector3(1, 0, 0);
 const Z = new Vector3(0, 0, 1);
-const lying = {
-  // Its crease away from the reader and its tab to the right, or its crease across.
-  beside: new Quaternion().setFromRotationMatrix(
-    new Matrix4().makeBasis(Z, X, new Vector3(0, 1, 0)),
-  ),
-  below: new Quaternion().setFromAxisAngle(X, -Math.PI / 2),
+/** In the plane in which it hangs: its crease upright and its tab to the right, or its crease across. */
+const open = {
+  beside: new Quaternion().setFromAxisAngle(Z, -Math.PI / 2),
+  below: new Quaternion(),
 };
+const hung = new Quaternion();
 const upright = new Quaternion();
 const target = new Vector3();
 
 /**
- * @param t share of the way from the drawer to the open folder on the table
- * @param at back and front of the folder in its drawer @param table where the middle of the crease comes to lie
- * @param pile height of the pile in it, cm @param side -1 to 1: which way it makes room for another
+ * @param t share of the way from the drawer until it hangs open
+ * @param at back and front of the folder in its drawer
+ * @param plane in which it hangs, with the middle of the crease at the origin: see `hangingAt`
+ * @param pile height of the pile in it, cm
  */
 export function holdAt(
   t: number,
   at: readonly [Flap, Flap],
-  table: Vector3,
+  plane: Pose,
   list: 'beside' | 'below',
   pile: number,
-  side: number,
   out: Hold = { back: pose(), depth: 0, angle: 0, front: 1, swell: 0, straight: 0 },
 ): Hold {
   const [behind, before] = at;
-  const across = during(t, ACROSS);
-  upright.setFromAxisAngle(X, -behind.lean);
-  out.back.quaternion.copy(upright).slerp(lying[list], during(t, TURN));
-  // Up along itself, between its neighbours, and then away.
+  const near = NEAREST - behind.z + Math.sin(behind.lean) * (HIGH + FOLDER.back);
+  const stand = MathUtils.clamp(near / 4, 0, 1) * during(t, STAND);
+  upright.setFromAxisAngle(X, -behind.lean * (1 - stand));
+  out.back.quaternion
+    .copy(upright)
+    .slerp(hung.copy(plane.quaternion).multiply(open[list]), during(t, TURN));
+  // Up along itself, between its neighbours, and then to its place.
   const up = HIGH * during(t, RISE);
+  const forward = Math.max(0, NEAREST - behind.z) * during(t, FORWARD);
   out.back.position
-    .set(behind.x, behind.y, behind.z)
+    .set(behind.x, behind.y, behind.z + forward)
     .add(target.set(0, up, 0).applyQuaternion(upright))
-    .lerp(target.copy(table).setY(table.y + ABOVE), across);
-  out.back.position.x += side * ASIDE * Math.sin(Math.PI * across);
+    .lerp(plane.position, during(t, ACROSS));
+  const aloft = during(t, ALOFT);
+  out.back.position.y += 4 * LOFT * aloft * (1 - aloft);
   out.swell = during(t, SWELL);
-  const open = during(t, OPEN);
   out.straight = during(t, STRAIGHTEN);
   out.depth =
     MathUtils.lerp(behind.foot - before.foot, pile + 0.3, out.swell) * (1 - during(t, FLATTEN));
   out.angle = MathUtils.lerp(
     MathUtils.lerp(behind.lean - before.lean, 0.02, out.swell),
     Math.PI,
-    open,
+    during(t, OPEN),
   );
   out.front = MathUtils.lerp(1, FOLDER.back / FOLDER.front, out.swell);
   return out;

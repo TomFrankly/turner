@@ -41,6 +41,8 @@ export class Pile {
   /** What lay at the foot, if one that was not shown is drawn out in its place. */
   private replaced: number | null = null;
   private wish: number | null = null;
+  /** By how much the others are raised, so that a thick one can take the place of the lowest. */
+  private room = 0;
   private waited = 0;
 
   /**
@@ -105,14 +107,21 @@ export class Pile {
     if (this.wish !== null && this.order[0] !== this.wish) {
       moving = true;
       this.waited += dt;
-      if (!this.mover && this.waited >= LINGER) this.begin(this.wish);
+    }
+    if (!this.mover) {
+      const wanted = moving && this.waited >= LINGER ? this.wish : null;
+      this.raise(wanted === null ? 0 : this.roomFor(wanted));
+      if (wanted !== null && this.isClear) this.begin(wanted);
     }
     const { mover } = this;
     if (mover) {
       moving = true;
       const to = mover.t + (dt * haste) / MOVE;
       mover.t = held ? Math.max(mover.t, Math.min(to, BACK[0])) : to;
-      if (mover.t > OUT[1]) this.settle();
+      if (mover.t > OUT[1]) {
+        this.room = 0;
+        this.settle();
+      }
       if (mover.t >= 1) this.finish();
     }
     for (const height of this.heights) {
@@ -150,12 +159,7 @@ export class Pile {
     const rank = this.order.indexOf(i);
     // From below what is shown it takes the place of the lowest.
     this.replaced = rank >= SHOWN ? this.order[SHOWN - 1]! : null;
-    // A thicker one is sunk into the table for that moment, where nobody sees it.
-    const from =
-      this.replaced === null
-        ? this.heights[i]!.value
-        : Math.min(0, this.thickness[this.replaced]! - this.thickness[i]!);
-    this.mover = { i, t: 0, from };
+    this.mover = { i, t: 0, from: this.replaced === null ? this.heights[i]!.value : 0 };
     this.order.splice(rank, 1);
     this.order.unshift(i);
     // Where it will be. The others stay until it is out.
@@ -164,11 +168,32 @@ export class Pile {
     );
   }
 
+  /** What one from below those that are shown needs besides the place of the lowest. */
+  private roomFor(i: number): number {
+    if (this.order.indexOf(i) < SHOWN) return 0;
+    return Math.max(0, this.thickness[i]! - this.thickness[this.order[SHOWN - 1]!]!);
+  }
+
+  private raise(room: number): void {
+    if (room === this.room) return;
+    this.room = room;
+    this.settle();
+  }
+
+  /** Whether there is nothing on the move that one could run into. */
+  private get isClear(): boolean {
+    return this.shown.every((i) => {
+      const { value, goal } = this.heights[i]!;
+      return value > goal - AIR && (this.room > 0 || value < goal + AIR / 2);
+    });
+  }
+
   private finish(): void {
     if (!this.mover) return;
     const { i } = this.mover;
     this.mover = null;
     this.replaced = null;
+    this.room = 0;
     this.settle();
     this.heights[i]!.snap();
   }
@@ -178,7 +203,7 @@ export class Pile {
     const shown = this.order.slice(0, SHOWN);
     for (const i of shown.reverse()) {
       this.heights[i]!.goal = height;
-      height += this.thickness[i]! + AIR;
+      height += this.thickness[i]! + AIR + (height ? 0 : this.room);
     }
     for (const i of this.order.slice(SHOWN)) this.heights[i]!.snap(0);
   }

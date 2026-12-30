@@ -7,7 +7,7 @@ import {
   type MeshStandardMaterial,
   Quaternion,
   type Ray,
-  type Vector3,
+  Vector3,
   type WebGLRenderer,
 } from 'three';
 import {
@@ -17,12 +17,15 @@ import {
   type Flap,
   type Hold,
   holdAt,
+  HOME,
   isThick,
   PAGE,
   pileFrame,
+  READY,
 } from './binder.ts';
 import type { Entry } from './contents-list.ts';
 import { ContentsPage } from './contents-page.ts';
+import { Float } from './float.ts';
 import { PLACES } from './leaning.ts';
 import { LARGEST } from './notes.ts';
 import { Pile } from './pile.ts';
@@ -46,25 +49,30 @@ export interface LaidFolderOptions extends BinderParts {
 }
 
 /** Share of the way on which notebooks go over from their places in the drawer to the pile. */
-const GATHER = [0.02, 0.4] as const;
+const GATHER = [0.22, 0.5] as const;
 
+/** The same on which it comes to float. */
+const AFLOAT = [0.6, 0.95] as const;
+/** Of an open folder with some air around it, cm. */
+const HALF = 24;
+
+const v = new Vector3();
+const w = new Vector3();
 const home = pose();
-const spare = pose();
 const back = new Quaternion();
 const spot: Spot = { x: 0, y: 0, z: 0, roll: 0, lean: 0 };
 
-/** A folder that is taken to the table and opened there: a list on one side and a pile of notebooks on the other. */
+/** A folder that is taken out of its drawer and opened in the air: a list on one side and a pile of notebooks on the other. */
 export class LaidFolder extends Group {
   readonly pile: Pile;
   /** The plane of the pile. */
   readonly frame = pose();
-  /** Which way it makes room for another on its way, -1 to 1. */
-  side = 0;
+  /** Stirs as it comes to rest, and when something is laid on it. */
+  readonly float = new Float();
   page: ContentsPage;
   private readonly binder: Binder;
   private hold: Hold | undefined;
-  private later: Hold | undefined;
-  private between: { flaps: readonly [Flap, Flap]; table: Vector3 } | undefined;
+  private readonly plane = pose();
   private list: 'beside' | 'below';
   private at = 0;
 
@@ -81,7 +89,7 @@ export class LaidFolder extends Group {
     this.add(this.binder);
   }
 
-  /** 0 in the drawer, 1 open on the table. */
+  /** 0 in the drawer, 1 open. */
   get share(): number {
     return this.at;
   }
@@ -90,8 +98,9 @@ export class LaidFolder extends Group {
     this.at = Math.min(1, Math.max(0, to));
   }
 
+  /** Whether it can be used. It may still be settling. */
   get isOpen(): boolean {
-    return this.at === 1;
+    return this.at >= READY;
   }
 
   /** Lays the list beside the pile or below it. */
@@ -105,30 +114,32 @@ export class LaidFolder extends Group {
     this.page.material.envMapIntensity = material.envMapIntensity;
   }
 
-  /** @param limit share of the way that it may go for now @returns whether it moves */
-  go(open: boolean, dt: number, limit = 1): boolean {
-    const goal = open ? 1 : 0;
-    if (this.at === goal) return false;
-    const to = this.at + ((open ? 1 : -1) * dt) / CARRY;
-    this.share = open ? Math.max(this.at, Math.min(to, limit)) : to;
+  /** @param quiet without any stirring @returns whether it moves */
+  go(open: boolean, dt: number, quiet = false): boolean {
+    const floats = this.float.step(dt);
+    if (this.at === (open ? 1 : 0)) return floats;
+    const wasOpen = this.isOpen;
+    this.share = this.at + (open ? dt / CARRY : -dt / HOME);
+    if (!wasOpen && this.isOpen && !quiet) this.float.arrive();
     return true;
   }
 
-  /** @param flaps where back and front would be in the drawer now @param table where the open folder's middle is */
-  place(flaps: readonly [Flap, Flap], table: Vector3): void {
-    this.between = { flaps, table };
-    this.hold = holdAt(this.at, flaps, table, this.list, this.pile.height, this.side, this.hold);
+  /** @param flaps where back and front would be in the drawer now @param plane in which it hangs: see `hangingAt` */
+  place(flaps: readonly [Flap, Flap], plane: Pose): void {
+    this.float.apply(plane, during(this.at, AFLOAT), this.plane);
+    this.hold = holdAt(this.at, flaps, this.plane, this.list, this.pile.height, this.hold);
     this.binder.hold(this.hold, this.list);
     pileFrame(this.hold, this.list, this.frame);
   }
 
-  /** Where the pile will be some seconds from now. */
-  ahead(seconds: number, opening: boolean, out: Vector3): Vector3 {
-    if (!this.between) return out.copy(this.frame.position);
-    const t = Math.min(1, Math.max(0, this.at + ((opening ? 1 : -1) * seconds) / CARRY));
-    const { flaps, table } = this.between;
-    this.later = holdAt(t, flaps, table, this.list, this.pile.height, this.side, this.later);
-    return out.copy(pileFrame(this.later, this.list, spare).position);
+  /** Where a ray in the frame of the cabinets meets the open folder, beside whatever lies on it. */
+  strike({ origin, direction }: Ray): number {
+    const { position, quaternion } = this.plane;
+    const normal = v.set(0, 0, 1).applyQuaternion(quaternion);
+    const distance = w.copy(position).sub(origin).dot(normal) / direction.dot(normal);
+    w.copy(direction).multiplyScalar(distance).add(origin).sub(position);
+    w.applyQuaternion(back.copy(quaternion).invert());
+    return distance > 0 && Math.abs(w.x) < HALF && Math.abs(w.y) < HALF ? distance : Infinity;
   }
 
   /** Whether a notebook can be seen. */

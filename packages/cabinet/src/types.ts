@@ -1,3 +1,4 @@
+import type { Pose } from '@turner/shelf';
 import type { BookSize, ShelfBook } from '@turner/core';
 import type { NotebookDimensions } from '@turner/cover';
 import type { Filing } from '@turner/library';
@@ -34,9 +35,8 @@ export interface CabinetSceneOptions {
   /** Offers the card of the open drawer, to be written anew. */
   canRename?: boolean;
   /**
-   * What an open folder is laid on: its top at y = 0, front toward +z, with the middle of the folder at the origin. The
-   * folder takes up 25 cm to every side. By default a plain table top in the light of a
-   * lamp. Disposing of it is up to the caller.
+   * To read at: its top at y = 0, front toward +z. It is put into `CabinetScene.table`. Whoever has one also lights open
+   * folders, as `CabinetScene.hanging` says; otherwise there is a lamp for them. Disposing of it is up to the caller.
    */
   desk?: Object3D;
 }
@@ -104,8 +104,14 @@ export interface TakenNotebook {
   dimensions: NotebookDimensions;
   /** CSS colour of the covers. */
   color: string;
+  /** cm/s, of `position`. */
+  velocity: Vector3;
+  /** Resolves once it is clear of all that was around it. Something else may stand in its place from then on. */
+  lifted: Promise<void>;
   /** Resolves once the notebook has arrived where it is to be held. */
   settled: Promise<void>;
+  /** Where it belongs now, with axes as above: on the pile of its folder, or between others. Null if nowhere. */
+  place(): Pose | null;
   /** The same design at reading resolution, for the covers of a `BookObject`. */
   artwork(): Promise<NotebookArt>;
   /** Stops drawing the notebook, once something else stands in its place. */

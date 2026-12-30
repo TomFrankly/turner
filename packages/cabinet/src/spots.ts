@@ -58,13 +58,31 @@ export function spotPose(spot: Spot, frame: Pose, height: number, out: Pose): Po
   return out;
 }
 
-/** Seconds from its spot to the hand, and back. */
-export const TAKE = 0.8;
-export const RETURN = 0.68;
+/** Seconds from its spot to the hand, and back: from a pile in an open folder, or from between others. */
+export const TAKE = { pile: 1, crate: 0.8 };
+export const RETURN = { pile: 0.85, crate: 0.68 };
+/** Share of the way from which nothing is near it. */
+export const LIFTED = { pile: 0.38, crate: 0.5 };
+/** From a pile: how far straight off it, cm, and until when; from when on it goes to the hand. */
+const LIFT = 9;
+const OFF = [0, 0.5] as const;
+const TO_HAND = [0.26, 1] as const;
 /** Shares of the way: until when it is drawn up, and from when to when it goes toward the reader and aside. */
 const UPWARD = 0.24;
-const AWAY = [0.08, 0.8] as const;
+const AWAY = [UPWARD * 0.8, 0.8] as const;
 const ASIDE = [0.34, 1] as const;
+
+/** Between the top of a pile and the hand. For the parameters see `handPose`. */
+export function liftPose(rest: Pose, frame: Pose, hand: Pose, share: number, out: Pose): Pose {
+  const aside = during(share, TO_HAND);
+  out.position
+    .set(0, 0, LIFT * during(share, OFF))
+    .applyQuaternion(frame.quaternion)
+    .add(rest.position)
+    .lerp(hand.position, aside);
+  out.quaternion.copy(rest.quaternion).slerp(hand.quaternion, aside);
+  return out;
+}
 
 /**
  * Between its spot and the hand: up in the plane, away from the others, and aside to where it is held. The stages
@@ -82,7 +100,7 @@ export function handPose(
   out: Pose,
 ): Pose {
   const drawn = up * Math.sin((Math.PI / 2) * Math.min(1, share / UPWARD)) ** 2;
-  const away = during(share, up ? [UPWARD * 0.8, AWAY[1]] : AWAY);
+  const away = during(share, AWAY);
   const aside = during(share, ASIDE);
   back.copy(frame.quaternion).invert();
   start.copy(rest.position).applyQuaternion(back);
