@@ -115,8 +115,8 @@ const NEARER = { share: 0.5, most: 30 };
 function folderLook(viewport: Viewport) {
   const aspect = aspectOf(viewport);
   return listIn(viewport) === 'below'
-    ? { x: 0, y: -0.6, pitch: MathUtils.degToRad(54), extent: Math.max(50, 28.4 / aspect) }
-    : { x: 0.6, y: -1, pitch: MathUtils.degToRad(50), extent: Math.max(41, 53 / aspect) };
+    ? { x: 0, y: -0.6, pitch: MathUtils.degToRad(54), extent: Math.max(54, 25 / aspect) }
+    : { x: 1, y: 0.8, pitch: MathUtils.degToRad(50), extent: Math.max(34, 53 / aspect) };
 }
 
 /**
@@ -159,7 +159,7 @@ export const flickView = (frame: Pose, viewport: Viewport): View => ({
 });
 
 /** Share of the picture that a notebook in the hand takes up at the most. */
-const HELD = { height: 0.7, width: 0.72 };
+const HELD = { height: 0.85, width: 0.8 };
 const heldAt = ({ width, height }: BookSize, aspect: number): number =>
   distanceOf(Math.max(height / HELD.height, width / (HELD.width * aspect)));
 

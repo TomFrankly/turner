@@ -3,7 +3,7 @@
  * of its back, +x to the right, +y up and +z out into the room.
  */
 export const CABINET = {
-  width: 46,
+  width: 35.6,
   depth: 64,
   plinth: 7,
   /** From one drawer to the next. */
@@ -15,19 +15,22 @@ export const CABINET = {
 } as const;
 
 /** The face of a drawer, which stands before the frame of the cabinet. */
-export const FACE = { width: 42.6, height: 31.2, thickness: 2 } as const;
+export const FACE = { width: 32.2, height: 31.2, thickness: 2 } as const;
 
 /** Inside of a drawer. `length` is from the inside of its face to its back. */
-export const TRAY = { width: 36.6, length: 57, side: 1.3, height: 17, floor: 1.6 } as const;
+export const TRAY = { width: 26.2, length: 57, side: 1.3, height: 17, floor: 1.6 } as const;
 
 /** How far a drawer rolls out. */
 export const TRAVEL = 55;
 
-/** A folder: height of its back without the tab, and of its front. */
-export const FOLDER = { width: 34.8, back: 23.6, front: 18.8, tab: 2.7, tabWidth: 9.4 } as const;
+/**
+ * A folder: height of its back without the tab, and of its front. It is made for notebooks: one of `FORMAT` lies upright
+ * on either half when it is open, beside the crease or above it, with a finger's breadth of card around it.
+ */
+export const FOLDER = { width: 24.4, back: 23.6, front: 18.8, tab: 2.7, tabWidth: 7.2 } as const;
 
 /** Places along the edge of a folder at which its tab may be cut. */
-export const CUTS = [-10.6, 0, 10.6] as const;
+export const CUTS = [-6.4, 0, 6.4] as const;
 
 /** Notes are A5. */
 export const FORMAT = { width: 14.8, height: 21 } as const;

@@ -77,8 +77,8 @@ export function headsOf({ feet, pitches }: Stand, gap: number | null = null): nu
 const MOUTH = 0.7;
 /** Of the drawer's floor, above the foot of its face, cm. */
 export const FOOT = TRAY.floor + 0.05;
-/** From the middle of one to that of the other, cm. */
-const PILES = 17;
+/** How far a notebook may stand from the middle of its folder, cm. */
+const ASIDE = 3;
 
 export interface Leaning {
   /** From the inside of the face, cm. */
@@ -113,8 +113,8 @@ export function leaningOf(
   return { foot, lean: Math.asin(across) };
 }
 
-/** Notebooks of a folder that have a place in it, side by side. Behind them is no room at the crease. */
-export const PLACES = 2;
+/** Notebooks of a folder that have a place in it. Behind them is no room at the crease. */
+export const PLACES = 1;
 /** Where they stand between the back of the folder and its front. */
 export const MIDDLE = 0.5;
 
@@ -126,10 +126,10 @@ const TO_READER = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -Math.
  *
  * @param wobble 0 to 1, so that they do not stand all in line
  */
-export function homeAt(place: number, { foot, lean }: Leaning, wobble: number, out: Pose): Pose {
+export function homeAt({ foot, lean }: Leaning, wobble: number, out: Pose): Pose {
   out.quaternion.setFromAxisAngle(X, -lean);
   out.position
-    .set((0.5 - (place % 2)) * (PILES + 0.2 * wobble), 0.1 + 0.9 * wobble, 0)
+    .set((2 * wobble - 1) * ASIDE, 0.1 + 0.9 * ((wobble * 7) % 1), 0)
     .applyQuaternion(out.quaternion);
   out.position.y += FOOT;
   out.position.z -= foot;

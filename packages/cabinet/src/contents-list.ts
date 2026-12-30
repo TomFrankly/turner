@@ -1,9 +1,9 @@
 // The handwritten list of the notes in a folder, as text on ruled paper. Lengths are in cm.
 
 /** From one rule to the next, however many lines there are: longer lists scroll. */
-export const PITCH = 1.6;
+export const PITCH = 1.34;
 /** Size of the letters. */
-export const LETTERS = 1.28;
+export const LETTERS = 1.07;
 /** Between title and date. */
 const GAP = 0.7;
 /** Of the second line of a title. */

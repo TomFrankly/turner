@@ -149,11 +149,6 @@ export class LaidFolder extends Group {
     return isThick(this.at) || this.pile.ranks.indexOf(k) < PLACES;
   }
 
-  /** The place in the drawer that a notebook has, if it has one. */
-  placeOf(k: number): number {
-    return this.pile.ranks.indexOf(k);
-  }
-
   /** A point just above the pile, where a caption may stand. */
   headOf(out: Vector3): Vector3 {
     const { position, quaternion } = this.frame;

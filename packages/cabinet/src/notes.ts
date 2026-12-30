@@ -24,7 +24,7 @@ export interface Note {
 }
 
 /** Leaves of the thinnest notebook that is made, and of the thickest that hangs in a folder. */
-const LEAVES = { least: 24, most: 90 };
+export const LEAVES = { least: 24, most: 90 };
 
 export function describe(book: ShelfBook): Note {
   const leaves = Math.round(estimatePageCount(book) / 2);

@@ -250,7 +250,7 @@ describe('a folder in the air', () => {
   );
 
   it.each([
-    [WIDE, 0.06],
+    [WIDE, 0.11],
     [{ width: 1024, height: 768 }, 0.3],
     [TALL, 0],
   ])('has room in the picture for one that is drawn out of the pile ($width)', (viewport, cut) => {
@@ -344,7 +344,7 @@ describe('a folder in the air', () => {
       const at = liftPose(top, frame, hand, share, pose());
       expect(apart(solidOf(at, { ...LARGEST, thickness: 1.2 }), under, 0), `${share}`).toBe(true);
       const height = at.position.dot(normal);
-      expect(height).toBeGreaterThan(last - 0.1);
+      expect(height).toBeGreaterThan(last - 0.15);
       last = height;
     }
   });

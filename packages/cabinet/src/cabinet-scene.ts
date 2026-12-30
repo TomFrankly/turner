@@ -127,10 +127,10 @@ const PRINT: Record<
     list: number;
   }
 > = {
-  least: { front: { width: 256, height: 364 }, fronts: 20, tab: 20, card: 14, list: 28 },
-  low: { front: { width: 352, height: 500 }, fronts: 22, tab: 24, card: 18, list: 36 },
-  medium: { front: { width: 448, height: 638 }, fronts: 30, tab: 34, card: 26, list: 42 },
-  high: { front: { width: 576, height: 820 }, fronts: 36, tab: 40, card: 30, list: 48 },
+  least: { front: { width: 288, height: 410 }, fronts: 18, tab: 20, card: 14, list: 34 },
+  low: { front: { width: 400, height: 568 }, fronts: 20, tab: 24, card: 18, list: 44 },
+  medium: { front: { width: 512, height: 728 }, fronts: 28, tab: 34, card: 26, list: 50 },
+  high: { front: { width: 640, height: 910 }, fronts: 32, tab: 40, card: 30, list: 58 },
 };
 /** Notebooks that are drawn outside of folders at the most, while one folder is exchanged for another. */
 const LOOSE_ONES = 40;
@@ -1767,7 +1767,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       sheets.slice(0, flickRange(sheets.length, 0)[1]).map(({ size }, k) => {
         const there = spotPose(flickSpot(k, 0, 0, spot), frame, size.height, pose());
         if (k >= PLACES) return { home: null, there, size };
-        const home = contents.homeOf(folder, k, pose(), true);
+        const home = contents.homeOf(folder, pose(), true);
         home.position.add(away);
         return { home, there, size };
       }),
@@ -2158,8 +2158,8 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
     const { spread, k, size, risen, drawn } = loose;
     const { pull, folder, laid, direct, focus } = spread;
     const slot = this.plan.slots[pull.index]!;
-    const inDrawer = (place: number) => {
-      pull.contents.homeOf(folder, place, home);
+    const inDrawer = () => {
+      pull.contents.homeOf(folder, home);
       home.position.add(v.set(slot.x, faceFoot(slot.row), CABINET.depth + pull.runner.x));
       return home;
     };
@@ -2175,10 +2175,10 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
           CABINET.depth + pull.runner.x - behind.foot,
         );
       }
-      laid.poseOf(k, inDrawer(laid.placeOf(k)), size.height, rest);
+      laid.poseOf(k, inDrawer(), size.height, rest);
       frame = laid.frame;
     } else if (direct) {
-      copyPose(inDrawer(k), rest);
+      copyPose(inDrawer(), rest);
       // Those that have no place in front are behind the others.
       if (k >= PLACES) rest.position.z -= 1.2;
       frame = UPRIGHT;
@@ -2187,7 +2187,7 @@ export class CabinetScene extends EventDispatcher<CabinetEventMap> {
       spotPose(flickSpot(k, focus.value, drawn.value, spot), frame, size.height, rest);
       if (risen < 1)
         flightPose(
-          k < PLACES ? copyPose(inDrawer(k), spare) : null,
+          k < PLACES ? copyPose(inDrawer(), spare) : null,
           copyPose(rest, home),
           frame,
           risen,

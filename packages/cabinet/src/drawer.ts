@@ -331,12 +331,10 @@ export class DrawerContents extends Group {
   /**
    * Where a notebook is in its folder, in this frame and a standing book's axes.
    *
-   * @param j how many leave it before this one
    * @param calm once all folders have come to rest
    */
-  homeOf(index: number, j: number, out: Pose, calm = false): Pose {
-    const place = j % PLACES;
-    return homeAt(place, this.leaning(index, MIDDLE, calm), chance(index * 7 + place), out);
+  homeOf(index: number, out: Pose, calm = false): Pose {
+    return homeAt(this.leaning(index, MIDDLE, calm), chance(index * 7), out);
   }
 
   /** Just above the tab of a folder, in this frame. */
@@ -435,7 +433,7 @@ export class DrawerContents extends Group {
       for (let j = 0; j < PLACES; j++) {
         const note = inside[j];
         if (note && !this.emptied.has(i)) {
-          this.homeOf(i, j, at);
+          this.homeOf(i, at);
           at.position.y += lift;
           this.notebooks.place(i * PLACES + j, at, note);
         } else this.notebooks.hide(i * PLACES + j);

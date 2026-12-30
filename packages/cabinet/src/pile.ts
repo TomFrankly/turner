@@ -18,8 +18,8 @@ const LINGER = 0.07;
  * list it goes to the right, and above one toward it, where a narrow picture has room.
  */
 const APART = {
-  beside: { out: { x: 10, y: 0 }, away: { x: 10 - LARGEST.width - 3.2, y: 0 } },
-  below: { out: { x: 0, y: 5 - LARGEST.height - 2.8 }, away: { x: 0, y: 5 } },
+  beside: { out: { x: 5.5, y: 0 }, away: { x: 5.5 - LARGEST.width - 2.8, y: 0 } },
+  below: { out: { x: 0, y: 3 - LARGEST.height - 2 }, away: { x: 0, y: 3 } },
 } as const;
 /** Shares of the way: out, up and back over the pile. */
 const OUT = [0, 0.46] as const;
@@ -171,9 +171,9 @@ export class Pile {
   /** Where one lies in the pile, wherever it is on its way there. */
   home(i: number, out: Spot): Spot {
     out.x = wobble(i, 0.618) * 1;
-    out.y = wobble(i, 0.41) * 0.7;
+    out.y = wobble(i, 0.41) * 0.4;
     out.z = this.heights[i]!.value + this.thickness[i]! / 2;
-    out.roll = wobble(i, 0.27) * 0.07;
+    out.roll = wobble(i, 0.27) * 0.045;
     out.lean = 0;
     return out;
   }

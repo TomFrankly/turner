@@ -1,3 +1,4 @@
+import { coilOf, notebookBox, notebookDimensions } from '@turner/cover';
 import type { Pose } from '@turner/shelf';
 import {
   type Color,
@@ -14,6 +15,7 @@ import {
 import { flap, LAID, TRAITS } from './card.ts';
 import { CABINET, FACE, FOLDER } from './layout.ts';
 import type { Leaning } from './leaning.ts';
+import { LEAVES } from './notes.ts';
 import { stickerAt } from './drawer.ts';
 import { during, pose } from './spots.ts';
 
@@ -58,8 +60,8 @@ export interface Page {
 }
 /** The list is as large as its side of the folder: beside the pile in a wide picture, or below it. */
 export const PAGE: Record<'beside' | 'below', Page> = {
-  beside: { width: 21.4, height: 32 },
-  below: { width: 26.4, height: 23.2 },
+  beside: { width: 21.4, height: 22.4 },
+  below: { width: 22.6, height: 22.8 },
 };
 /** From the crease to the middle of the list. */
 const PAGE_AT = 12;
@@ -86,6 +88,7 @@ export interface Hold {
 }
 
 const X = new Vector3(1, 0, 0);
+const Y = new Vector3(0, 1, 0);
 const Z = new Vector3(0, 0, 1);
 /** In the plane in which it hangs: its crease upright and its tab to the right, or its crease across. */
 const open = {
@@ -143,6 +146,11 @@ export function holdAt(
 export const isThick = (t: number): boolean => t > THICK;
 
 const turned = new Quaternion();
+const tilted = new Quaternion();
+const thinnest = notebookBox(notebookDimensions(LEAVES.least));
+const slope = thinnest.slope;
+/** Where the coils touch the card, from the middle of the pile. */
+const side = -thinnest.width / 2 + coilOf(notebookDimensions(LEAVES.least)).radius;
 
 /** The plane of the pile. */
 export function pileFrame(hold: Hold, list: 'beside' | 'below', out: Pose): Pose {
@@ -154,6 +162,11 @@ export function pileFrame(hold: Hold, list: 'beside' | 'below', out: Pose): Pose
   out.quaternion.copy(back.quaternion);
   if (list === 'beside')
     out.quaternion.multiply(turned.setFromAxisAngle(Z, (straight * Math.PI) / 2));
+  // The coils keep one side of the pile up; covers come down to the card on the other.
+  tilted.setFromAxisAngle(Y, slope * straight);
+  out.position.add(target.set(side, 0, 0).applyQuaternion(out.quaternion));
+  out.quaternion.multiply(tilted);
+  out.position.sub(target.set(side, 0, 0).applyQuaternion(out.quaternion));
   return out;
 }
 

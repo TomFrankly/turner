@@ -99,18 +99,31 @@ function leaves(): BufferGeometry {
   return geometry;
 }
 
-/** A coil of radius 1 about the y axis, that runs through the holes at -z. @param turns from the head; all by default */
+/** Beside a hole a turn leans no more than leaves have room for; it moves on to the next hole underneath. */
+const LEAN = (COIL.hole.height / 2 - COIL.wire) / 2;
+/** From the front of the coil to where the covers are, rad. */
+const FREE = Math.PI / 2 + Math.asin(COVER.thickness / 2 / COIL.radius) + 0.15;
+
+/**
+ * A coil of radius 1 about the y axis, each turn of which comes up from underneath, runs through a hole at -z and goes
+ * over the front, as that of a `BookObject` does. @param turns from the head; all by default
+ */
 function coil(turns: number = COIL.holes, around = 12, sides = 5): BufferGeometry {
   const position: number[] = [];
   const normal: number[] = [];
   const index: number[] = [];
   const wire = COIL.wire / COIL.radius;
-  const steps = (turns - 1) * around;
-  const head = -holeAt(COIL, 0);
+  // Its ends are cut off underneath.
+  const cut = 1;
+  const steps = turns * around - 2 * cut;
   for (let i = 0; i <= steps; i++) {
-    const angle = (i / around) * 2 * Math.PI;
-    const [out, across] = [-Math.cos(angle), Math.sin(angle)];
-    const y = head - (i / around) * COIL.pitch;
+    const turn = Math.min(turns - 1, Math.floor((i + cut) / around));
+    /** About the axis from the front. */
+    const past = ((i + cut) / around - turn) * 2 * Math.PI - Math.PI;
+    const [out, across] = [Math.sin(past), Math.cos(past)];
+    const far = Math.max(0, (Math.abs(past) - FREE) / (Math.PI - FREE));
+    const along = LEAN * Math.min(1, Math.abs(past) / FREE) + (COIL.pitch / 2 - LEAN) * far * far;
+    const y = -holeAt(COIL, turn) - Math.sign(past) * along;
     for (let s = 0; s < sides; s++) {
       const round = (s / sides) * 2 * Math.PI;
       const [a, b] = [Math.cos(round), Math.sin(round)];

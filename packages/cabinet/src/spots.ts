@@ -65,7 +65,7 @@ export const RETURN = { pile: 0.85, crate: 0.68 };
 /** Share of the way from which nothing is near it. */
 export const LIFTED = { pile: 0.38, crate: 0.5 };
 /** From a pile: how far straight off it, cm, and until when; from when on it goes to the hand. */
-const LIFT = 9;
+const LIFT = 5;
 const OFF = [0, 0.5] as const;
 const TO_HAND = [0.26, 1] as const;
 /** Shares of the way: until when it is drawn up, and from when to when it goes toward the reader and aside. */
@@ -92,7 +92,7 @@ const OVER_EDGE = [0, 0.54] as const;
 const BEHIND_EDGE = [0.4, 0.68] as const;
 const INWARD = [0.6, 1] as const;
 /** Before and behind the plane of the folder on that way, and in the end up from its middle, cm. */
-const PASSES = { before: 14, behind: -4, within: 4 };
+const PASSES = { before: 14, behind: -3.2, within: 2 };
 
 /**
  * Between the hand and a drawer that another folder hangs over: over the far edge of that and in under it, where it is

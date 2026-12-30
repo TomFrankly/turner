@@ -25,6 +25,8 @@ const MARKED = new Color('#f9e3a0');
 const PLAIN = new Color(1, 1, 1);
 /** Of the letters, from the edges of the sheet, cm. */
 const MARGIN = { left: 1.5, right: 1.3 };
+/** Size of its largest letters, cm. */
+const TITLE = 1.46;
 /** Lines that the heading takes up. */
 const HEAD = 2;
 /** Cells of the sheet: bare paper, the heading, and then the lines that are in view, in turn. */
@@ -248,9 +250,9 @@ export class ContentsPage extends Group {
       const room = right - left - (label ? ctx.measureText(label).width + u : 0);
       ctx.fillStyle = INK;
       ctx.textAlign = 'left';
-      ctx.font = `700 ${1.75 * u}px ${HAND}`;
+      ctx.font = `700 ${TITLE * u}px ${HAND}`;
       const its = ctx.measureText(title).width;
-      if (its > room) ctx.font = `700 ${Math.max(1.1, (1.75 * room) / its) * u}px ${HAND}`;
+      if (its > room) ctx.font = `700 ${Math.max(0.92, (TITLE * room) / its) * u}px ${HAND}`;
       ctx.fillText(title, left, base, room);
       ctx.fillStyle = RULES;
       ctx.fillRect(0, HEAD * height - 2.5, width, 2.5);

@@ -81,7 +81,7 @@ describe('switching folders', () => {
       const heads = headsOf(stand, gap);
       travellers = Array.from({ length: count }, (_, j) => {
         const leaning = leaningOf(stand, (i) => heads[i]!, folder, MIDDLE, folder === gap);
-        const home = homeAt(j % PLACES, leaning, ((j % PLACES) * 0.37) % 1, pose());
+        const home = homeAt(leaning, 0.37, pose());
         home.position.add(new Vector3(0, faceFoot(1), CABINET.depth + TRAVEL));
         const there = spotPose(flickSpot(j, 0, 0, spot()), frame, LARGEST.height, pose());
         return { home: j < PLACES ? home : null, there, size: LARGEST };
