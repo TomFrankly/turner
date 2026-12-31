@@ -51,6 +51,7 @@ export class Writing {
     this.#writer = writer;
     writer.addEventListener('change', () => {
       this.bar.show(writer);
+      this.#showState();
       if (writer.active) onStroke();
     });
     this.bar = new WritingBar({
@@ -109,8 +110,14 @@ export class Writing {
     this.#options.onTitle(title);
   }
 
+  /** Nothing is called saved that the saver has not even been given. */
+  #showState(): void {
+    const { state } = this.#options.saver;
+    this.bar.setState(state.kind === 'saved' && this.#writer.pending ? { kind: 'saving' } : state);
+  }
+
   #tell(state: SaveState): void {
-    this.bar.setState(state);
+    this.#showState();
     if (state.kind !== 'failed' || !state.final || this.#refused) return;
     this.#refused = true;
     this.end();

@@ -36,13 +36,22 @@ export class FirstField {
     field.addEventListener('keydown', (event) => {
       event.stopPropagation();
       // The field has these itself, and gives them on.
-      if (!/^(Enter|Backspace)$/.test(event.key) && key(event)) event.preventDefault();
+      const isOwn = event.key === 'Enter' || (event.key === 'Backspace' && field.value);
+      if (!isOwn && key(event)) event.preventDefault();
     });
     field.addEventListener('keyup', (event) => event.stopPropagation());
     field.addEventListener('compositionstart', () => {
       this.#composing = new Promise((resolve) =>
         // Some browsers send the last input after this, others before.
-        field.addEventListener('compositionend', () => setTimeout(resolve), { once: true }),
+        field.addEventListener(
+          'compositionend',
+          () =>
+            setTimeout(() => {
+              this.#composing = undefined;
+              resolve();
+            }),
+          { once: true },
+        ),
       );
     });
     parent.appendChild(field);
@@ -51,6 +60,18 @@ export class FirstField {
   /** Until no word is being composed. */
   get resting(): Promise<void> {
     return this.#composing ?? Promise.resolve();
+  }
+
+  get composing(): boolean {
+    return this.#composing !== undefined;
+  }
+
+  /** What is in it, which it then no longer has; nothing while a word is being composed, unless this `isLast`. */
+  take(isLast: boolean): string {
+    if (this.composing && !isLast) return '';
+    const { value } = this.element;
+    this.element.value = '';
+    return value;
   }
 
   get text(): string {

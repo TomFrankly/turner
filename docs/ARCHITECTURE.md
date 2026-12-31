@@ -246,13 +246,19 @@ blocks marked `editable`. There is no mode to choose: a press on the text of suc
 caret. Until then it is ready but shows nothing: it knows the places of the lines, and has its editor loaded in idle time.
 Putting the book back hands over what is left to save, and waits for nothing. If the saver fails for good, the book can only
 be read from then on, and its message is shown.
+
+What is typed is in the document at once, or, until the editor is loaded, in a plain field that is replayed to it. Pages follow
+when they can, with the latest text only, and it is saved without them: a layout that is late, given up or fails costs no
+letter. Only what goes by the lines waits for them, such as an arrow up. "Saved" is shown when the saver has everything
+(`Writer.pending`). `packages/editing/test/typing.test.ts` types at random with pages and editor that come at random.
+
 With `mentionable` the text can mention the host's other books; their ids then go to the saver as those of pages.
 
 Who gets a press on an open page that can be written on:
 
 - **The page:** a strip along the fore-edge, from head to foot, as wide as the outer margin and never less than 44 px, and the
-  corners with what lies beside them. It turns there by a click, however long, a drag or a tap, whether or not there is a caret. A finger that
-  moves sideways turns it from anywhere, and so does a mouse with Ctrl or ⌘ held.
+  corners with what lies beside them. It turns there by a click, however long, a drag or a tap, whether or not
+  there is a caret. A finger that moves sideways turns it from anywhere, and so does a mouse with Ctrl or ⌘ held.
 - **A link:** a click follows it, unless there is a caret; then only with Ctrl or ⌘. A drag selects its words.
 - **The box of a to-do:** a click ticks it, and brings no caret.
 - **The text:** everything else, up to the spine. The caret goes to the nearest letter, or, well below the last line, into a new
