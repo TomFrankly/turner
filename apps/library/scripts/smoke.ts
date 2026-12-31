@@ -125,11 +125,17 @@ try {
   await page.goto(back);
   await page.waitForFunction(() => window.__turner, null, patience);
   await atPage(100);
-  await page.evaluate(() => {
-    const context = document.querySelector('canvas')!.getContext('webgl2')!;
-    context.getExtension('WEBGL_lose_context')!.loseContext();
+  const inHandWhenLost = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas')!;
+    return new Promise<boolean>((resolve) => {
+      // After the library's own listener: the book may be back before anyone could ask from outside.
+      canvas.addEventListener('webglcontextlost', () =>
+        resolve(window.__turner!.book !== undefined),
+      );
+      canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext();
+    });
   });
-  await page.waitForFunction(() => !window.__turner!.book, null, patience);
+  if (inHandWhenLost) throw new Error('A book was kept in hand without a picture of it');
   await atPage(100);
   await shot('back');
 
