@@ -151,6 +151,10 @@ export class Editor {
     if (!this.view.hasFocus()) this.view.focus();
   }
 
+  blur(): void {
+    this.view.dom.blur();
+  }
+
   /** Takes in what the browser has written and not told of yet. */
   flush(): void {
     // ProseMirror has no public call for it.
@@ -163,8 +167,8 @@ export class Editor {
     this.#frame.remove();
   }
 
-  /** Changes text or selection. A change of the text is one step for undo. */
-  apply(operation: (draft: Draft) => Draft, label = 'Edit'): void {
+  /** Changes text or selection. A change of the text is one step for undo, unless the label is null. */
+  apply(operation: (draft: Draft) => Draft, label: string | null = 'Edit'): void {
     const before = this.draft;
     const after = operation(before);
     if (after !== before) this.view.dispatch(become(this.view.state, this.#bridge, after, label));

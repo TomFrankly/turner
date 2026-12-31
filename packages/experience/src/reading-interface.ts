@@ -37,8 +37,10 @@ export interface ReadingInterfaceOptions {
   beforeNext?: () => boolean;
   /** Changes the light, where that can be seen. */
   light?: (() => void) | undefined;
-  /** Begins to write in the book, where that can be done. */
+  /** Places the caret in the pages in view, where they can be written on. */
   write?: () => void;
+  /** Whether that is so now. */
+  writable?: () => boolean;
   /** Told of every choice of type. */
   onType?: (type: TypeChoices) => void;
 }
@@ -145,6 +147,10 @@ export class ReadingInterface {
     this.#spoken.textContent = `${title}${author && `, by ${author}`}. The book is closed. Press the right arrow key to open it.`;
   }
 
+  get #writable(): boolean {
+    return this.#options.writable?.() === true;
+  }
+
   /** Call after each frame that was drawn. */
   frame(): void {
     this.#options.sounds.frame();
@@ -167,9 +173,12 @@ export class ReadingInterface {
     const { session, hints } = this.#options;
     const { phase } = session.book.state;
     if (phase === 'opening') hints.learned('open');
-    // Those who write are told of the key for it instead.
-    if (phase === 'open' && (!session.writer || session.singlePage)) {
-      const how = session.singlePage ? 'Swipe to turn the page' : 'Drag a page to turn it';
+    if (phase === 'open') {
+      const how = () => {
+        if (session.singlePage) return 'Swipe to turn the page';
+        // Whether it can be written on may be known only once it has been open for a moment.
+        return `Drag ${this.#writable ? 'the edge of a page' : 'a page'} to turn it`;
+      };
       hints.offer('turn', how, 900, 8000);
     }
     if (phase === 'closed') {
@@ -265,6 +274,7 @@ export class ReadingInterface {
             const folio = session.folios.nameOf(page);
             return element('p', {}, `${folio ? `Page ${folio}. ` : ''}${text || 'Blank page.'}`);
           }),
+          ...(this.#writable ? [element('p', {}, 'Press Enter to write here.')] : []),
         );
       },
       () => {}, // The book was put away meanwhile.

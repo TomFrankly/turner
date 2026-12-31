@@ -65,6 +65,10 @@ export class FirstField {
     this.element.focus({ preventScroll: true });
   }
 
+  blur(): void {
+    this.element.blur();
+  }
+
   place(x: number, y: number): void {
     Object.assign(this.element.style, { left: `${x}px`, top: `${y}px` });
   }

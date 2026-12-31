@@ -284,12 +284,8 @@ export class Visit {
     if (session) stage.invalidate();
   }
 
-  /**
-   * Shuts the book and returns it to its place.
-   *
-   * @param ready resolves when there is nothing more to be done with its pages
-   */
-  leave(ready?: Promise<void>): void {
+  /** Shuts the book and returns it to its place. */
+  leave(): void {
     if (this.#leaving) return;
     this.#leaving = true;
     const { session } = this;
@@ -300,8 +296,7 @@ export class Visit {
       this.#finish();
       return;
     }
-    if (ready) void ready.then(() => this.session === session && this.#carryBack(session));
-    else this.#carryBack(session);
+    this.#carryBack(session);
   }
 
   /** Call after the stage has changed its size. */

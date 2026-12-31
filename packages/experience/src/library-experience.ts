@@ -19,7 +19,6 @@ import {
   type ReadingText,
   ownHand,
   readTypeChoices,
-  TURN_KEY,
   type TypeChoices,
   type TypeDefaults,
 } from '@turner/reading';
@@ -306,7 +305,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     this.#note = new BookNote(
       this.#wording.back,
       () => this.putBack(),
-      () => this.#writing?.begin(),
       openPage && { label, open: () => this.book && openPage(this.book) },
     );
     this.#frontispiece = new Frontispiece(options.title, options.title && '');
@@ -885,9 +883,10 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     );
   }
 
-  /** On the canvas, with a book in hand that has not been opened. */
+  /** On the canvas, with a book in hand: beside one that is written in, or anywhere with one that has not been opened. */
   #clicked(visit: Visit, x: number, y: number): void {
     const { session } = visit;
+    if (this.#writing?.active && session?.distanceAt(x, y) === null) return this.#writing.end();
     if (!session || session.travelling || session.book.state.phase !== 'closed') return;
     // A title half written is not lost by a slip.
     if (this.#newNote?.isBlank && this.#newNote.hasWords) return;
@@ -1274,8 +1273,9 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       typeDefaults: this.#options.type,
       sounds: this.#sounds,
       hints: this.#hints,
-      leave: () => (this.#writing?.active ? void this.#writing.end() : this.putBack()),
+      leave: () => (this.#writing?.active ? this.#writing.end() : this.putBack()),
       write: () => this.#writing?.begin(),
+      writable: () => this.#writing?.possible === true,
       light: visit.atDesk ? () => this.#changeLight() : undefined,
       onType: (type) => (this.#type = type),
     });
@@ -1317,7 +1317,6 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       if (this.#visit !== visit || visit.leaving) return;
       if (!book || typeof book === 'string' || !editing.isWritable(book)) return;
       const host = this.#host;
-      this.#note.writable = true;
       this.#writing = new Writing({
         session,
         book,
@@ -1330,42 +1329,27 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
           host.toggleAttribute('data-writing', active);
           this.#hints.withdraw();
           this.#idle = 0;
-          if (active) {
-            this.#hints.learned('write');
-            // Fingers go on swiping.
-            if (matchMedia('(pointer: fine)').matches)
-              this.#hints.offer(
-                'turn while writing',
-                `Hold ${TURN_KEY.name} and drag to turn a page`,
-                1500,
-                8000,
-              );
-          }
-          if (!active) this.#canvas.focus({ preventScroll: true });
+          if (active) this.#hints.learned('write');
+          else this.#canvas.focus({ preventScroll: true });
         },
         onStroke: () => (this.#idle = 0),
         onTitle: (title) => this.#retitle(visit, title),
-        onRefusal: (message) => {
-          this.#note.writable = false;
-          this.#note.say(message);
-        },
+        onRefusal: (message) => this.#note.say(message),
       });
       host.append(this.#writing.bar.element);
       const prepare = () => {
         session.removeEventListener('rest', prepare);
-        editing.prepareWriting(session, book).catch((error: unknown) => console.warn(error));
+        void this.#writing?.prepare();
       };
       if (session.idle) prepare();
       else session.addEventListener('rest', prepare);
       // One piece of advice at a time: first how to turn a page.
       const advise = () => {
-        if (this.#writing?.active || !this.#hints.knows('turn')) return;
-        this.#hints.offer('write', 'Choose Write to add something of your own', 4000, 8000);
+        if (!this.#writing?.possible || this.#writing.active || !this.#hints.knows('turn')) return;
+        const press = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+        this.#hints.offer('write', `${press} the page to write`, 2500, 8000);
       };
       session.addEventListener('place', advise);
-      session.addEventListener('hold', ({ active }) => {
-        if (active && this.#writing?.active) this.#hints.learned('turn while writing');
-      });
       if (atOnce) this.#beginWhenOpen(session);
       else advise();
     } catch (error) {
@@ -1416,14 +1400,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
     if (!visit || visit.leaving) return;
     if (this.#comeback) this.#comeback.open = undefined;
     clearTimeout(this.#waiting);
-    const written = this.#writing?.active ? this.#writing.end() : undefined;
     this.#forgetNewNote();
     this.#forgetWriting();
     this.#reading?.withdraw();
     this.#hints.withdraw();
     this.#note.hide();
     this.#shelves!.hidden = false;
-    visit.leave(written);
+    visit.leave();
     // Another book can be asked for already.
     this.#stage!.browser.enabled = !visit.isReturning;
   }

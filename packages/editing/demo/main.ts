@@ -85,6 +85,7 @@ button.addEventListener('click', () => {
   ];
   writer = new Writer(session, present, { saver, notes, onExit: () => void stop() });
   writer.addEventListener('change', show);
+  writer.begin();
   show();
 });
 document.querySelector('nav')!.addEventListener('pointerdown', (event) => {

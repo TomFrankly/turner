@@ -20,7 +20,7 @@ export interface Wording {
 export const CABINET_WORDING: Wording = {
   picture: 'Filing cabinet',
   first: { skill: 'drawer', text: 'a drawer to open it' },
-  back: { label: 'To the folder', title: 'Put the notebook back (Esc)' },
+  back: { label: 'Back', title: 'Put the notebook back (Esc)' },
   find: {
     label: 'Find a note by title',
     placeholder: 'Find a note',
@@ -37,7 +37,7 @@ export const CABINET_WORDING: Wording = {
 export const SHELF_WORDING: Wording = {
   picture: 'Bookshelves',
   first: { skill: 'take', text: 'a book to take it down' },
-  back: { label: 'To the shelf', title: 'Put the book back (Esc)' },
+  back: { label: 'Back', title: 'Put the book back (Esc)' },
   find: {
     label: 'Find a book by title or author',
     placeholder: 'Find a book',

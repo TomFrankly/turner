@@ -30,7 +30,7 @@ const KEYS: Record<string, keyof Commands> = {
   l: 'light',
   s: 'sound',
   t: 'type',
-  w: 'write',
+  Enter: 'write',
   '+': 'larger',
   // The same key without Shift.
   '=': 'larger',
@@ -48,9 +48,10 @@ export function listenForKeys(target: EventTarget, commands: Commands, signal: A
       const name = KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
       const command = name && commands[name];
       if (!command) return;
-      // The scrubber has its own use for arrows and Home/End; a focused button owns the space bar.
+      // The scrubber has its own use for arrows and Home/End; a focused button owns the space bar and Enter.
       if (focused instanceof HTMLInputElement && name !== 'leave' && event.key.length > 1) return;
-      if (focused instanceof HTMLButtonElement && event.key === ' ') return;
+      const isLink = focused instanceof HTMLAnchorElement;
+      if ((focused instanceof HTMLButtonElement || isLink) && /^( |Enter)$/.test(event.key)) return;
       // Letting a key repeat would flip toggles back and forth.
       if (event.repeat && name !== 'next' && name !== 'previous') return;
       event.preventDefault();

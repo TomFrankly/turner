@@ -15,6 +15,8 @@ export interface TextPress {
 export interface TextPointerHandlers {
   /** The place in the window if there is text to write in and no page to be turned there. */
   textAt(x: number, y: number): PagePlace | null;
+  /** The same for words that a click follows somewhere: only what is more than a click is for the text there. */
+  linkAt(x: number, y: number): PagePlace | null;
   /** The nearest place on the open pages, and which way on from them the pointer is beyond their edge, or 0. */
   placeNear(x: number, y: number): { place: PagePlace; beyond: 1 | -1 | 0 } | null;
   press(at: PagePlace, how: TextPress): void;
@@ -33,12 +35,10 @@ export interface TextPointerHandlers {
 const APPLE = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /**
- * With this key held, a drag turns pages while they are being written on. On a Mac Control makes a click one of the
+ * With this key held, a drag turns pages also where they can be written on. On a Mac Control makes a click one of the
  * right button; elsewhere Alt belongs to the browser's menu or moves the window, and the Windows key to the system.
  */
-export const TURN_KEY = {
-  /** As it is written on the keyboard. */
-  name: APPLE ? '⌘' : 'Ctrl',
+const TURN_KEY = {
   isHeld: (event: { metaKey: boolean; ctrlKey: boolean }): boolean =>
     APPLE ? event.metaKey : event.ctrlKey,
 };
@@ -46,6 +46,8 @@ export const TURN_KEY = {
 /** A finger that stays this long selects, ms, unless it has moved this far, px. */
 const HOLD = 450;
 const SLOP = 7;
+/** A mouse that has moved this far from a link selects its words, px: less than ends a click on it. */
+const PULL = 5;
 /** A selection held beyond the edge of the pages turns to the next after this, and from there to another after that, ms. */
 const PAUSE = 800;
 const ANOTHER = 1300;
@@ -57,6 +59,8 @@ export class TextPointer {
   turning = false;
   #pointerId: number | undefined;
   #resting: { event: PointerEvent; timer: ReturnType<typeof setTimeout> } | undefined;
+  /** A mouse on a link, which may yet begin to select. */
+  #pulling: { event: PointerEvent; at: PagePlace } | undefined;
   #turn: { direction: 1 | -1; timer: ReturnType<typeof setInterval> } | undefined;
   /** The page has just been turned for a pointer that is still beyond the edge. */
   #waits = false;
@@ -92,6 +96,7 @@ export class TextPointer {
   cancel(): void {
     this.#stopResting();
     this.#stopTurn();
+    this.#pulling = undefined;
     this.#pointerId = undefined;
   }
 
@@ -105,12 +110,18 @@ export class TextPointer {
   readonly #onDown = (event: PointerEvent): void => {
     // A second finger makes it a pinch.
     this.#stopResting();
+    this.#pulling = undefined;
     if (this.active || event.target !== this.element) return;
     if (!event.isPrimary || event.button !== 0) return;
     this.#setTurning(event);
-    const at = this.handlers.textAt(event.clientX, event.clientY);
+    const text = this.handlers.textAt(event.clientX, event.clientY);
+    const at = text ?? this.handlers.linkAt(event.clientX, event.clientY);
     if (!at) return;
-    if (event.pointerType !== 'touch') return this.#begin(event, at, false);
+    if (event.pointerType !== 'touch') {
+      if (text) this.#begin(event, at, false);
+      else this.#pulling = { event, at };
+      return;
+    }
     const timer = setTimeout(() => {
       this.#resting = undefined;
       this.#begin(event, at, true);
@@ -143,6 +154,13 @@ export class TextPointer {
       const { clientX: x, clientY: y } = this.#resting.event;
       if (Math.hypot(clientX - x, clientY - y) > SLOP) this.#stopResting();
     }
+    if (this.#pulling && pointerId === this.#pulling.event.pointerId) {
+      const { event: pressed, at } = this.#pulling;
+      if (Math.hypot(clientX - pressed.clientX, clientY - pressed.clientY) > PULL) {
+        this.#pulling = undefined;
+        this.#begin(pressed, at, false);
+      }
+    }
     if (pointerId !== this.#pointerId) return;
     // Nothing is to be had from the pages while one is in the air.
     const near = this.handlers.placeNear(clientX, clientY);
@@ -169,6 +187,7 @@ export class TextPointer {
 
   readonly #onUp = (event: PointerEvent): void => {
     if (event.pointerId === this.#resting?.event.pointerId) this.#stopResting();
+    this.#pulling = undefined;
     if (event.pointerId !== this.#pointerId) return;
     this.#stopTurn();
     this.#pointerId = undefined;

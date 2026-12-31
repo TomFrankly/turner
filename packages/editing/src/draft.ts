@@ -8,6 +8,7 @@ import {
   holdsOthers,
   isBound,
   isListKind,
+  isNamed,
   isPart,
   takesAll,
   type TextBlock,
@@ -254,6 +255,19 @@ function leavePart(draft: Draft, block: TextBlock): Draft {
   if (offset < text.length || !end) return insertText(draft, '\n');
   const kept = withBlock(document, { ...block, text: text.slice(0, end.index) });
   return goOnAfter(kept, block);
+}
+
+/** Goes on with an empty paragraph below everything else; null if there is one already. */
+export function goOnBelow({ document }: Draft): Draft | null {
+  const { blocks } = document;
+  const last = blocks.at(-1);
+  const outermost = blocks.findLast(({ depth }) => depth === 0);
+  if (!last || !outermost || !isNamed(outermost.id)) return null;
+  if (last.kind === 'paragraph' && !last.text.length && last.depth === 0) return null;
+  const id = temporaryId();
+  const { section } = last;
+  const below: TextBlock = { id, section, depth: 0, kind: 'paragraph', text: RichText.empty };
+  return { document: withBlocks(document, [...blocks, below]), selection: caret(id, 0) };
 }
 
 /** Ticks a to-do, or goes on below code, a table or a picture. */

@@ -30,13 +30,15 @@ export interface BookInteractionOptions {
     follow(at: PagePlace): void;
     /** What the pointer looks like over one; a hand unless given. */
     cursor?(at: PagePlace): string;
+    /** Whether a mouse that drags from one has another use than to turn the page. */
+    holds?(at: PagePlace): boolean;
   };
   /** Lift the corner of a page under a hovering mouse. Default true. */
   cornerLift?: boolean;
 }
 
 /** Pages can be taken anywhere beyond this fraction of their width; nearer the spine is left alone. */
-const GRAB_FROM = 0.3;
+export const GRAB_FROM = 0.3;
 /** A press this near to an outer corner of an open page takes the page, whatever else it is on, cm. */
 const BESIDE = 1.2;
 /** A page taken from beside its corner is held this far in from that: a share of its width and height. */
@@ -170,6 +172,7 @@ export class BookInteraction {
     this.pressY = event.clientY;
     const link = this.linkAt(event.clientX, event.clientY);
     this.pressed = link && { pointerId: event.pointerId, link };
+    if (link && event.pointerType !== 'touch' && this.options.links?.holds?.(link)) return;
     const hit = this.handle();
     if (!hit) return;
     this.grab = hit.kind === 'page' ? this.takePage(hit) : this.takeCover(hit);
@@ -336,6 +339,7 @@ export class BookInteraction {
     const hit = this.handle();
     this.setCursor(link ? (this.options.links?.cursor?.(link) ?? 'pointer') : hit ? 'grab' : '');
     const corner =
+      !link &&
       hit?.kind === 'page' &&
       hit.u > 0.8 &&
       (hit.v > 0.82 || hit.v < 0.14) &&

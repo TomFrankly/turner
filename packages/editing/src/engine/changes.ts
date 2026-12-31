@@ -16,17 +16,21 @@ const HISTORY = 'history$';
 
 const REARRANGED = 'turner-rearranged';
 
-/** Makes the editor's text and selection those of a draft. A change of the text is one step for undo. */
+/**
+ * Makes the editor's text and selection those of a draft. A change of the text is one step for undo, with this label; with
+ * null it is none, and not undone either.
+ */
 export function become(
   state: EditorState,
   bridge: Bridge,
   draft: Draft,
-  label: string,
+  label: string | null,
 ): Transaction {
   const transaction = state.tr;
   if (draft.document !== bridge.documentOf(state.doc)) {
     replaceChanged(transaction, bridge.nodeOf(draft.document));
-    atomic(transaction, label);
+    if (label === null) transaction.setMeta('addToHistory', false);
+    else atomic(transaction, label);
     if (draft.rearranged) transaction.setMeta(REARRANGED, true);
   }
   select(transaction, bridge, draft);

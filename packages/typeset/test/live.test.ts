@@ -46,6 +46,34 @@ describe('a layout that is edited', () => {
     expect(live.layout).toEqual(typesetter.layout(book));
   });
 
+  it('looks as it does to readers, with the empty lines of what can be written in', async () => {
+    const paragraph = (id: string, inlines: Inline[]): Block => ({
+      type: 'paragraph',
+      id,
+      editable: true,
+      inlines,
+    });
+    const book: Book = {
+      ...longNote(2),
+      sections: [
+        {
+          id: 's',
+          kind: 'chapter',
+          blocks: [
+            paragraph('a', [{ text: 'Flour' }]),
+            paragraph('b', []),
+            paragraph('c', [{ text: 'Water', break: true }, { text: '' }]),
+            { type: 'heading', id: 'd', level: 2, editable: true, inlines: [] },
+            paragraph('e', [{ text: 'Salt' }]),
+          ],
+        },
+      ],
+    };
+    const { typesetter, live } = await edit(book);
+    expect(caretAt(live.carets, { block: 'b', offset: 0 })).not.toBeNull();
+    expect(typesetter.layout(book)).toEqual(live.layout);
+  });
+
   it('has the places for the caret that a new layout would have, wherever lines have moved to', async () => {
     let book = identified(notes);
     const { typesetter, live } = await edit(book);

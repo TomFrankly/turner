@@ -384,18 +384,19 @@ try {
       await calm(page);
       await page.evaluate((id) => void window.__turner!.open(id!), id);
       await page.waitForFunction(LEGIBLE);
-      await page.waitForFunction(() => {
-        const button = document.querySelector<HTMLButtonElement>('.in-hand button.write');
-        return button && !button.hidden;
-      });
+      await page.waitForSelector('.writing-bar', { state: 'attached' });
       await page.evaluate('watchEdits(__turner.session); __turner.session.goToPage(3)');
       await page.waitForFunction(LEGIBLE);
       // Nobody begins to write in the instant in which the book lies open.
       await page.waitForTimeout(2000);
+      const spot = await page.evaluate(() => {
+        const { session } = window.__turner!;
+        return session!.placeInWindow({ page: session!.page, x: 0.4, y: 0.5 })!;
+      });
       const began = await time(
         here,
-        () => begin(page, `document.querySelector('.in-hand button.write').click()`),
-        'window.settled() && window.seen.edits > 0 && document.activeElement.isContentEditable',
+        () => page.mouse.click(spot.x, spot.y),
+        'window.settled() && document.activeElement.isContentEditable',
       );
       note(`write: beginning, ${length} note`, [began]);
       await page.waitForTimeout(600);

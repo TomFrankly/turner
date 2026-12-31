@@ -1,6 +1,8 @@
 export interface PageGestureHandlers {
   /** Whether a press here, px, is one for these gestures. */
-  claims(x: number, y: number): boolean;
+  claims(x: number, y: number, touch: boolean): boolean;
+  /** Whether a press that goes up or down is for them too. */
+  takesAll(): boolean;
   /** Whether going this way from the page in view turns a leaf, rather than looks at the facing page. */
   turnsLeaf(direction: 1 | -1): boolean;
   advance(direction: 1 | -1): void;
@@ -17,7 +19,8 @@ const SLOP = 7;
 const ENOUGH = 0.15;
 
 /**
- * Taps and swipes for a screen that shows one page of the two. A press is held back until its direction
+ * Taps and swipes where the paper cannot simply be taken by hand: on a screen that shows one page of the two, and near the
+ * spine. A press is held back until its direction
  * is known: a swipe toward the facing page moves the view there, while a drag that would turn the leaf is
  * handed on to the book, from where it began, so that the paper is still taken by hand.
  */
@@ -54,7 +57,7 @@ export class PageGestures {
     // A second finger makes it a pinch, which belongs to the camera.
     if (this.#press) return this.#handOn();
     if (event.target !== this.canvas || !event.isPrimary || event.button !== 0) return;
-    if (!this.handlers.claims(event.clientX, event.clientY)) return;
+    if (!this.handlers.claims(event.clientX, event.clientY, event.pointerType === 'touch')) return;
     this.#press = event;
     event.stopImmediatePropagation();
   };
@@ -67,8 +70,9 @@ export class PageGestures {
     const press = this.#press;
     if (!press || event.pointerId !== press.pointerId) return;
     event.stopImmediatePropagation();
-    const dx = event.clientX - press.clientX;
-    if (Math.hypot(dx, event.clientY - press.clientY) < SLOP) return;
+    const [dx, dy] = [event.clientX - press.clientX, event.clientY - press.clientY];
+    if (Math.hypot(dx, dy) < SLOP) return;
+    if (Math.abs(dy) > Math.abs(dx) && !this.handlers.takesAll()) return this.#handOn();
     const direction = dx < 0 ? 1 : -1;
     if (this.handlers.turnsLeaf(direction)) {
       this.#drag = { pointerId: press.pointerId, from: press.clientX, direction, furthest: 0 };

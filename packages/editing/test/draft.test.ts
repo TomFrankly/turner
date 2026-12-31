@@ -8,6 +8,7 @@ import {
   documentOf,
   type Draft,
   EditLog,
+  goOnBelow,
   insertPieces,
   insertText,
   isWritable,
@@ -444,5 +445,31 @@ describe('edits', () => {
       for (const block of draft.document.blocks)
         if (block.kind !== 'solid') expect(block.text.text).not.toMatch(/\n\n/);
     }
+  });
+});
+
+describe('a paragraph below everything else', () => {
+  it('goes after the last block, outside of lists', () => {
+    const draft = draftOf(nested, 'p', 0);
+    const below = goOnBelow(draft)!;
+    expect(outline(below.document)).toEqual([...outline(draft.document), 'paragraph: ']);
+    expect(below.document.blocks.at(-1)!.id).toBe(below.selection.focus.block);
+    const log = new EditLog(draft.document);
+    const [edit, ...others] = log.take(insertText(below, 'Later').document);
+    expect(others).toEqual([]);
+    expect(edit).toMatchObject({ type: 'insert', parent: null, inlines: [{ text: 'Later' }] });
+  });
+
+  it('is not made where there is an empty one already', () => {
+    const book = bookWith(paragraph('a', 'Words'), paragraph('b', ''));
+    expect(goOnBelow(draftOf(book, 'a', 0))).toBeNull();
+  });
+
+  it('comes into the editor without a step to undo', () => {
+    const desk = new Desk(draftOf(bookWith(paragraph('a', 'Words')), 'a', 5));
+    desk.apply((draft) => goOnBelow(draft)!, null);
+    expect(outline(desk.draft.document)).toEqual(['paragraph: Words', 'paragraph: ']);
+    desk.undo();
+    expect(outline(desk.draft.document)).toEqual(['paragraph: Words', 'paragraph: ']);
   });
 });

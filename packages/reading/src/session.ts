@@ -1,6 +1,7 @@
 import {
   BookInteraction,
   BookObject,
+  GRAB_FROM,
   type PagePlace,
   type BookBinding,
   type BookJump,
@@ -160,10 +161,14 @@ export interface JourneyOptions {
 const secondsOf = (flight: Voyage) =>
   flight instanceof Flight ? flight.seconds : flight.remaining;
 
-/** What takes the clicks on the pages, and is told what becomes of them, while the text is being written. */
+/** What takes the clicks on the pages of a text that can be written, and is told what becomes of them. */
 export interface PageWriter {
+  /** Whether there is a caret. Without one, links are followed as in any other book. */
+  readonly active: boolean;
   /** Whether a click at this place is for the writer. Others turn the page. */
   takes(at: PagePlace): boolean;
+  /** Whether there is something to click on at this place rather than text. */
+  isBox(at: PagePlace): boolean;
   press(at: PagePlace, how: TextPress): void;
   /** The pointer that pressed is here now, or nearest to here. */
   drag(at: PagePlace): void;
@@ -176,8 +181,6 @@ export interface PageWriter {
 const BEYOND = 10;
 /** Share of a page over which its slope in the window is measured. */
 const STEP = 0.02;
-
-const keepFocus = (event: Event): void => event.preventDefault();
 
 interface Volume {
   book: BookObject;
@@ -282,9 +285,12 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     // Before the gestures and the book, which it takes the pointer from.
     this.#text = new TextPointer(host.element, {
       textAt: (x, y) => {
-        if (!this.#writer || !this.#isInReach || !this.book.state.settled) return null;
-        const at = this.#interaction.placeAt(x, y);
+        const at = this.#writablePlaceAt(x, y);
         return at && this.#isWritten(at) ? at : null;
+      },
+      linkAt: (x, y) => {
+        const at = this.#writablePlaceAt(x, y);
+        return at && this.#isLinkInText(at) ? at : null;
       },
       placeNear: (x, y) => this.#nearestPlace(x, y),
       press: (at, how) => this.#writer?.press(at, how),
@@ -307,16 +313,20 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       onKey: () => this.#writer && this.#interaction.refresh(),
     });
     this.#gestures = new PageGestures(host.element, {
-      claims: (x, y) =>
-        this.singlePage &&
-        this.book.state.phase === 'open' &&
-        (this.#isOverBook(y) || this.isAtCorner(x, y)),
-      turnsLeaf: (direction) => direction > 0 === (this.#side === 'right'),
+      claims: (x, y, touch) => {
+        if (this.book.state.phase !== 'open') return false;
+        if (this.singlePage) return this.#isOverBook(y) || this.isAtCorner(x, y);
+        // The paper is not to be had near the spine, but pages that are written on are swiped wherever the text is.
+        const at = touch && this.#writablePlaceAt(x, y);
+        return at ? (at.page % 2 === 0 ? at.x : 1 - at.x) <= GRAB_FROM : false;
+      },
+      takesAll: () => this.singlePage,
+      turnsLeaf: (direction) => this.singlePage && direction > 0 === (this.#side === 'right'),
       advance: (direction) => this.advance(direction),
       tap: (x, y) => {
         const link = this.#interaction.linkAt(x, y);
         if (link) this.#tap(link);
-        return link !== null;
+        return link !== null || !this.singlePage;
       },
     });
 
@@ -537,17 +547,21 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
     });
   }
 
-  /** Gives the clicks on the pages to a writer, or takes them back. */
+  /** Gives the clicks on the text to a writer, or takes them back. */
   set writer(writer: PageWriter | null) {
     const { element } = this.#options.host;
-    // A hand on the book, to turn a page or place the caret, takes the keyboard from nobody.
-    element.removeEventListener('mousedown', keepFocus);
-    if (writer) element.addEventListener('mousedown', keepFocus);
+    element.removeEventListener('mousedown', this.#keepFocus);
+    if (writer) element.addEventListener('mousedown', this.#keepFocus);
     this.#writer = writer;
     if (writer) return;
     this.#text.cancel();
     this.setMarks([]);
   }
+
+  /** A hand on the book, to turn a page or place the caret, takes the keyboard from nobody who is writing. */
+  readonly #keepFocus = (event: Event): void => {
+    if (this.#writer?.active) event.preventDefault();
+  };
 
   /** The caret and the selected text. */
   setMarks(marks: readonly PageMarks[]): void {
@@ -1107,15 +1121,29 @@ export class ReadingSession extends EventDispatcher<ReadingEvents> {
       links: {
         has: (at) => this.#isWritten(at) || this.#linkAt(at) !== undefined,
         follow: (at) => this.#tap(at),
-        cursor: (at) => (this.#isWritten(at) ? 'text' : 'pointer'),
+        cursor: (at) => (this.#isWritten(at) && !this.#writer!.isBox(at) ? 'text' : 'pointer'),
+        holds: (at) => this.#isLinkInText(at),
       },
     });
     return [volume, interaction];
   }
 
-  /** Whether the pointer is for the text here, rather than for the page. */
+  /** The place on a page at one in the window while the pages can be written on. */
+  #writablePlaceAt(x: number, y: number): PagePlace | null {
+    if (!this.#writer || !this.#isInReach || !this.book.state.settled) return null;
+    return this.#interaction.placeAt(x, y);
+  }
+
+  /** Whether the pointer is for the text here, rather than for the page or a link. */
   #isWritten(at: PagePlace): boolean {
-    return !this.#text.turning && this.#writer?.takes(at) === true;
+    if (this.#text.turning || !this.#writer?.takes(at)) return false;
+    return this.#writer.active || this.#linkAt(at) === undefined;
+  }
+
+  /** Whether a click here follows a link in a text that can be written. */
+  #isLinkInText(at: PagePlace): boolean {
+    if (this.#text.turning || !this.#writer || this.#writer.active) return false;
+    return this.#writer.takes(at) && this.#linkAt(at) !== undefined;
   }
 
   #tap(at: PagePlace): void {

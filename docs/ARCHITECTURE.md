@@ -241,12 +241,29 @@ methods, pasting and screen readers work as ever. It gets the focus within the c
 (`refile.ts`) and replaced by what the host's next `setBooks` says.
 
 **Writing** is offered in a book for which there is a `saver`, if `loadText` gives the book itself, not a URL, and it has
-blocks marked `editable`. A `Writer` of `@turner/editing` then works on the open session, and `Writing` in this package
-begins and ends it. The book is put back only after the last words have been handed over. If the saver fails for good, the
-book can only be read from then on, and its message is shown.
+blocks marked `editable`. There is no mode to choose: a press on the text of such a book places the caret there. A `Writer` of
+`@turner/editing` works on the session for as long as the book is open, and `Writing` in this package says when there is a
+caret. Until then it is ready but shows nothing: it knows the places of the lines, and has its editor loaded in idle time.
+Putting the book back hands over what is left to save, and waits for nothing. If the saver fails for good, the book can only
+be read from then on, and its message is shown.
 With `mentionable` the text can mention the host's other books; their ids then go to the saver as those of pages.
-Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its own to close, which ends the writing, and
-the next Escape puts the book back.
+
+Who gets a press on an open page that can be written on:
+
+- **The page:** a strip along the fore-edge, from head to foot, as wide as the outer margin and never less than 44 px, and the
+  corners with what lies beside them. It turns there by a click, a drag or a tap, whether or not there is a caret. A finger that
+  moves sideways turns it from anywhere, and so does a mouse with Ctrl or ⌘ held.
+- **A link:** a click follows it, unless there is a caret; then only with Ctrl or ⌘. A drag selects its words.
+- **The box of a to-do:** a click ticks it, and brings no caret.
+- **The text:** everything else, up to the spine. The caret goes to the nearest letter, or, well below the last line, into a new
+  paragraph. That exists for the source only once something is in it, so a click alone changes nothing. A mouse selects by
+  dragging, a finger after resting.
+- Pages without text before the end of the book, such as the contents, are as in any other book.
+
+`Enter` places the caret in the page in view. Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its
+own to close, and the caret goes. A click beside the book does the same. The next Escape puts the book back. The field has
+the focus within the press, or phones would not show their keyboard; what is typed before the editor is there is
+typed into a plain one and handed on.
 
 **Type** is the reader's choice, and the size holds for every book. Typeface, paper (plain, ruled or dotted) and the space
 between lines are remembered apart for notes in a cabinet, so that they can be in handwriting and novels in print. With

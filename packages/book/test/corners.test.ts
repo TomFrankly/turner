@@ -73,3 +73,26 @@ it('shows its cursor again after something else has set another, and lets go of 
   hover();
   expect(element.style.cursor).toBe('grab');
 });
+
+it('leaves a page alone that is dragged from a link with another use for that, but not beside it', () => {
+  const rig = open(40);
+  let isLink = true;
+  Object.assign(rig.interaction['options'], {
+    links: { has: () => isLink, follow() {}, holds: () => true },
+  });
+  const { spread } = rig.book.state;
+  const at = beside(rig, 'right', false, -4);
+  const drag = () =>
+    rig.play({
+      duration: 3,
+      path: (time) =>
+        time > 0.6
+          ? null
+          : { x: at.x * (1 - 2 * Math.min(1, time / 0.5)), y: at.y + 6 * time, z: at.z },
+    });
+  drag();
+  expect(rig.book.state.spread).toBe(spread);
+  isLink = false;
+  drag();
+  expect(rig.book.state.spread).toBe(spread + 1);
+});

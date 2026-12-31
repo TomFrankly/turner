@@ -1,7 +1,7 @@
 /**
  * Opens the built app at the filing cabinet: goes into a drawer and a folder, takes out a notebook and turns a page,
- * finds the way back one step at a time, loads the page anew over an open folder and over an open notebook, and adds a note
- * and a drawer. Run `npm run build` first. Without a GPU this takes a few minutes.
+ * finds the way back one step at a time, loads the page anew over an open folder and over an open notebook, adds a note, writes
+ * in it, and adds a drawer. Run `npm run build` first. Without a GPU this takes a few minutes.
  */
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -155,7 +155,39 @@ try {
     null,
     patience,
   );
+
+  // A click on the page is enough to write there, where nothing is written yet too. Until then nothing is changed.
+  await page.evaluate(() => {
+    const { session } = window.__turner!;
+    session!.goToPage(session!.folios.indexOf('1')!);
+  });
+  await reading();
+  await page.waitForFunction(() => window.__turner!.session!.idle, null, patience);
+  const words = () =>
+    page.evaluate(async () =>
+      (await window.__turner!.session!.read()).map(({ text }) => text).join(),
+    );
+  const spot = await page.evaluate(() => {
+    const { session } = window.__turner!;
+    return session!.placeInWindow({ page: session!.page, x: 0.4, y: 0.6 })!;
+  });
+  const blank = await words();
+  await page.mouse.click(spot.x, spot.y);
+  await page.waitForSelector('[data-writing]', patience);
   await page.keyboard.press('Escape');
+  await page.waitForSelector('.turner:not([data-writing])', patience);
+  if ((await words()) !== blank) throw new Error('A click alone has changed the note');
+  await page.mouse.click(spot.x, spot.y);
+  await page.keyboard.type('Peel first.');
+  await page.waitForFunction(
+    async () =>
+      (await window.__turner!.session!.read()).some(({ text }) => text.includes('Peel first.')),
+    null,
+    patience,
+  );
+  await shot('clicked');
+  // Back is there all the while, and needs no other step before it.
+  await page.locator('.in-hand .back').click(patience);
   await putAway();
   while ((await page.locator('.whereabouts span').count()) > 0) {
     await page.keyboard.press('Escape');

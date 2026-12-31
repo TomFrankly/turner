@@ -78,10 +78,10 @@ export class Desk {
     };
   }
 
-  apply(operation: (draft: Draft) => Draft): this {
+  apply(operation: (draft: Draft) => Draft, label: string | null = 'Edit'): this {
     const before = this.draft;
     const after = operation(before);
-    if (after !== before) this.#view.dispatch(become(this.state, this.bridge, after, 'Edit'));
+    if (after !== before) this.#view.dispatch(become(this.state, this.bridge, after, label));
     return this;
   }
 

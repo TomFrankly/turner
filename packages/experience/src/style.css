@@ -985,7 +985,7 @@
 .in-hand[data-shown] {
   opacity: 1;
 }
-:is(.whereabouts, .in-hand) :is(.back, .page, .write) {
+:is(.whereabouts, .in-hand) :is(.back, .page) {
   padding: 0.4rem 0.9rem;
   font-style: italic;
   color: rgb(241 228 204 / 85%);
@@ -1006,19 +1006,15 @@
   display: flex;
   gap: 0.5rem;
 }
-.in-hand .write[hidden],
-[data-writing] .in-hand :is(.back, .more) {
-  display: none;
-}
 :is(.whereabouts, .in-hand) .back::before {
   content: '←';
   margin-right: 0.5em;
   font-style: normal;
 }
-:is(.whereabouts, .in-hand) :is(.back, .page, .write):is(:hover, :focus-visible) {
+:is(.whereabouts, .in-hand) :is(.back, .page):is(:hover, :focus-visible) {
   color: var(--paper);
 }
-.in-hand[data-shown] :is(.back, .page, .write, .note[data-shown] > *) {
+.in-hand[data-shown] :is(.back, .page, .note[data-shown] > *) {
   pointer-events: auto;
 }
 .writing-bar {
@@ -1134,8 +1130,24 @@
   [data-writing] .controls {
     display: none;
   }
+  /* Beside the way back, of which only the arrow is left. */
+  [data-writing] .in-hand .more {
+    display: none;
+  }
+  [data-writing] .in-hand .back {
+    width: 2.3rem;
+    padding-inline: 0.7rem;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  [data-writing] .in-hand .back::before {
+    margin-right: 2rem;
+  }
   .writing-bar {
-    width: calc(100cqw - 1rem);
+    right: max(0.5rem, env(safe-area-inset-right));
+    left: auto;
+    width: calc(100cqw - 4rem);
+    translate: none;
   }
   .writing-bar .tools {
     flex: 1 1 100%;

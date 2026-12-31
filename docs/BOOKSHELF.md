@@ -24,6 +24,7 @@ and in these the notes as spiral notebooks. A note with several tags is in sever
 | Go back one step | Press `Esc`, click beside it, use the button above, or pinch |
 | Look along       | Drag, swipe or scroll                                        |
 | Find a note      | Type its title                                               |
+| Write in a note  | Click its text, or press `Enter`; `Esc` when you are done    |
 | Begin a note     | Take the blank notebook of a drawer or folder, or press `N`  |
 | Make a drawer    | Click a blank label                                          |
 | Rename a drawer  | Click its label once you are at the drawer                   |

@@ -9,6 +9,7 @@ export {
 export {
   BookInteraction,
   type BookInteractionOptions,
+  GRAB_FROM,
   type PagePlace,
 } from './book-interaction.ts';
 export type { BookPhase, BookState, CoverSide } from './book-model.ts';

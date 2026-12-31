@@ -8,7 +8,7 @@ import type {
   ListBlock,
   TableBlock,
 } from '@turner/core';
-import { partId } from '@turner/core';
+import { isEditable, partId } from '@turner/core';
 import type { Hyphenator } from './hyphenate.ts';
 import { makeInitial } from './initial.ts';
 import { graphemes, IDEOGRAPH } from './fallback.ts';
@@ -142,6 +142,8 @@ export class FlowBuilder {
   #markers: Marker[] = [];
   /** Id of the block being set, while an editor may put a caret in its text. */
   #id: string | undefined;
+  /** Whether it is one to write in, whose empty lines count: then the page is the same before the writing begins. */
+  #isWritable = false;
   /** Id of a quotation or an item of a list, for the first paragraph in it. */
   #handedDown: string | undefined;
   /** Whether every line has to stand on the grid, because the grid can be seen. */
@@ -171,6 +173,7 @@ export class FlowBuilder {
       if (i === 0 && initial && block.type === 'paragraph') {
         const next = blocks[1];
         this.#id = this.#context.memory && block.id;
+        this.#isWritable = isEditable(block);
         if (yield* this.#opening(block.inlines, !next || next.type === 'paragraph')) continue;
       }
       yield* this.#block(block, column);
@@ -231,6 +234,7 @@ export class FlowBuilder {
     yield;
     const { shaper, memory } = this.#context;
     const from = this.blocks.length;
+    this.#isWritable = isEditable(block);
     if (memory) {
       this.#id = block.id ?? this.#handedDown;
       this.#handedDown = HOLDERS.has(block.type) ? this.#id : undefined;
@@ -981,7 +985,7 @@ export class FlowBuilder {
 
   /** Adds a paragraph, breaking it where its inlines force a new line. */
   *#set(runs: StyledRun[], shape: ParagraphShape, before = 0): Steps<void> {
-    const pieces = splitAtBreaks(runs, this.#id !== undefined);
+    const pieces = splitAtBreaks(runs, this.#isWritable || this.#id !== undefined);
     const offset = this.#advance(runs);
     for (const [i, { runs: piece, at }] of pieces.entries()) {
       const continued: ParagraphShape = i === 0 ? shape : { ...shape, left: () => shape.left(1e6) };
@@ -997,7 +1001,7 @@ export class FlowBuilder {
     const left = column?.left ?? measure * 0.08;
     const right = column?.right ?? measure * 0.08;
     const shape: ParagraphShape = { measure: measure - right, align, left: () => left };
-    const pieces = splitAtBreaks(runs, this.#id !== undefined);
+    const pieces = splitAtBreaks(runs, this.#isWritable || this.#id !== undefined);
     const offset = this.#advance(runs);
     for (const [i, { runs: piece, at }] of pieces.entries()) {
       const last = i === pieces.length - 1;
