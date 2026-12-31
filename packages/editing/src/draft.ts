@@ -247,6 +247,10 @@ function leavePart(draft: Draft, block: TextBlock): Draft {
   if (block.kind === 'caption') return goOnAfter(document, block);
   if (block.kind === 'cell') return toCellBelow(draft, block.cell!);
   if (block.kind === 'title') {
+    const first = document.blocks[1];
+    // At its end it leads to the text there is.
+    if (offset === text.length && first && first.kind !== 'solid' && !isPart(first))
+      return { document, selection: caret(first.id, 0) };
     const kept = withBlock(document, { ...block, text: text.slice(0, offset) });
     return goOnAfter(kept, block, text.slice(offset));
   }

@@ -251,13 +251,15 @@ With `mentionable` the text can mention the host's other books; their ids then g
 Who gets a press on an open page that can be written on:
 
 - **The page:** a strip along the fore-edge, from head to foot, as wide as the outer margin and never less than 44 px, and the
-  corners with what lies beside them. It turns there by a click, a drag or a tap, whether or not there is a caret. A finger that
+  corners with what lies beside them. It turns there by a click, however long, a drag or a tap, whether or not there is a caret. A finger that
   moves sideways turns it from anywhere, and so does a mouse with Ctrl or ⌘ held.
 - **A link:** a click follows it, unless there is a caret; then only with Ctrl or ⌘. A drag selects its words.
 - **The box of a to-do:** a click ticks it, and brings no caret.
 - **The text:** everything else, up to the spine. The caret goes to the nearest letter, or, well below the last line, into a new
   paragraph. That exists for the source only once something is in it, so a click alone changes nothing. A mouse selects by
   dragging, a finger after resting.
+- **The title,** on its page and over a text that has no name of its own, is text too. It is one block with two places; the
+  caret is in the one in view.
 - Pages without text before the end of the book, such as the contents, are as in any other book.
 
 `Enter` places the caret in the page in view. Escape goes to the `Writer` first; it calls `onExit` when it has nothing of its

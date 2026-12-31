@@ -164,6 +164,13 @@ describe('a book that can be written in all through', () => {
 });
 
 describe('the title', () => {
+  it('leads to the first line of the text from its end, and adds nothing', () => {
+    const before = draftOf('title', 6);
+    const { document, selection } = splitBlock(before);
+    expect(document).toBe(before.document);
+    expect(selection.focus).toEqual({ block: document.blocks[1]!.id, offset: 0 });
+  });
+
   it('is one line, and the text begins after it', () => {
     let draft = splitBlock(draftOf('title', 3));
     expect(outline(draft.document).slice(0, 3)).toEqual([

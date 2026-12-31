@@ -297,4 +297,53 @@ describe('in the parts of a book that readers can write in', () => {
       for (const { offsets, xs } of lines) expect(xs).toHaveLength(offsets.length);
     }
   });
+
+  describe('the title over a text without a name', () => {
+    const titled = (title: string, section = {}): Book => {
+      const book = note(p('a', 'Text'));
+      const [first] = book.sections;
+      const { title: _, label: __, ...unnamed } = first!;
+      return {
+        meta: { ...book.meta, title: title.trim() },
+        sections: [{ ...unnamed, ...section }],
+        writing: { title: [{ text: title }] },
+      };
+    };
+    const over = (live: { carets: readonly PageCarets[] }) => {
+      const page = live.carets.findIndex(({ lines }) => lines.some(({ block }) => block === 'a'));
+      return { page, lines: live.carets[page]!.lines.filter(({ block }) => block === 'title') };
+    };
+
+    it.each(['garamond', 'caveat'])('has a place for every letter: %s', async (typeface) => {
+      const title = ' Die  Straße der vielen kleinen Häuser am großen alten Hafen ';
+      const { live } = await edit(titled(title), { typeface });
+      const { page, lines } = over(live);
+      expect(lines.length).toBeGreaterThan(1);
+      const stops = lines.flatMap(({ offsets }) => offsets);
+      for (const word of ['Die', 'Straße', 'der', 'Hafen'])
+        expect(stops).toContain(title.indexOf(word));
+      expect(stops.at(-1)).toBe(title.length);
+      // On the letters themselves.
+      const { items } = live.layout.pages[page]!;
+      for (const { baseline } of lines)
+        expect(items.some((item) => 'y' in item && Math.abs(item.y - baseline) < 0.02)).toBe(true);
+      const text = live.carets[page]!.lines.find(({ block }) => block === 'a')!;
+      expect(lines.at(-1)!.top).toBeLessThan(text.top);
+    });
+
+    it('has one for a title without words, and keeps up with it', async () => {
+      const { live } = await edit(titled(''));
+      expect(over(live).lines).toMatchObject([{ offsets: [0] }]);
+      live.update(titled('Pie'), { writing: 'title' });
+      expect(over(live).lines).toMatchObject([{ offsets: [0, 1, 2, 3] }]);
+    });
+
+    it('is not that of the section', async () => {
+      for (const own of [{ title: 'Crust' }, { label: 'I' }]) {
+        const { live } = await edit(titled('Pie', own));
+        expect(over(live).lines).toEqual([]);
+        expect(linesOf(live.carets, 'title')).toHaveLength(1);
+      }
+    });
+  });
 });

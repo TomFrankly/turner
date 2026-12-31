@@ -45,6 +45,8 @@ const BESIDE = 1.2;
 const PINCH = 0.015;
 /** A press shorter and stiller than this is a click. */
 const CLICK_TIME = 350;
+/** From this share of its width on a page turns when it is pressed for longer too, if it is not moved. */
+const EDGE = 0.8;
 const CLICK_DISTANCE = 6;
 
 /** A page let go while the pointer moves faster than this turns the way it was thrown, cm/s. */
@@ -57,7 +59,15 @@ type Hit =
   | { kind: 'cover'; side: CoverSide; point: Vector3 };
 
 type Grab =
-  | { kind: 'page'; leaf: FlyingLeaf; from: Side; radius: number; leftY: number; rightY: number }
+  | {
+      kind: 'page';
+      leaf: FlyingLeaf;
+      from: Side;
+      atEdge: boolean;
+      radius: number;
+      leftY: number;
+      rightY: number;
+    }
   | { kind: 'cover'; side: CoverSide; radius: number; z: number; offset: number };
 
 /** Pointer control of a book: drag, flick or click its pages and covers. */
@@ -219,10 +229,8 @@ export class BookInteraction {
     const link = this.pressed?.pointerId === event.pointerId ? this.pressed.link : undefined;
     this.pressed = null;
     const distance = Math.hypot(event.clientX - this.pressX, event.clientY - this.pressY);
-    const click =
-      distance < CLICK_DISTANCE &&
-      !(this.grab && this.moved) &&
-      event.timeStamp - this.pressTime < CLICK_TIME;
+    const still = distance < CLICK_DISTANCE && !(this.grab && this.moved);
+    const click = still && event.timeStamp - this.pressTime < CLICK_TIME;
     if (click && link) {
       this.letGo();
       if (this.enabled) this.options.links?.follow(link);
@@ -230,7 +238,7 @@ export class BookInteraction {
     }
     if (!this.grab || event.pointerId !== this.pointerId) return;
     if (event.timeStamp - this.lastTime > FLICK_MEMORY) this.speed = 0;
-    this.letGo(click);
+    this.letGo(click || (still && this.grab.kind === 'page' && this.grab.atEdge));
     if (this.enabled && event.pointerType !== 'touch') this.hover(event);
   };
 
@@ -267,6 +275,7 @@ export class BookInteraction {
       kind: 'page',
       leaf,
       from: hit.side,
+      atEdge: hit.u > EDGE,
       radius,
       leftY: hit.side === 'left' ? hit.point.y : height('left'),
       rightY: hit.side === 'right' ? hit.point.y : height('right'),
@@ -341,7 +350,7 @@ export class BookInteraction {
     const corner =
       !link &&
       hit?.kind === 'page' &&
-      hit.u > 0.8 &&
+      hit.u > EDGE &&
       (hit.v > 0.82 || hit.v < 0.14) &&
       this.options.cornerLift !== false;
     if (!corner) {

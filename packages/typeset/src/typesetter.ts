@@ -24,6 +24,7 @@ import {
   DISPLAY_SINK,
   halfTitle,
   partPage,
+  centredCarets,
   titleCarets,
   titlePage,
   type ContentsEntry,
@@ -95,6 +96,16 @@ const SLIM_LENGTH = 40_000;
 const OPENING_LENGTH = 12_000;
 /** It takes time of its own to set, which is not to be a larger share of the whole than this. */
 const OPENING_SHARE = 0.3;
+
+/** The title of the book over a section without a name of its own. */
+interface BookTitle {
+  shown: string;
+  /** As readers can change it, for a layout to be edited. */
+  written: string | undefined;
+}
+
+const writtenTitle = ({ writing }: Book): string | undefined =>
+  writing?.title?.map(({ text }) => text).join('');
 
 export class BookTypesetter {
   readonly style: BookStyle;
@@ -228,7 +239,10 @@ export class BookTypesetter {
     const front = book.sections.slice(0, firstBody);
     const body = book.sections.slice(firstBody, end);
 
-    const bodyDrafts = yield* this.#body(body, composer, context, 0, meta.title.trim());
+    const bodyDrafts = yield* this.#body(body, composer, context, 0, {
+      shown: meta.title.trim(),
+      written: memory && writtenTitle(book),
+    });
     const listed = book.sections.filter((s) => !isDisplay(s));
     const slim =
       memory?.slim ??
@@ -365,7 +379,7 @@ export class BookTypesetter {
     context: FlowContext,
     offset: number,
     /** Stands over the first section if that has no name of its own. */
-    title?: string,
+    title?: BookTitle,
   ): Steps<Draft[]> {
     const drafts: Draft[] = [];
     let part: string | undefined;
@@ -450,13 +464,15 @@ export class BookTypesetter {
     section: Section,
     composer: DisplayComposer,
     context: FlowContext,
-    bookTitle?: string,
+    bookTitle?: BookTitle,
   ): Steps<{ blocks: FlowBlock[]; opening: boolean }> {
     const flow = new FlowBuilder(context);
     const opening = section.kind !== 'part';
     if (opening) {
-      const { label, title = label ? undefined : bookTitle } = section;
-      flow.blocks.push(this.#chapterHead({ label, title }, composer));
+      const { label } = section;
+      const inherited = label || section.title !== undefined ? undefined : bookTitle;
+      const title = section.title ?? inherited?.shown;
+      flow.blocks.push(this.#chapterHead({ label, title, written: inherited?.written }, composer));
     }
     const { memory } = context;
     const initial = opening && (!memory?.opened || memory.initials.has(section.id));
@@ -467,13 +483,14 @@ export class BookTypesetter {
 
   /** The title page, with places for a caret if readers can change the title. */
   #titleDraft(
-    { meta, writing }: Book,
+    book: Book,
     composer: DisplayComposer,
     stamped: (kind: PageKind, matter: unknown, make: () => PageArt) => Draft,
     memory: LayoutMemory | undefined,
   ): Draft {
+    const { meta } = book;
     const draft = stamped('title', meta, () => titlePage(composer, meta));
-    const title = memory && writing?.title?.map(({ text }) => text).join('');
+    const title = memory && writtenTitle(book);
     if (title === undefined) return draft;
     const carets = (left: number): PageCarets => ({
       left,
@@ -483,9 +500,16 @@ export class BookTypesetter {
     return { ...draft, carets, stamp: `${draft.stamp} ${JSON.stringify(title)}` };
   }
 
-  /** The sink of a chapter opening: numeral, ornament and title, centred. */
+  /**
+   * The sink of a chapter opening: numeral, ornament and title, centred. `written` is the title of the book as readers can
+   * change it, if that is what stands here.
+   */
   #chapterHead(
-    { label, title }: { label: string | undefined; title: string | undefined },
+    {
+      label,
+      title,
+      written,
+    }: { label: string | undefined; title: string | undefined; written: string | undefined },
     c: DisplayComposer,
   ): FlowBlock {
     const { measure, leading } = this.metrics;
@@ -527,7 +551,17 @@ export class BookTypesetter {
       return items;
     });
     head.keepWithNext = true;
-    head.stamp = JSON.stringify([label, title]);
+    head.stamp = JSON.stringify([label, title, written]);
+    if (written !== undefined) {
+      const baselineOf = (y0: number) => (i: number) => y0 + (top + i * step * unit) * leading;
+      head.carets = (_, line, x, y0) => ({
+        lines:
+          line === 0
+            ? centredCarets(c, { title: written, lines, type, baseline: baselineOf(y0) }, x)
+            : [],
+        boxes: [],
+      });
+    }
     return head;
   }
 

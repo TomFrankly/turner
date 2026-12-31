@@ -64,17 +64,41 @@ function titleSetting(
   return { lines, size, type };
 }
 
-/** Where a caret can stand in the title on its page. `title` may have spaces that are not shown. */
+/** Where a caret can stand in the title on its page. */
 export function titleCarets(c: DisplayComposer, title: string, x: number): CaretLine[] {
-  const { shaper } = c;
   const { lines, size, type } = titleSetting(c, title.trim());
+  const baseline = (line: number): number => titleTop(c) + line * size * TITLE_LEADING;
+  return centredCarets(
+    c,
+    { title, lines, type, baseline, shown: (letter) => c.shaper.display(letter) },
+    x,
+  );
+}
+
+export interface CentredTitle {
+  /** As it is written. It may have spaces that are not shown. */
+  title: string;
+  lines: readonly string[];
+  type: TextStyle;
+  /** Of a line, by its index. */
+  baseline: (line: number) => number;
+  /** What is shown for a letter, if not itself. */
+  shown?: (letter: string) => string;
+}
+
+/** Where a caret can stand in the title of the book, set in centred lines. */
+export function centredCarets(
+  c: DisplayComposer,
+  { title, lines, type, baseline: baselineOf, shown: display = (letter) => letter }: CentredTitle,
+  x: number,
+): CaretLine[] {
+  const { shaper } = c;
   const { above, below } = shaper.extent(type);
   const mid = x + c.metrics.measure / 2;
   /** Where each letter shown is from. A capital may stand for less than its own length, as SS for ß. */
   const letters = graphemes(title).reduce<{ from: number[]; at: number }>(
     ({ from, at }, letter) => {
-      if (letter.trim())
-        from.push(...Array.from({ length: shaper.display(letter).length }, () => at));
+      if (letter.trim()) from.push(...Array.from({ length: display(letter).length }, () => at));
       return { from, at: at + letter.length };
     },
     { from: [], at: 0 },
@@ -97,7 +121,7 @@ export function titleCarets(c: DisplayComposer, title: string, x: number): Caret
     const isLast = i === all.length - 1;
     offsets.push(isLast ? title.length : title.slice(0, letters[shown]).trimEnd().length);
     xs.push(round(left + (line ? fragment.width - type.tracking : 0)));
-    const baseline = titleTop(c) + i * size * TITLE_LEADING;
+    const baseline = baselineOf(i);
     return {
       block: TITLE_ID,
       top: round(baseline - above),

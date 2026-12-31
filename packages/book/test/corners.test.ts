@@ -96,3 +96,26 @@ it('leaves a page alone that is dragged from a link with another use for that, b
   drag();
   expect(rig.book.state.spread).toBe(spread + 1);
 });
+
+describe.each(['left', 'right'] as const)('a press on the %s page that does not move', (side) => {
+  const turned = (x: number, y: number, time: number): number => {
+    const rig = open(40);
+    const { book } = rig;
+    const { spread, leftPage, rightPage } = book.state;
+    const page = side === 'left' ? leftPage! : rightPage!;
+    const across = side === 'left' ? 1 - x : x;
+    const at = book.local.worldToLocal(book.placeOnPage(page, across, y, new Vector3())!);
+    rig.play({ duration: 3, path: (now) => (now > time ? null : at) });
+    return book.state.spread - spread;
+  };
+  const over = side === 'left' ? -1 : 1;
+
+  it.each([0.05, 0.6])('turns it at the edge, after %s s', (time) => {
+    for (const y of [0.03, 0.5]) expect(turned(0.96, y, time)).toBe(over);
+  });
+
+  it('turns it elsewhere only if it is short', () => {
+    expect(turned(0.6, 0.5, 0.1)).toBe(over);
+    expect(turned(0.6, 0.5, 0.6)).toBe(0);
+  });
+});

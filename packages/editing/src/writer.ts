@@ -125,6 +125,8 @@ export class Writer extends EventTarget implements PageWriter {
   #carets: readonly PageCarets[] = [];
   /** The document that `#carets` and the pages are of, or will be when they have been drawn. */
   #laid: Document | null = null;
+  /** The title is in two places, on its page and over a text without a name. Whether the caret is in the latter. */
+  #atHead = true;
   #awake = false;
   #loading: Promise<void> | null = null;
   /** What the first press or `begin` asks for, until the places of the lines are known. */
@@ -696,6 +698,7 @@ export class Writer extends EventTarget implements PageWriter {
     if (this.#editor) this.#editor.apply(operation, label);
     else {
       this.#draft = operation(this.#draft);
+      this.#chooseTitle();
       void this.#set();
     }
     this.#wake();
@@ -704,6 +707,7 @@ export class Writer extends EventTarget implements PageWriter {
   #become(draft: Draft): void {
     const { document } = this.#draft;
     this.#draft = draft;
+    this.#chooseTitle();
     this.#goalX = undefined;
     this.#seeking = this.#awake;
     this.#sought = -1;
@@ -859,10 +863,10 @@ export class Writer extends EventTarget implements PageWriter {
   #moveByLine(move: CaretMove, extend: boolean): void {
     const { selection, document } = this.#draft;
     const upright = move === 'up' || move === 'down';
-    let next = moveCaret(this.#carets, selection.focus, move, upright ? this.#goalX : undefined);
+    let next = moveCaret(this.#shown, selection.focus, move, upright ? this.#goalX : undefined);
     // Text that may not be changed is stepped over.
     while (next && upright && !textBlock(document, next.position.block))
-      next = moveCaret(this.#carets, next.position, move, next.goalX);
+      next = moveCaret(this.#shown, next.position, move, next.goalX);
     if (!next) return upright ? this.#moveToExtreme(move === 'up' ? -1 : 1, extend) : undefined;
     const at = next.position;
     this.#select(extend ? selection.anchor : at, at);
@@ -872,17 +876,45 @@ export class Writer extends EventTarget implements PageWriter {
   /** To the same height of the next page with text on it. */
   #moveByPage(direction: -1 | 1, extend: boolean): void {
     const { selection } = this.#draft;
-    const from = caretAt(this.#carets, selection.focus);
+    const from = caretAt(this.#shown, selection.focus);
     if (!from) return;
     for (let page = from.page + direction; this.#carets[page]; page += direction) {
       const x = from.x + this.#carets[page]!.left - this.#carets[from.page]!.left;
-      const at = this.#writable(positionAt(this.#carets, page, x, from.top + from.height / 2));
+      const at = this.#writable(positionAt(this.#shown, page, x, from.top + from.height / 2));
       if (at) return this.#select(extend ? selection.anchor : at, at);
     }
     this.#moveToExtreme(direction, extend);
   }
 
   // Setting and showing.
+
+  /** The first and the last page with the title on them. */
+  get #titlePages(): [number, number] {
+    const has = ({ lines }: PageCarets) => lines.some(({ block }) => block === TITLE_ID);
+    return [this.#carets.findIndex(has), this.#carets.findLastIndex(has)];
+  }
+
+  /** Of the two places of the title the caret goes to the one in view. */
+  #chooseTitle(): void {
+    const { anchor, focus } = this.#draft.selection;
+    if (anchor.block !== TITLE_ID && focus.block !== TITLE_ID) this.#atHead = true;
+    else {
+      const [first, last] = this.#titlePages;
+      if (this.#session.shows(last)) this.#atHead = true;
+      else if (this.#session.shows(first)) this.#atHead = false;
+    }
+  }
+
+  /** `#carets` with the title only where the caret is, or would go to from the text. */
+  get #shown(): readonly PageCarets[] {
+    const [first, last] = this.#titlePages;
+    if (first === last) return this.#carets;
+    const other = this.#atHead ? first : last;
+    return this.#carets.map((page, i) => {
+      if (i !== other) return page;
+      return { ...page, lines: page.lines.filter(({ block }) => block !== TITLE_ID) };
+    });
+  }
 
   /** Sets the text until the pages are those of the latest document. */
   #set(): Promise<void> {
@@ -921,13 +953,14 @@ export class Writer extends EventTarget implements PageWriter {
 
   /** Begins after the last words that the reader sees, rather than turning away from them. */
   #standInView(): void {
-    const former = caretAt(this.#carets, this.#draft.selection.focus);
+    this.#chooseTitle();
+    const former = caretAt(this.#shown, this.#draft.selection.focus);
     if (former && this.#session.shows(former.page)) return this.#wake();
     const { width, height } = this.#session.summary!.trim;
     for (let page = this.#carets.length - 1; page >= 0; page--) {
       if (!this.#session.shows(page)) continue;
       const at = this.#writable(positionAt(this.#carets, page, width, height));
-      if (!at || at.block === TITLE_ID || caretAt(this.#carets, at)?.page !== page) continue;
+      if (!at || at.block === TITLE_ID || caretAt(this.#shown, at)?.page !== page) continue;
       return this.#select(at, at);
     }
     this.#seeking = true;
@@ -943,7 +976,7 @@ export class Writer extends EventTarget implements PageWriter {
 
   #anchorOf(position: number): Anchor | null {
     if (!this.#awake || this.#selecting || this.#laid !== this.#draft.document) return null;
-    const place = caretAt(this.#carets, this.#editor!.placeOf(position));
+    const place = caretAt(this.#shown, this.#editor!.placeOf(position));
     if (!place || !this.#session.shows(place.page)) return null;
     const { width, height } = this.#session.summary!.trim;
     const at = { page: place.page, x: place.x / width, y: place.top / height };
@@ -958,7 +991,7 @@ export class Writer extends EventTarget implements PageWriter {
     this.#menus?.show();
     const { selection } = this.#draft;
     const session = this.#session;
-    const place = caretAt(this.#carets, selection.focus);
+    const place = caretAt(this.#shown, selection.focus);
     if (!place) return;
     if (this.#seeking) {
       if (session.shows(place.page)) this.#seeking = false;
@@ -981,7 +1014,7 @@ export class Writer extends EventTarget implements PageWriter {
     } else {
       const marks = new Map<number, PageRect[]>();
       const { anchor, focus } = selection;
-      for (const { page, x, y, width, height } of rangeRects(this.#carets, anchor, focus)) {
+      for (const { page, x, y, width, height } of rangeRects(this.#shown, anchor, focus)) {
         if (!session.shows(page)) continue;
         if (!marks.has(page)) marks.set(page, []);
         marks.get(page)!.push(inShares(x, y, width, height));
@@ -1005,7 +1038,7 @@ export class Writer extends EventTarget implements PageWriter {
     if (!this.#touched || isCollapsed(this.#draft.selection)) return this.#handles.show({});
     const { width, height } = this.#session.summary!.trim;
     const footOf = (at: TextPosition) => {
-      const place = caretAt(this.#carets, at);
+      const place = caretAt(this.#shown, at);
       if (!place) return null;
       const foot = { x: place.x / width, y: (place.top + place.height) / height };
       return this.#session.placeInWindow({ page: place.page, ...foot });

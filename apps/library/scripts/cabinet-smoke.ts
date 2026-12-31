@@ -171,6 +171,13 @@ try {
     const { session } = window.__turner!;
     return session!.placeInWindow({ page: session!.page, x: 0.4, y: 0.6 })!;
   });
+  const reads = (written: string) =>
+    page.waitForFunction(
+      async (text) =>
+        (await window.__turner!.session!.read()).some((part) => part.text.includes(text)),
+      written,
+      patience,
+    );
   const blank = await words();
   await page.mouse.click(spot.x, spot.y);
   await page.waitForSelector('[data-writing]', patience);
@@ -179,13 +186,21 @@ try {
   if ((await words()) !== blank) throw new Error('A click alone has changed the note');
   await page.mouse.click(spot.x, spot.y);
   await page.keyboard.type('Peel first.');
-  await page.waitForFunction(
-    async () =>
-      (await window.__turner!.session!.read()).some(({ text }) => text.includes('Peel first.')),
-    null,
-    patience,
-  );
+  await reads('Peel first.');
   await shot('clicked');
+  // So is one on the title over the text; Enter goes on to the text.
+  const title = await page.evaluate(() => {
+    const session = window.__turner!.session!;
+    const { width, height } = session.summary!.trim;
+    const line = session.carets[session.page]!.lines.find(({ block }) => block === 'title')!;
+    const y = (line.top + line.height / 2) / height;
+    return session.placeInWindow({ page: session.page, x: line.xs[0]! / width, y })!;
+  });
+  await page.mouse.click(title.x, title.y);
+  await page.keyboard.type('Red ');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await reads('Red Quince Paste');
   // Back is there all the while, and needs no other step before it.
   await page.locator('.in-hand .back').click(patience);
   await putAway();
