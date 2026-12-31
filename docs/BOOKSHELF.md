@@ -27,6 +27,8 @@ and in these the notes as spiral notebooks. A note with several tags is in sever
 | Begin a note     | Take the blank notebook of a drawer or folder, or press `N`  |
 | Make a drawer    | Click a blank label                                          |
 | Rename a drawer  | Click its label once you are at the drawer                   |
+| Change its icon  | Click the icon, or its place, while its label is written on  |
+| Do either        | Click a drawer with the right button, or keep a finger on it |
 
 An open folder hangs in the air over its drawer with a list of its notes, or its notebooks are flicked through: “Folders” under “View”
 decides, and is remembered. So is “Read”. **At the desk**, a notebook is carried down to a writing desk, and is
@@ -38,6 +40,9 @@ the default everywhere.
 Titles are typed where they are read: on the cover of the blank notebook, and on the card in its brass frame. `Enter` keeps
 them, `Esc` leaves things as they were. The notebook then opens and can be written in. In the app, new notes and
 drawers last until the page is loaded again; a host that passes a `Filer` can keep them.
+
+The icon of a drawer is an emoji, chosen from all of them or found by its name. A picture that comes from elsewhere is
+replaced by it. In the list for screen readers, the key for menus opens that of a drawer.
 
 `file` of `@turner/library` sorts notes into drawers and folders.
 
@@ -73,8 +78,9 @@ jsonSource(url: string): LibrarySource;
 fromRows(rows: Iterable<Row>, mapping: ColumnMapping): ShelfBook[];   // SQLite, CSV or Notion rows
 interface Filer {                                    // what the source of a cabinet can do; the rest is not offered
   createNote?(note: { title; tagIds; color? }): Promise<ShelfBook>;
-  createTag?(tag: { title; color? }): Promise<FilingTag>;
+  createTag?(tag: { title; color?; icon? }): Promise<FilingTag>;
   renameTag?(id: string, title: string): Promise<void>;
+  setTagIcon?(id: string, emoji: string): Promise<void>;
 }
 
 // @turner/shelf

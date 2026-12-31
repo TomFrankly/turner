@@ -37,10 +37,28 @@ const PAD = 8;
 const HEAD = 30;
 /** Lists fade out at their ends. */
 const FADE = 24;
+/** It is not made lower than this to stand above or below what it is about. */
+const LEAST = 230;
 /** Below this width of the host it is a sheet at the bottom. */
 const NARROW = 560;
 const LIST = 'emoji';
-const ALL = EMOJI.flatMap(({ emoji }) => emoji);
+const FONT = "24px 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif";
+
+/** Those that this device can draw: a system knows the emoji of its own time. */
+let known: typeof EMOJI | undefined;
+function drawable(): typeof EMOJI {
+  const pen = document.createElement('canvas').getContext('2d');
+  if (!pen) return EMOJI;
+  pen.font = FONT;
+  const width = (text: string) => pen.measureText(text).width;
+  // Nobody has a picture for this one. Without a difference in width there is no telling.
+  const missing = width('\u{1FAFF}');
+  if (missing === width('😀')) return EMOJI;
+  return EMOJI.map(({ label, emoji }) => ({
+    label,
+    emoji: emoji.filter(({ emoji }) => width(emoji) !== missing),
+  }));
+}
 
 type Row = { head: string } | { start: number; end: number };
 
@@ -79,7 +97,8 @@ export class EmojiPicker {
   #tops: number[] = [];
   #columns = 1;
   #tile = TILE;
-  #drawn = '';
+  /** The rows that are there, by their place in `#rows`. */
+  readonly #drawn = new Map<number, HTMLElement>();
   #active = -1;
   /** Whether a key has put it there. */
   #byKey = false;
@@ -143,10 +162,12 @@ export class EmojiPicker {
     const { host, anchor } = this.#options;
     const room = roomOf(host);
     const isSheet = host.clientWidth < NARROW;
+    const anchored = anchor();
     this.#element.toggleAttribute('data-sheet', isSheet);
-    this.#element.style.maxHeight = `${Math.round(isSheet ? room.height * 0.6 : room.height)}px`;
+    const most = isSheet ? 0.6 * room.height : anchored ? roomBeside(anchored, room) : room.height;
+    this.#element.style.maxHeight = `${Math.floor(most)}px`;
     const { offsetWidth: width, offsetHeight: height } = this.#element;
-    const box = anchor() ?? {
+    const box = anchored ?? {
       left: room.left + (room.width - width) / 2,
       top: room.top + (room.height - height) / 2,
       width: 0,
@@ -163,7 +184,18 @@ export class EmojiPicker {
   #find(): void {
     const query = this.#search.value.trim();
     this.#clear.hidden = !this.#search.value;
-    this.#groups = query ? [{ label: '', emoji: searchNames(ALL, query) }] : EMOJI;
+    const all = (known ??= drawable());
+    this.#groups = query
+      ? [
+          {
+            label: '',
+            emoji: searchNames(
+              all.flatMap(({ emoji }) => emoji),
+              query,
+            ),
+          },
+        ]
+      : all;
     const found = (this.#found = this.#groups.flatMap(({ emoji }) => emoji));
     this.#none.textContent = found.length ? '' : 'No results';
     this.#pointer.setIdle();
@@ -185,7 +217,6 @@ export class EmojiPicker {
       height: this.#height,
       fade: FADE,
     });
-    this.#drawn = '';
     this.#draw();
   }
 
@@ -198,11 +229,12 @@ export class EmojiPicker {
     this.#columns = Math.max(1, Math.floor((inside + GAP) / (least + GAP)));
     this.#tile = Math.max(1, (inside - (this.#columns - 1) * GAP) / this.#columns);
     this.#arrange();
-    this.#drawn = '';
     this.#draw();
   }
 
   #arrange(): void {
+    this.#drawn.clear();
+    this.#list.replaceChildren();
     this.#rows = [];
     this.#tops = [];
     let top = PAD / 2;
@@ -234,14 +266,16 @@ export class EmojiPicker {
   /** Only the rows in view are there. */
   #draw(): void {
     const { start, end } = windowOfTops(this.#scroller.scrollTop, this.#size.height, this.#tops, 4);
-    const drawn = `${start} ${end}`;
-    if (drawn !== this.#drawn) {
-      this.#drawn = drawn;
-      this.#list.replaceChildren(
-        ...this.#rows
-          .slice(start, end)
-          .map((row, i) => this.#rowElement(row, this.#tops[start + i]!)),
-      );
+    for (const [at, row] of this.#drawn)
+      if (at < start || at >= end) {
+        row.remove();
+        this.#drawn.delete(at);
+      }
+    for (let at = start; at < end; at++) {
+      if (this.#drawn.has(at)) continue;
+      const row = this.#rowElement(this.#rows[at]!, this.#tops[at]!);
+      this.#drawn.set(at, row);
+      this.#list.append(row);
     }
     this.#mark();
   }
@@ -364,6 +398,14 @@ export class EmojiPicker {
     this.close();
     this.#options.pick(found.emoji);
   }
+}
+
+/** The most height for something above or below an anchor, unless there is so little room that it had better be beside. */
+function roomBeside(anchor: Box, room: Box): number {
+  const above = anchor.top - PAD - room.top;
+  const below = room.top + room.height - (anchor.top + anchor.height) - PAD;
+  const most = Math.max(above, below);
+  return most < LEAST ? room.height : most;
 }
 
 const indexOf = (target: EventTarget | null): number =>

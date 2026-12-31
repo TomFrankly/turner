@@ -16,6 +16,7 @@ export class Catalogue {
     this.element.setAttribute('aria-label', label);
     this.element.append(this.#list);
     this.element.addEventListener('keydown', (event) => this.#onKey(event));
+    this.element.addEventListener('contextmenu', (event) => this.#onMenu(event));
     this.element.addEventListener('focusin', () => {
       const at = this.#at;
       if (at >= 0) this.#mark(at);
@@ -26,6 +27,11 @@ export class Catalogue {
       const at = this.#buttons.indexOf((event.target as Element).closest('button')!);
       this.#entries[at]?.choose();
     });
+  }
+
+  /** The key for menus, or what a screen reader has in its place. */
+  #onMenu(event: Event): void {
+    if (this.#entries[this.#at]?.menu?.()) event.preventDefault();
   }
 
   /** @param elsewhere they are those of another place, and whoever was in the list begins it anew */

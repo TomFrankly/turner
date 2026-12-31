@@ -169,6 +169,27 @@ try {
   await page.keyboard.press('Enter');
   await inside('Preserves');
 
+  // Its menu, from the list and with the keys: another icon, and another name.
+  const menuOf = async (label: string) => {
+    await page.locator('.spoken button', { hasText: label }).first().focus(patience);
+    await page.keyboard.press('Shift+F10');
+    await page.waitForSelector('[role="menu"]', patience);
+  };
+  await menuOf('Rename the drawer Preserves');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.emoji-picker', patience);
+  await page.keyboard.type('honey pot');
+  await shot('icon');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.emoji-picker', { state: 'detached', ...patience });
+  await menuOf('Rename the drawer Preserves');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.matches('.title-field'), null, patience);
+  await page.keyboard.type('Jars');
+  await page.keyboard.press('Enter');
+  await inside('Jars');
+
   if (errors.length > 0) throw new Error(`The console reported:\n${errors.join('\n')}`);
   console.log(`Read notes from the filing cabinet and found the way back. Pictures in ${pictures}`);
 } finally {

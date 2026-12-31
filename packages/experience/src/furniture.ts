@@ -24,6 +24,16 @@ export interface Entry {
   /** Has the picture point at it. */
   consider(): void;
   choose(): void;
+  /** Opens its menu. False if it has none. */
+  menu?(): boolean;
+}
+
+/** The reader wants to know what can be done with a drawer. The place is in the window, px. */
+export interface MenuRequest {
+  drawerId: string;
+  x: number;
+  y: number;
+  by: 'mouse' | 'touch' | 'keys';
 }
 
 export interface FurnitureEvents {
@@ -42,6 +52,9 @@ export interface FurnitureEvents {
   label?(drawerId: string | null): void;
   /** A press on that card, or a drag over it, in what is written there. */
   caret?(anchor: number, offset: number): void;
+  menu?(request: MenuRequest): void;
+  /** The reader wants another icon on the card of a drawer, or with null on the one that is being written on. */
+  icon?(drawerId: string | null): void;
 }
 
 /** What the reader may add to it. */
@@ -49,6 +62,7 @@ export interface Offers {
   notes: boolean;
   drawers: boolean;
   names: boolean;
+  icons: boolean;
 }
 
 /** A book in the hand, or on its way there; see `TakenBook`. */

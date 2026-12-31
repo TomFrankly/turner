@@ -40,6 +40,7 @@ import { Bookshelf } from './bookshelf.ts';
 import { Comeback } from './comeback.ts';
 import { DeskRoom } from './desk-room.ts';
 import type { DrawerLabel } from './drawer-label.ts';
+import type { DrawerMenu } from './drawer-menu.ts';
 import type { FilingCabinet } from './filing-cabinet.ts';
 import type { Floor, Furniture, Taken } from './furniture.ts';
 import { LibraryStage } from './library-stage.ts';
@@ -253,6 +254,7 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #field: TitleField | undefined;
   #newNote: NewNote | undefined;
   #label: DrawerLabel | undefined;
+  #drawerMenu: DrawerMenu | undefined;
   #folderView: FolderView;
   #visit: Visit | undefined;
   /** To be taken when the book in hand has gone back. */
@@ -710,6 +712,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   /** Disposes of all that depends on the present renderer, but for the shelves. */
   #putAway(): void {
+    this.#drawerMenu?.close();
+    this.#drawerMenu = undefined;
     for (const work of Object.values(this.#preparations)) work.dispose();
     this.#preparations = newPreparations();
     this.#desk?.dispose();
@@ -821,12 +825,27 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
         this.#anchor = caption?.anchor.clone();
         this.#expect(caption?.id);
       },
-      place: () => stage === this.#stage && this.#lookAround(true),
+      place: () => {
+        if (stage !== this.#stage) return;
+        this.#drawerMenu?.close();
+        this.#lookAround(true);
+      },
       sound: (...motion) => this.#sounds.furniture(...motion),
       newNote: (drawerId, taken) => this.#beginNote(stage, drawerId, taken),
       label: (drawerId) => this.#beginLabel(drawerId),
       caret: (anchor, offset) => this.#field?.focus({ anchor, offset }),
+      menu: (request) => this.#drawerMenu?.show(request),
+      icon: (drawerId) => void this.#drawerMenu?.pickIcon(drawerId),
     });
+    const cabinet = this.#cabinet;
+    if (cabinet && this.#options.filer)
+      this.#drawerMenu = new this.#cabinets!.DrawerMenu({
+        host: this.#host,
+        cabinet,
+        label: () => this.#label,
+        setIcon: (drawerId, emoji) => void this.#setIcon(drawerId, emoji),
+        tell: (message) => this.#tellFailure(message),
+      });
     this.#offer();
     this.#lookAround();
     const observer = new ResizeObserver(() => {
@@ -1043,8 +1062,13 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
 
   /** Has the cabinet offer what its filer can do just now. */
   #offer(): void {
-    const { createNote, createTag, renameTag } = this.#options.filer ?? {};
-    const offers = { notes: !!createNote, drawers: !!createTag, names: !!renameTag };
+    const { createNote, createTag, renameTag, setTagIcon } = this.#options.filer ?? {};
+    const offers = {
+      notes: !!createNote,
+      drawers: !!createTag,
+      names: !!renameTag,
+      icons: !!setTagIcon,
+    };
     if (this.#cabinet) this.#cabinet.offers = offers;
   }
 
@@ -1175,12 +1199,8 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
   #beginLabel(drawerId: string | null): void {
     const cabinet = this.#cabinet;
     if (!cabinet || !this.#field) return;
-    const tell = (message: string) => {
-      this.#hints.withdraw();
-      this.#hints.offer('failure', message, 0, 8000);
-    };
-    const change = (tag: FilingTag) =>
-      this.#refile(withTag({ books: this.#books, filing: this.#filing }, tag));
+    const tell = (message: string) => this.#tellFailure(message);
+    const change = (tag: FilingTag) => this.#changeTag(tag);
     this.#label = new this.#cabinets!.DrawerLabel({
       field: this.#field,
       cabinet,
@@ -1197,11 +1217,40 @@ export class LibraryExperience extends EventDispatcher<LibraryEvents> {
       },
       onEnd: () => {
         this.#label = undefined;
+        this.#drawerMenu?.close();
         this.#hints.withdraw();
         this.#canvas.focus({ preventScroll: true });
       },
     });
     this.#hints.offer('name', 'Type a name, then press Enter', 900);
+  }
+
+  #changeTag(tag: FilingTag): void {
+    this.#refile(withTag({ books: this.#books, filing: this.#filing }, tag));
+  }
+
+  #tellFailure(message: string): void {
+    this.#hints.withdraw();
+    this.#hints.offer('failure', message, 0, 8000);
+  }
+
+  /** The drawer has it at once, and the old one again if it cannot be kept. */
+  async #setIcon(id: string, emoji: string): Promise<void> {
+    const now = () => this.#filing.drawers.find((drawer) => drawer.id === id);
+    const old = now();
+    if (!old || (old.icon && 'emoji' in old.icon && old.icon.emoji === emoji)) return;
+    this.#changeTag({ id, title: old.title, icon: { emoji } });
+    try {
+      await this.#ask(
+        (filer) => filer.setTagIcon?.(id, emoji).then(() => true),
+        (message) => this.#tellFailure(message),
+      );
+    } catch {
+      const drawer = now();
+      // Unless it has another one by now.
+      if (drawer?.icon && 'emoji' in drawer.icon && drawer.icon.emoji === emoji)
+        this.#changeTag({ id, title: drawer.title, icon: old.icon });
+    }
   }
 
   #receive(visit: Visit, session: ReadingSession): void {

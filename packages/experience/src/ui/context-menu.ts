@@ -13,8 +13,8 @@ export interface ContextMenuOptions {
   entries: readonly MenuEntry[];
   /** In the window, px. */
   at: { x: number; y: number };
-  /** Opened with a key: the first entry has the focus at once. */
-  byKeys: boolean;
+  /** With a key the first entry has the focus at once. */
+  by: 'mouse' | 'touch' | 'keys';
   onClose(): void;
 }
 
@@ -27,7 +27,7 @@ export class ContextMenu {
   readonly #before: Element | null;
   readonly #onClose: () => void;
 
-  constructor({ host, label, entries, at, byKeys, onClose }: ContextMenuOptions) {
+  constructor({ host, label, entries, at, by, onClose }: ContextMenuOptions) {
     this.#entries = entries;
     this.#onClose = onClose;
     const menu = this.#element;
@@ -47,10 +47,18 @@ export class ContextMenu {
     );
     menu.style.left = `${place.left - around.left}px`;
     menu.style.top = `${place.top - around.top}px`;
-    (byKeys ? this.#buttons[0]! : menu).focus({ preventScroll: true });
+    (by === 'keys' ? this.#buttons[0]! : menu).focus({ preventScroll: true });
 
     const { signal } = this.#abort;
     const close = () => this.close();
+    // The finger is still down. When it is lifted, that is not to be a click on what is under it.
+    if (by === 'touch')
+      window.addEventListener('touchend', (event) => event.preventDefault(), {
+        capture: true,
+        passive: false,
+        once: true,
+        signal,
+      });
     closeOutside(menu, () => this.close(false), signal);
     window.addEventListener('wheel', close, { capture: true, passive: true, signal });
     window.addEventListener('scroll', close, { capture: true, passive: true, signal });

@@ -20,6 +20,7 @@ import type {
   FurnitureEvents,
   Offers,
 } from './furniture.ts';
+import type { Box } from './ui/popup.ts';
 import { CABINET_WORDING } from './wording.ts';
 import { WritingDesk, type WritingDeskOptions } from './writing-desk.ts';
 
@@ -36,6 +37,7 @@ export interface FilingCabinetOptions extends Omit<CabinetSceneOptions, 'filing'
 }
 
 export { DrawerLabel } from './drawer-label.ts';
+export { DrawerMenu } from './drawer-menu.ts';
 export { NewNote } from './new-note.ts';
 
 /** Filing cabinets, with every note in a folder of one or more drawers. */
@@ -47,6 +49,8 @@ export class FilingCabinet implements Furniture {
   readonly binding = 'coil';
   readonly #browser: CabinetBrowser;
   readonly #options: FilingCabinetOptions;
+  #offers: Offers = { notes: false, drawers: false, names: false, icons: false };
+  #askIcon: FurnitureEvents['icon'];
   #pause: ReturnType<typeof setTimeout> | undefined;
 
   constructor({ camera, element }: Floor, options: FilingCabinetOptions) {
@@ -61,7 +65,7 @@ export class FilingCabinet implements Furniture {
     this.browser = this.#browser;
   }
 
-  watch({ caption, place, sound, newNote, label, caret }: FurnitureEvents): void {
+  watch({ caption, place, sound, newNote, label, caret, menu, icon }: FurnitureEvents): void {
     this.scene.addEventListener('hover', ({ what, label, book, anchor }) => {
       if (!what) return caption(null);
       const detail = book?.title ? designNotebook(book).words.date : this.#detailOf(what);
@@ -75,16 +79,26 @@ export class FilingCabinet implements Furniture {
     this.#browser.addEventListener('newnote', ({ drawerId, taken }) => newNote?.(drawerId, taken));
     this.#browser.addEventListener('label', ({ drawerId }) => label?.(drawerId));
     this.#browser.addEventListener('caret', ({ anchor, offset }) => caret?.(anchor, offset));
+    this.#browser.addEventListener('menu', (request) => menu?.(request));
+    this.#browser.addEventListener('icon', ({ drawerId }) => icon?.(drawerId));
+    this.#askIcon = icon;
     this.#browser.addEventListener('dismiss', () => {
       if (this.isLettering) this.back();
     });
   }
 
   /** What the reader is offered besides looking at things. */
-  set offers({ notes, drawers, names }: Offers) {
+  set offers(offers: Offers) {
+    const { notes, drawers, names, icons } = (this.#offers = offers);
     this.scene.canMakeNotes = notes;
     this.scene.canMakeDrawers = drawers;
     this.scene.canRename = names;
+    this.scene.canSetIcons = icons;
+    this.scene.hasMenus = names || icons;
+  }
+
+  get offers(): Offers {
+    return this.#offers;
   }
 
   set view(view: FolderView) {
@@ -102,6 +116,25 @@ export class FilingCabinet implements Furniture {
 
   titleOf(drawerId: string | null): string {
     return (drawerId !== null && this.#drawer(drawerId)?.title) || '';
+  }
+
+  /** The emoji on its card, if it has one. */
+  iconOf(drawerId: string): string | undefined {
+    const icon = this.#drawer(drawerId)?.icon;
+    return icon && 'emoji' in icon ? icon.emoji : undefined;
+  }
+
+  /** Where its card is in the window, from the icon on; null out of sight. With null of the drawer that is being named. */
+  cardOnScreen(drawerId: string | null): Box | null {
+    const its = this.#browser.cardOnScreen(drawerId);
+    if (!its) return null;
+    const { left } = its.icon;
+    return { ...its.card, left, width: its.card.left + its.card.width - left };
+  }
+
+  /** Has the reader write on the card of a drawer. */
+  write(drawerId: string): boolean {
+    return this.#browser.write(drawerId);
   }
 
   setLabelDraft(draft: LabelDraft | null): void {
@@ -123,11 +156,21 @@ export class FilingCabinet implements Furniture {
   }
 
   entries(canRead: (book: ShelfBook) => boolean): Entry[] {
-    return this.#browser.items.map((item) => ({
-      label: this.#describe(item, canRead),
-      consider: () => this.#browser.point(item.target),
-      choose: () => this.#browser.choose(item.target),
-    }));
+    return this.#browser.items.flatMap((item) => {
+      const { target } = item;
+      const consider = () => this.#browser.point(target);
+      const drawerId = target.kind === 'blank' ? null : target.drawerId;
+      const entry: Entry = {
+        label: this.#describe(item, canRead),
+        consider,
+        choose: () => this.#browser.choose(target),
+        ...((target.kind === 'drawer' || target.kind === 'label') &&
+          drawerId !== null && { menu: () => this.#browser.openMenu(drawerId) }),
+      };
+      if (target.kind !== 'label' || drawerId === null || !this.#offers.icons) return [entry];
+      const choose = () => this.#askIcon?.(drawerId);
+      return [entry, { label: `Change the icon of the drawer ${item.label}`, consider, choose }];
+    });
   }
 
   fill(books: readonly ShelfBook[]): void {
